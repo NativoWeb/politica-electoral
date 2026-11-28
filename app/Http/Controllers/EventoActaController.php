@@ -23,6 +23,7 @@ use App\Services\Eventos\Actas\ActaPresenter;
 use App\Services\Eventos\Actas\ActaService;
 use App\Services\Eventos\Actas\ActaSheetReader;
 use App\Services\Eventos\Actas\ActaTemplate;
+use App\Services\Eventos\Actas\CompromisoMunicipios;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -120,7 +121,9 @@ class EventoActaController extends Controller
     {
         EventoImportController::raiseMemoryLimit();
 
-        return response((new ActaTemplate)->build(), 200, [
+        $municipios = array_column(app(CompromisoMunicipios::class)->options(), 'nombre');
+
+        return response((new ActaTemplate)->build($municipios), 200, [
             'Content-Type' => ActaFiles::XLSX,
             'Content-Disposition' => 'attachment; filename="plantilla-acta.xlsx"',
             'X-Content-Type-Options' => 'nosniff',
@@ -313,6 +316,7 @@ class EventoActaController extends Controller
             'historial' => $acta ? ActaPresenter::historial($acta) : [],
             'defaults' => $acta ? null : $this->defaults($event),
             'asistentes' => ($editable && (! $acta || $acta->isDraft())) || $editConfirmed ? $this->attendees($event) : [],
+            'municipios' => app(CompromisoMunicipios::class)->options(),
             'can' => [
                 'edit' => $editable && $event->status !== 'cancelado' && (! $acta || $acta->isDraft()),
                 'delete' => $editable && $acta !== null && $acta->isDraft(),

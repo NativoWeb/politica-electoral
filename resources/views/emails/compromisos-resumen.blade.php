@@ -25,7 +25,7 @@
                         <td style="padding:10px 0;border-top:1px solid #e3e7ee;">
                             {{ \Illuminate\Support\Str::limit($item['descripcion'], 220) }}<br>
                             <span style="color:#555;font-size:13px;">
-                                {{ collect([$item['evento'], $item['fecha_limite'] ? 'Fecha límite: '.$fecha($item['fecha_limite']) : null, $item['tipo'] === 'recordatorio' && $item['recordar_el'] ? 'Recordar el: '.$fecha($item['recordar_el']) : null])->filter()->implode(' · ') }}
+                                {{ collect([$item['evento'], 'Municipio: '.(($item['municipio'] ?? null) ?: '—'), $item['fecha_limite'] ? 'Fecha límite: '.$fecha($item['fecha_limite']) : null, $item['tipo'] === 'recordatorio' && $item['recordar_el'] ? 'Recordar el: '.$fecha($item['recordar_el']) : null])->filter()->implode(' · ') }}
                             </span>
                         </td>
                     </tr>

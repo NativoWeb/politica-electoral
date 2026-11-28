@@ -20,6 +20,7 @@ use App\Services\Eventos\Actas\ActaFiles;
 use App\Services\Eventos\Actas\ActaPresenter;
 use App\Services\Eventos\Actas\ActaService;
 use App\Services\Eventos\Actas\ActaSheetReader;
+use App\Services\Eventos\Actas\CompromisoMunicipios;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -276,6 +277,7 @@ class OrganizacionActaController extends Controller
                 'sitio' => $org->direccion,
             ],
             'asistentes' => [],
+            'municipios' => app(CompromisoMunicipios::class)->options(),
             'can' => [
                 'edit' => $editable && (! $acta || $acta->isDraft()),
                 'delete' => $editable && $acta !== null && $acta->isDraft(),

@@ -37,6 +37,8 @@ class CompromisoAlertas
             ->join('event_actas as a', 'a.id', '=', 'c.acta_id')
             ->leftJoin('events as ev', 'ev.id', '=', 'c.event_id')
             ->leftJoin('organizaciones as o', 'o.id', '=', 'c.organizacion_id')
+            ->leftJoin('geographic_units as m', fn ($j) => $j->on('m.id', '=', 'ev.municipio_id')->orOn('m.id', '=', 'o.municipio_id'))
+            ->leftJoin('geographic_units as cm', 'cm.id', '=', 'c.geographic_unit_id')
             ->where(function ($w) use ($seesEvents, $seesOrgs) {
                 if ($seesEvents) {
                     $w->orWhere(fn ($e) => $this->events->scopeEvents($e->whereNotNull('c.event_id')));
@@ -51,7 +53,8 @@ class CompromisoAlertas
             ->where('a.estado', EventActa::CONFIRMADA)
             ->whereIn('c.estado', EventCompromiso::ABIERTOS)
             ->where(fn ($q) => $q->where('c.fecha_limite', '<', $afterSoon)->orWhere('c.recordar_el', '<', $tomorrow))
-            ->get(['c.id', 'c.descripcion', 'c.estado', 'c.fecha_limite', 'c.recordar_el', 'ev.id as event_id', 'ev.nombre as evento', 'o.nombre as organizacion']);
+            ->get(['c.id', 'c.descripcion', 'c.estado', 'c.fecha_limite', 'c.recordar_el', 'ev.id as event_id', 'ev.nombre as evento', 'o.nombre as organizacion',
+                DB::raw(CompromisoListing::MUNICIPIO.' as municipio')]);
 
         $items = $rows->map(function ($c) use ($today, $soon) {
             $limite = $c->fecha_limite ? substr((string) $c->fecha_limite, 0, 10) : null;
@@ -70,6 +73,7 @@ class CompromisoAlertas
                 'fecha_limite' => $limite,
                 'recordar_el' => $recordar,
                 'evento' => $c->evento ?? $c->organizacion,
+                'municipio' => $c->municipio,
                 'url' => '/eventos/compromisos?abrir='.$c->id,
                 'orden' => [array_search($tipo, array_keys(self::TIPOS), true), $limite ?? $recordar ?? '9999', $c->id],
             ];

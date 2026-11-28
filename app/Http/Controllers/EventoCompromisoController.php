@@ -276,7 +276,10 @@ class EventoCompromisoController extends Controller
 
     public function detail(EventCompromiso $c): array
     {
-        $c->load(['responsables', 'avances.user:id,name', 'acta:id,titulo,fecha', 'event:id,nombre', 'organizacion:id,nombre']);
+        $c->load(['responsables', 'avances.user:id,name', 'acta:id,titulo,fecha', 'municipio:id,canonical_name',
+            'event:id,nombre,municipio_id', 'event.municipio:id,canonical_name', 'organizacion:id,nombre,municipio_id', 'organizacion.municipio:id,canonical_name']);
+        $origen = $c->event_id ? $c->event?->municipio : $c->organizacion?->municipio;
+        $municipio = $c->municipio ?? $origen;
 
         return [
             'id' => $c->id,
@@ -285,6 +288,8 @@ class EventoCompromisoController extends Controller
             'fecha_limite' => $c->fecha_limite?->toDateString(),
             'recordar_el' => $c->recordar_el?->toDateString(),
             'vencido' => $c->vencido(),
+            // propio = false: the compromiso has none of its own and follows the event's or organization's.
+            'municipio' => $municipio ? ['id' => $municipio->id, 'nombre' => $municipio->canonical_name, 'propio' => $c->municipio !== null] : null,
             'responsables' => $c->responsables->map(fn ($r) => $r->only(['nombre', 'telefono', 'lider_id']))->values()->all(),
             'acta' => ['id' => $c->acta?->id, 'titulo' => $c->acta?->titulo, 'fecha' => $c->acta?->fecha?->toDateString()],
             'origen' => $c->event_id ? 'evento' : 'organizacion',

@@ -6,6 +6,7 @@ use App\Models\AuditLog;
 use App\Models\Campaign;
 use App\Models\User;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Tests\Concerns\BuildsReportesB3Scenario;
 use Tests\TestCase;
 
@@ -106,6 +107,27 @@ class ReportesCompromisosTest extends TestCase
         $esta = collect($f['atajos'])->firstWhere('clave', 'esta_semana')['spec']['filtros'];
         $this->assertSame(['Por vencer evento'], $this->descripciones($this->cd, $esta));
         $this->assertSame(3, $this->conteo($this->cd, 'compromisos', collect($f['atajos'])->firstWhere('clave', 'vencidos')['spec']['filtros']));
+    }
+
+    // The Municipio column and filter go by the compromiso's own municipio and, without it, by its event's.
+    public function test_the_municipio_column_and_filter_follow_the_compromisos_own_municipio(): void
+    {
+        $ids = $this->compromisos();
+        DB::table('event_compromisos')->where('id', $ids['Lejano'])->update(['geographic_unit_id' => $this->lebrija]);
+
+        $celdas = collect($this->lista($this->cd, 'compromisos', [], ['descripcion', 'municipio'])['filas'])->pluck('celdas.municipio', 'celdas.descripcion');
+        $this->assertSame('Lebrija', $celdas['Lejano']);
+        $this->assertSame('Girón', $celdas['Sin fecha'], 'Without its own municipio: the event\'s');
+
+        $this->assertSame(['Lejano'], $this->descripciones($this->cd, ['municipio' => [$this->lebrija]]));
+        $this->assertNotContains('Lejano', $this->descripciones($this->cd, ['municipio' => [$this->giron]]));
+        $this->assertContains('Sin fecha', $this->descripciones($this->cd, ['municipio' => [$this->giron]]));
+        $this->assertSame('Lejano', $this->lista($this->cd, 'compromisos', [], ['descripcion'], ['orden' => ['campo' => 'municipio', 'dir' => 'asc']])['filas'][6]['celdas']['descripcion']);
+        $this->assertSame(['Girón', 'Lebrija'], array_column($this->actingAs($this->cd)->getJson('/reportes/opciones/municipios?fuente=compromisos')->json('opciones'), 'etiqueta'));
+        // A grupo político that does not see the compromiso does not get it by its municipio (a municipio it does not see is dropped).
+        $otro = $this->eventUser($this->campY, ['view.reportes', 'view.eventos']);
+        $this->assertSame(['De otro grupo'], $this->descripciones($otro, ['municipio' => [$this->lebrija]]));
+        $this->assertSame(['Girón'], array_column($this->actingAs($otro)->getJson('/reportes/opciones/municipios?fuente=compromisos')->json('opciones'), 'etiqueta'));
     }
 
     public function test_compromisos_cells_accion_filters_and_the_responsable_phone(): void

@@ -20,6 +20,11 @@ class CompromisoListing
 
     public const FILTER_KEYS = ['estado', 'vencidos', 'responsable', 'municipio', 'evento', 'organizacion', 'origen', 'desde', 'hasta', 'q'];
 
+    // The municipio a compromiso is followed by: its own, else its event's or organization's (cm and m of query()).
+    public const MUNICIPIO_ID = 'COALESCE(cm.id, m.id)';
+
+    public const MUNICIPIO = 'COALESCE(cm.canonical_name, m.canonical_name)';
+
     public function __construct(private EventScope $events, private OrganizacionScope $orgs) {}
 
     public function query(array $f)
@@ -33,6 +38,7 @@ class CompromisoListing
             ->leftJoin('events as ev', 'ev.id', '=', 'c.event_id')
             ->leftJoin('organizaciones as o', 'o.id', '=', 'c.organizacion_id')
             ->leftJoin('geographic_units as m', fn ($j) => $j->on('m.id', '=', 'ev.municipio_id')->orOn('m.id', '=', 'o.municipio_id'))
+            ->leftJoin('geographic_units as cm', 'cm.id', '=', 'c.geographic_unit_id')
             ->where(function ($w) use ($events, $orgs) {
                 if ($events) {
                     $w->orWhere(fn ($e) => $this->events->scopeEvents($e->whereNotNull('c.event_id')));
@@ -46,11 +52,12 @@ class CompromisoListing
             })
             ->select(['c.id', 'c.descripcion', 'c.estado', 'c.fecha_limite', 'c.campaign_id', 'c.created_at', 'a.id as acta_id', 'a.titulo as acta_titulo',
                 'a.fecha as acta_fecha', 'ev.id as event_id', 'ev.nombre as evento', 'o.id as organizacion_id', 'o.nombre as organizacion',
-                'm.id as municipio_id', 'm.canonical_name as municipio'])
+                DB::raw(self::MUNICIPIO_ID.' as municipio_id'), DB::raw(self::MUNICIPIO.' as municipio'),
+                'c.geographic_unit_id as municipio_propio_id', 'm.canonical_name as origen_municipio'])
             ->selectSub(DB::table('event_compromiso_avances as av')->whereColumn('av.compromiso_id', 'c.id')->selectRaw('count(*)'), 'avances')
             ->when($f['estado'], fn ($q, $v) => $q->where('c.estado', $v))
             ->when($f['vencidos'], fn ($q) => $q->whereNotNull('c.fecha_limite')->where('c.fecha_limite', '<', $today)->whereIn('c.estado', EventCompromiso::ABIERTOS))
-            ->when($f['municipio'], fn ($q, $v) => $q->where('m.id', $v))
+            ->when($f['municipio'], fn ($q, $v) => self::whereMunicipio($q, [$v]))
             ->when($f['evento'], fn ($q, $v) => $q->where('ev.id', $v))
             ->when($f['organizacion'], fn ($q, $v) => $q->where('o.id', $v))
             ->when($f['desde'], fn ($q, $v) => $q->where('a.fecha', '>=', $v))
@@ -67,6 +74,12 @@ class CompromisoListing
             ->orderByRaw('CASE WHEN c.fecha_limite IS NULL THEN 1 ELSE 0 END')
             ->orderBy('c.fecha_limite')
             ->orderByDesc('a.fecha')->orderBy('c.id');
+    }
+
+    public static function whereMunicipio($query, array $ids)
+    {
+        return $query->where(fn ($w) => $w->whereIn('cm.id', $ids)
+            ->orWhere(fn ($x) => $x->whereNull('c.geographic_unit_id')->whereIn('m.id', $ids)));
     }
 
     // [compromiso id => [{nombre, telefono, lider_id}]]
@@ -95,8 +108,10 @@ class CompromisoListing
             'responsables' => $responsables,
             'acta' => ['id' => $c->acta_id, 'titulo' => $c->acta_titulo, 'fecha' => $c->acta_fecha ? substr((string) $c->acta_fecha, 0, 10) : null],
             'origen' => $c->event_id ? 'evento' : 'organizacion',
-            'evento' => $c->event_id ? ['id' => $c->event_id, 'nombre' => $c->evento, 'municipio' => $c->municipio] : null,
-            'organizacion' => $c->organizacion_id ? ['id' => $c->organizacion_id, 'nombre' => $c->organizacion, 'municipio' => $c->municipio] : null,
+            // propio = false: the compromiso has none of its own and follows the event's or organization's.
+            'municipio' => $c->municipio_id ? ['id' => $c->municipio_id, 'nombre' => $c->municipio, 'propio' => $c->municipio_propio_id !== null] : null,
+            'evento' => $c->event_id ? ['id' => $c->event_id, 'nombre' => $c->evento, 'municipio' => $c->origen_municipio] : null,
+            'organizacion' => $c->organizacion_id ? ['id' => $c->organizacion_id, 'nombre' => $c->organizacion, 'municipio' => $c->origen_municipio] : null,
             'campaign_id' => $c->campaign_id,
             'editable' => $this->canManage($c->event_id ? 'evento' : 'organizacion') && $this->campaign()->isOwn($c->campaign_id),
         ];

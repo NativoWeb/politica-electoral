@@ -39,6 +39,12 @@ class EventCompromiso extends Model
         return $this->belongsTo(Organizacion::class, 'organizacion_id');
     }
 
+    // Its own municipio (null: the event's or the organization's).
+    public function municipio(): BelongsTo
+    {
+        return $this->belongsTo(GeographicUnit::class, 'geographic_unit_id');
+    }
+
     public function responsables(): HasMany
     {
         return $this->hasMany(EventCompromisoResponsable::class, 'compromiso_id')->orderBy('orden');

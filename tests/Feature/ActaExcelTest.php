@@ -42,6 +42,7 @@ class ActaExcelTest extends TestCase
         (require database_path('migrations/2026_11_10_000001_create_event_actas_tables.php'))->up();
         (require database_path('migrations/2026_11_11_000001_add_created_flags_to_event_acta_participantes.php'))->up();
         (require database_path('migrations/2026_11_13_000002_add_organizacion_to_event_actas.php'))->up();
+        (require database_path('migrations/2026_11_28_000001_add_municipio_to_event_compromisos.php'))->up();
         Storage::fake('local');
         $this->manager = $this->eventUser(Campaign::DEFAULT_ID, ['manage.eventos', 'view.eventos', 'view.votantes']);
         $this->event = $this->makeEvent(Campaign::DEFAULT_ID, ['nombre' => 'Evento de prueba']);
@@ -103,8 +104,8 @@ class ActaExcelTest extends TestCase
 
         $compromisos = $book->getSheetByName('Compromisos');
         $compromisos->fromArray([
-            ['Gestionar cámaras', "Responsable Uno\nResponsable Dos", "3205556677\n3001112233", Date::PHPToExcel(new \DateTime('2026-12-01')), '25/11/2026'],
-            ['Arreglar la vía', 'Responsable Uno', null, '31/02/2026', null],
+            ['Girón', 'Gestionar cámaras', "Responsable Uno\nResponsable Dos", "3205556677\n3001112233", Date::PHPToExcel(new \DateTime('2026-12-01')), '25/11/2026'],
+            [null, 'Arreglar la vía', 'Responsable Uno', null, '31/02/2026', null],
         ], null, 'A2');
     }
 
@@ -120,11 +121,11 @@ class ActaExcelTest extends TestCase
     {
         $book = $this->templateBook("/eventos/{$this->event->id}/actas/plantilla.xlsx");
 
-        $this->assertSame(['Acta', 'Participantes', 'Compromisos', 'Instrucciones'], $book->getSheetNames());
+        $this->assertSame(['Acta', 'Participantes', 'Compromisos', 'Instrucciones', 'Municipios'], $book->getSheetNames());
         $this->assertSame(['Campo', 'Valor'], array_slice($book->getSheetByName('Acta')->toArray()[0], 0, 2));
         $this->assertContains('Orden del día', array_column($book->getSheetByName('Acta')->toArray(), 0));
         $this->assertSame(['Nombre', 'Cédula', 'Teléfono', 'Municipio', 'Perfil / cargo'], $book->getSheetByName('Participantes')->toArray()[0]);
-        $this->assertSame(['Descripción', 'Responsable', 'Teléfono del responsable', 'Fecha límite', 'Recordar el'], $book->getSheetByName('Compromisos')->toArray()[0]);
+        $this->assertSame(['Municipio', 'Descripción', 'Responsable', 'Teléfono del responsable', 'Fecha límite', 'Recordar el'], $book->getSheetByName('Compromisos')->toArray()[0]);
         foreach (['Participantes', 'Compromisos'] as $name) {
             $filled = array_filter($book->getSheetByName($name)->toArray(), fn ($row) => array_filter($row, fn ($v) => $v !== null && $v !== '') !== []);
             $this->assertCount(1, $filled, "{$name} only has the headers");
@@ -159,6 +160,8 @@ class ActaExcelTest extends TestCase
         $this->assertSame('2026-12-01', $acta['compromisos'][0]['fecha_limite']);
         $this->assertSame('2026-11-25', $acta['compromisos'][0]['recordar_el']);
         $this->assertSame([['nombre' => 'Responsable Uno', 'telefono' => '3205556677'], ['nombre' => 'Responsable Dos', 'telefono' => '3001112233']], $acta['compromisos'][0]['responsables']);
+        $this->assertSame([$this->giron, 'Girón', null], [$acta['compromisos'][0]['geographic_unit_id'], $acta['compromisos'][0]['municipio'], $acta['compromisos'][0]['municipio_texto']]);
+        $this->assertNull($acta['compromisos'][1]['geographic_unit_id']);
         // The invalid date does not lose the compromiso; the row without a name is reported.
         $this->assertNull($acta['compromisos'][1]['fecha_limite']);
         $this->assertContains('Compromisos, fila 3: la fecha límite «31/02/2026» no es válida (use dd/mm/aaaa); quedó vacía.', $acta['avisos']);
@@ -174,6 +177,100 @@ class ActaExcelTest extends TestCase
         $this->actingAs($this->manager)->get("/eventos/{$this->event->id}/actas/{$id}/archivo")->assertOk();
     }
 
+    public function test_the_compromisos_municipio_column_is_a_list_of_the_users_municipios(): void
+    {
+        $book = $this->templateBook("/eventos/{$this->event->id}/actas/plantilla.xlsx");
+        $list = $book->getSheetByName('Municipios');
+        $this->assertSame('hidden', $list->getSheetState());
+        $this->assertSame(['Girón', 'Lebrija', 'Vélez'], array_column($list->toArray(), 0));
+        $validation = $book->getSheetByName('Compromisos')->getCell('A2')->getDataValidation();
+        $this->assertSame('list', $validation->getType());
+        $this->assertSame("'Municipios'!\$A\$1:\$A\$3", $validation->getFormula1());
+        $this->assertTrue($validation->getAllowBlank());
+        $this->assertNull($book->getSheetByName('Compromisos')->getCell('A2')->getValue(), 'Empty by default');
+        $this->assertStringContainsString('Columna «Municipio» de «Compromisos»', implode("\n", array_column($book->getSheetByName('Instrucciones')->toArray(), 0)));
+
+        // A user with a territory only gets the municipios of it.
+        $local = $this->eventUser(Campaign::DEFAULT_ID, ['manage.eventos', 'view.eventos'], 'R02_ADMIN_FUNCIONAL', [$this->giron]);
+        $book = $this->templateBook("/eventos/{$this->event->id}/actas/plantilla.xlsx", $local);
+        $this->assertSame(['Girón'], array_column($book->getSheetByName('Municipios')->toArray(), 0));
+    }
+
+    // A meeting of several municipios: each compromiso keeps its own; names are matched without accents, case or a
+    // leading «Municipio de»; an unknown name is an aviso and stays empty, with what was written.
+    public function test_each_compromiso_keeps_its_municipio_and_an_unknown_one_is_an_aviso(): void
+    {
+        $book = $this->templateBook("/eventos/{$this->event->id}/actas/plantilla.xlsx");
+        $book->getSheetByName('Acta')->setCellValue('B2', 'REUNIÓN DE VARIOS MUNICIPIOS');
+        $book->getSheetByName('Compromisos')->fromArray([
+            ['lebrija', 'Arreglar la vía'],
+            ['MUNICIPIO DE GIRON', 'Gestionar cámaras'],
+            ['Girón', 'Visitar la vereda'],
+            ['Narnia', 'Compromiso de un lugar que no existe'],
+            ['   ', 'Compromiso sin municipio'],
+        ], null, 'A2');
+
+        $acta = $this->actingAs($this->manager)->post("/eventos/{$this->event->id}/actas/leer", ['archivo' => $this->upload($book)], ['Accept' => 'application/json'])
+            ->assertOk()->json('data.acta');
+        $this->assertSame([$this->lebrija, $this->giron, $this->giron, null, null], array_column($acta['compromisos'], 'geographic_unit_id'));
+        $this->assertSame(['Lebrija', 'Girón', 'Girón', null, null], array_column($acta['compromisos'], 'municipio'));
+        $this->assertSame([null, null, null, 'Narnia', null], array_column($acta['compromisos'], 'municipio_texto'));
+        $this->assertContains('Compromisos, fila 5: el municipio «Narnia» no se reconoció; quedó vacío. Elíjalo en el formulario.', $acta['avisos']);
+        $this->assertCount(1, array_filter($acta['avisos'], fn ($a) => str_contains($a, 'municipio')));
+
+        unset($acta['avisos']);
+        $id = $this->actingAs($this->manager)->postJson("/eventos/{$this->event->id}/actas", $acta)->assertCreated()
+            ->assertJsonPath('data.compromisos.0.municipio', 'Lebrija')->assertJsonPath('data.compromisos.3.municipio', null)->json('data.id');
+        $this->assertSame([$this->lebrija, $this->giron, $this->giron, null, null],
+            DB::table('event_compromisos')->where('acta_id', $id)->orderBy('orden')->pluck('geographic_unit_id')->all());
+    }
+
+    // A template downloaded before the column existed (Descripción first) is read exactly as before.
+    public function test_an_old_template_without_the_municipio_column_still_works(): void
+    {
+        $book = $this->book();
+        $book->getActiveSheet()->setTitle('Acta')->fromArray([['Campo', 'Valor'], ['Título', 'Plantilla vieja']]);
+        $book->createSheet()->setTitle('Compromisos')->fromArray([
+            ['Descripción', 'Responsable', 'Teléfono del responsable', 'Fecha límite', 'Recordar el'],
+            ['MUNICIPIO DE SIMACOTA: arreglar el puente', 'Responsable Uno', '3001234567', '30/11/2026', null],
+        ]);
+
+        $acta = $this->actingAs($this->manager)->post("/eventos/{$this->event->id}/actas/leer", ['archivo' => $this->upload($book)], ['Accept' => 'application/json'])
+            ->assertOk()->json('data.acta');
+        $this->assertSame('MUNICIPIO DE SIMACOTA: arreglar el puente', $acta['compromisos'][0]['descripcion']);
+        $this->assertSame('2026-11-30', $acta['compromisos'][0]['fecha_limite']);
+        $this->assertSame([['nombre' => 'Responsable Uno', 'telefono' => '3001234567']], $acta['compromisos'][0]['responsables']);
+        $this->assertNull($acta['compromisos'][0]['geographic_unit_id']);
+        $this->assertSame([], array_values(array_filter($acta['avisos'], fn ($a) => str_contains($a, 'municipio'))));
+
+        unset($acta['avisos']);
+        $this->actingAs($this->manager)->postJson("/eventos/{$this->event->id}/actas", $acta)->assertCreated();
+        $this->assertNull(DB::table('event_compromisos')->value('geographic_unit_id'));
+    }
+
+    // Territory: a municipio outside it is an aviso when reading and a 422 when saving; one that does not exist too.
+    public function test_a_compromisos_municipio_outside_the_users_territory_is_not_taken(): void
+    {
+        $local = $this->eventUser(Campaign::DEFAULT_ID, ['manage.eventos', 'view.eventos'], 'R02_ADMIN_FUNCIONAL', [$this->giron]);
+        $book = $this->book();
+        $book->getActiveSheet()->setTitle('Compromisos')->fromArray([['Municipio', 'Descripción'], ['Lebrija', 'Fuera del territorio'], ['Girón', 'Dentro']]);
+
+        $acta = $this->actingAs($local)->post("/eventos/{$this->event->id}/actas/leer", ['archivo' => $this->upload($book)], ['Accept' => 'application/json'])
+            ->assertOk()->json('data.acta');
+        $this->assertSame([null, $this->giron], array_column($acta['compromisos'], 'geographic_unit_id'));
+        $this->assertContains('Compromisos, fila 2: el municipio «Lebrija» está fuera de su territorio; quedó vacío. Elíjalo en el formulario.', $acta['avisos']);
+
+        $body = fn (string $geo) => ['titulo' => 'Acta', 'compromisos' => [['descripcion' => 'X', 'geographic_unit_id' => $geo]]];
+        $this->actingAs($local)->postJson("/eventos/{$this->event->id}/actas", $body($this->lebrija))
+            ->assertUnprocessable()->assertJsonValidationErrors('compromisos.0.geographic_unit_id');
+        $this->actingAs($this->manager)->postJson("/eventos/{$this->event->id}/actas", $body((string) Str::uuid()))
+            ->assertUnprocessable()->assertJsonValidationErrors('compromisos.0.geographic_unit_id');
+        $this->actingAs($this->manager)->postJson("/eventos/{$this->event->id}/actas", $body($this->soto))
+            ->assertUnprocessable()->assertJsonValidationErrors('compromisos.0.geographic_unit_id');
+        $this->assertSame(0, DB::table('event_actas')->count());
+        $this->actingAs($local)->postJson("/eventos/{$this->event->id}/actas", $body($this->giron))->assertCreated();
+    }
+
     // Datos incompletos (§14): only the título, the participants' names and the compromisos' descriptions are needed to
     // read, save and confirm; everything else may come empty.
     public function test_an_excel_with_only_the_minimum_is_read_saved_and_confirmed(): void
@@ -186,7 +283,7 @@ class ActaExcelTest extends TestCase
             }
         }
         $book->getSheetByName('Participantes')->fromArray([['Persona Solo Nombre'], ['Otra Solo Nombre']], null, 'A2');
-        $book->getSheetByName('Compromisos')->fromArray([['Compromiso sin fecha ni responsable']], null, 'A2');
+        $book->getSheetByName('Compromisos')->fromArray([[null, 'Compromiso sin fecha ni responsable']], null, 'A2');
 
         $read = $this->actingAs($this->manager)->post("/eventos/{$this->event->id}/actas/leer", ['archivo' => $this->upload($book)], ['Accept' => 'application/json'])
             ->assertOk()->json('data.acta');
@@ -298,8 +395,9 @@ class ActaExcelTest extends TestCase
         $book = $this->templateBook("/eventos/{$this->event->id}/actas/plantilla.xlsx");
         $this->assertSame('dd/mm/yyyy', $book->getSheetByName('Acta')->getStyle('B3')->getNumberFormat()->getFormatCode());
         $this->assertSame('Fecha', $book->getSheetByName('Acta')->getCell('A3')->getValue());
-        $this->assertSame('dd/mm/yyyy', $book->getSheetByName('Compromisos')->getStyle('D2')->getNumberFormat()->getFormatCode());
+        $this->assertSame('@', $book->getSheetByName('Compromisos')->getStyle('D2')->getNumberFormat()->getFormatCode());
         $this->assertSame('dd/mm/yyyy', $book->getSheetByName('Compromisos')->getStyle('E2')->getNumberFormat()->getFormatCode());
+        $this->assertSame('dd/mm/yyyy', $book->getSheetByName('Compromisos')->getStyle('F2')->getNumberFormat()->getFormatCode());
     }
 
     public function test_permissions_and_isolation_of_the_event_template_and_reading(): void

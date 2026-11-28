@@ -39,6 +39,7 @@ class EventActaCorreccionTest extends TestCase
         (require database_path('migrations/2026_11_10_000001_create_event_actas_tables.php'))->up();
         (require database_path('migrations/2026_11_11_000001_add_created_flags_to_event_acta_participantes.php'))->up();
         (require database_path('migrations/2026_11_13_000002_add_organizacion_to_event_actas.php'))->up();
+        (require database_path('migrations/2026_11_28_000001_add_municipio_to_event_compromisos.php'))->up();
         (require database_path('migrations/2026_11_22_000001_add_version_to_event_actas.php'))->up();
         Schema::table('lideres', fn (Blueprint $t) => $t->json('migracion_flags')->nullable());
         (fn () => self::$hasColumn = null)->bindTo(null, MigracionFlags::class)();
@@ -171,6 +172,61 @@ class EventActaCorreccionTest extends TestCase
             ->where('historial.0.usuario', $this->editor->name)
             ->where('historial.0.resumen', 'Cambió: fecha (12-nov → 14-nov), desarrollo; 1 participante corregido; 1 compromiso nuevo, 1 compromiso editado, 1 compromiso quitado')
             ->where('historial.1.accion', 'confirmada'));
+    }
+
+    // A compromiso's municipio is corrected like its dates: kept by id, audited (ids only), and a correction from a
+    // page that does not send the field (loaded before it existed) keeps it.
+    public function test_a_correction_changes_a_compromisos_municipio_and_audits_it(): void
+    {
+        $actaId = $this->confirmedActa([], [
+            ['descripcion' => 'Arreglar la vía', 'geographic_unit_id' => $this->giron],
+            ['descripcion' => 'Gestionar cámaras'],
+        ]);
+        [$via, $camaras] = DB::table('event_compromisos')->where('acta_id', $actaId)->orderBy('orden')->pluck('id')->all();
+        $page = $this->actingAs($this->editor)->get($this->url($actaId))->assertOk()->viewData('page')['props'];
+        $this->assertSame([$this->giron, 'Girón'], [$page['acta']['compromisos'][0]['geographic_unit_id'], $page['acta']['compromisos'][0]['municipio']]);
+        $this->assertContains(['id' => $this->lebrija, 'nombre' => 'Lebrija'], $page['municipios']);
+
+        $body = $this->current($actaId);
+        $body['compromisos'][0]['geographic_unit_id'] = $this->lebrija;
+        $body['compromisos'][1]['geographic_unit_id'] = $this->velez;
+        $this->correct($actaId, $body)->assertOk()->assertJsonPath('resumen.compromisos_editados', 2)
+            ->assertJsonPath('data.compromisos.0.municipio', 'Lebrija')->assertJsonPath('data.compromisos.1.municipio', 'Vélez');
+        $this->assertSame([$this->lebrija, $this->velez], DB::table('event_compromisos')->whereIn('id', [$via, $camaras])->orderBy('orden')->pluck('geographic_unit_id')->all());
+
+        $log = DB::table('audit_logs')->where('action', 'EVENTO_ACTA_CORREGIDA')->first();
+        $this->assertSame([$via, $camaras], json_decode($log->metadata, true)['compromisos_editados_ids']);
+        $this->assertSame($this->giron, json_decode($log->before_state, true)['compromisos'][$via]['geographic_unit_id']);
+        $this->assertSame($this->lebrija, json_decode($log->after_state, true)['compromisos'][$via]['geographic_unit_id']);
+        $this->assertNull(json_decode($log->before_state, true)['compromisos'][$camaras]['geographic_unit_id']);
+
+        // Without the field: nothing changes (and nothing is written).
+        $body = $this->current($actaId);
+        $this->assertArrayNotHasKey('geographic_unit_id', $body['compromisos'][0]);
+        $this->correct($actaId, $body)->assertOk()->assertJsonPath('resumen.sin_cambios', true);
+        $this->assertSame($this->lebrija, DB::table('event_compromisos')->where('id', $via)->value('geographic_unit_id'));
+
+        // Emptied on purpose.
+        $body['compromisos'][0]['geographic_unit_id'] = null;
+        $this->correct($actaId, $body)->assertOk()->assertJsonPath('resumen.compromisos_editados', 1);
+        $this->assertNull(DB::table('event_compromisos')->where('id', $via)->value('geographic_unit_id'));
+    }
+
+    // An editor with a smaller territory keeps a municipio outside it that the compromiso already had, but cannot put one.
+    public function test_a_municipio_outside_the_editors_territory_is_kept_but_not_chosen(): void
+    {
+        $actaId = $this->confirmedActa([], [['descripcion' => 'De Vélez', 'geographic_unit_id' => $this->velez], ['descripcion' => 'Sin municipio']]);
+        $local = $this->eventUser(Campaign::DEFAULT_ID, ['manage.eventos', 'view.eventos', 'edit.actas'], 'R02_ADMIN_FUNCIONAL', [$this->giron]);
+        $body = $this->current($actaId, $local);
+        $body['compromisos'][0]['geographic_unit_id'] = $this->velez;
+        $body['compromisos'][0]['descripcion'] = 'De Vélez corregido';
+        $this->correct($actaId, $body, $local)->assertOk();
+        $this->assertSame($this->velez, DB::table('event_compromisos')->where('descripcion', 'De Vélez corregido')->value('geographic_unit_id'));
+
+        $body = $this->current($actaId, $local);
+        $body['compromisos'][1]['geographic_unit_id'] = $this->velez;
+        $this->correct($actaId, $body, $local)->assertUnprocessable()->assertJsonValidationErrors('compromisos.1.geographic_unit_id');
+        $this->assertNull(DB::table('event_compromisos')->where('descripcion', 'Sin municipio')->value('geographic_unit_id'));
     }
 
     public function test_added_participants_go_through_confirmation_and_removed_ones_keep_their_ficha(): void

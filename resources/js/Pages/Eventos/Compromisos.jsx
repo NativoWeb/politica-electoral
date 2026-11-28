@@ -7,7 +7,7 @@ import CompromisoDetalle from '@/Components/Eventos/CompromisoDetalle';
 import CompromisoEstado from '@/Components/Eventos/CompromisoEstado';
 import { inputCls } from '@/Components/Eventos/ActaParticipantes';
 import Pagination from '@/Components/Eventos/Pagination';
-import { compromisosQuery, formatDate } from '@/lib/actas';
+import { compromisoMunicipio, compromisosQuery, formatDate } from '@/lib/actas';
 
 const EMPTY = { estado: null, vencidos: null, responsable: null, municipio: null, origen: null, evento: null, organizacion: null, desde: null, hasta: null, q: null };
 
@@ -127,11 +127,12 @@ export default function Compromisos({ compromisos, filters, eventos, organizacio
                                             {c.avances > 0 && <span className="text-[13px] text-[var(--color-ink-soft)]">{c.avances} avances</span>}
                                         </span>
                                         <span className="block mt-1 text-[15px] text-[var(--color-ink)] line-clamp-3">{c.descripcion}</span>
+                                        <span className="block text-[14px] text-[var(--color-ink-soft)]">Municipio: {compromisoMunicipio(c.municipio, c.origen)}</span>
                                         <span className="block text-[14px] text-[var(--color-ink-soft)]">
                                             {c.responsables.length > 0 ? `Responsables: ${c.responsables.map(r => [r.nombre, r.telefono].filter(Boolean).join(' ')).join(' / ')}` : 'Sin responsable'}
                                         </span>
                                         <span className="block text-[13px] text-[var(--color-ink-faint)]">
-                                            {[c.fecha_limite && `Fecha límite: ${formatDate(c.fecha_limite)}`, c.evento?.nombre, c.organizacion && `Organización: ${c.organizacion.nombre}`, (c.evento ?? c.organizacion)?.municipio, c.acta?.fecha && `Reunión: ${formatDate(c.acta.fecha)}`].filter(Boolean).join(' · ')}
+                                            {[c.fecha_limite && `Fecha límite: ${formatDate(c.fecha_limite)}`, c.evento?.nombre, c.organizacion && `Organización: ${c.organizacion.nombre}`, c.acta?.fecha && `Reunión: ${formatDate(c.acta.fecha)}`].filter(Boolean).join(' · ')}
                                         </span>
                                     </button>
                                 </li>

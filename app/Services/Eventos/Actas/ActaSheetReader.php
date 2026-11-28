@@ -37,6 +37,7 @@ class ActaSheetReader
     ];
 
     private const COMPROMISOS = [
+        'municipio' => ['municipio', 'municipio del compromiso'],
         'descripcion' => ['descripcion', 'compromiso', 'descripcion del compromiso'],
         'responsable' => ['responsable', 'responsables'],
         'telefono' => ['telefono', 'telefono del responsable', 'celular'],
@@ -44,7 +45,7 @@ class ActaSheetReader
         'recordar_el' => ['recordar el', 'recordatorio'],
     ];
 
-    public function __construct(private AttendeeSheetReader $sheets, private ActaDocxReader $docx) {}
+    public function __construct(private AttendeeSheetReader $sheets, private ActaDocxReader $docx, private CompromisoMunicipios $municipios) {}
 
     // $extension: xlsx or xls. Throws ActaFileException when the file cannot be read as the template.
     public function read(string $path, string $extension): array
@@ -183,7 +184,17 @@ class ActaSheetReader
                     $acta['avisos'][] = "Compromisos, fila {$row}: {$label} «{$this->text($raw)}» no es válida (use dd/mm/aaaa); quedó vacía.";
                 }
             }
+            // A template without the «Municipio» column (older ones) or an empty cell: no municipio, as before.
+            $municipio = $this->text($cell('municipio'));
+            [$geo, $motivo] = $this->municipios->resolve($municipio);
+            if ($motivo !== null) {
+                $acta['avisos'][] = "Compromisos, fila {$row}: el municipio «{$municipio}» ".($motivo === 'fuera'
+                    ? 'está fuera de su territorio' : 'no se reconoció').'; quedó vacío. Elíjalo en el formulario.';
+            }
             $out[] = [
+                'geographic_unit_id' => $geo,
+                'municipio' => $this->municipios->name($geo),
+                'municipio_texto' => $motivo !== null ? self::cut($municipio, 120) : null,
                 'descripcion' => mb_substr($descripcion, 0, 5000),
                 'fecha_limite' => $dates['fecha_limite'],
                 'recordar_el' => $dates['recordar_el'],

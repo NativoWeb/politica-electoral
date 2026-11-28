@@ -35,6 +35,7 @@ class EventCompromisoTest extends TestCase
         (require database_path('migrations/2026_11_10_000001_create_event_actas_tables.php'))->up();
         (require database_path('migrations/2026_11_11_000001_add_created_flags_to_event_acta_participantes.php'))->up();
         (require database_path('migrations/2026_11_13_000002_add_organizacion_to_event_actas.php'))->up();
+        (require database_path('migrations/2026_11_28_000001_add_municipio_to_event_compromisos.php'))->up();
         Storage::fake('local');
         $this->manager = $this->eventUser(Campaign::DEFAULT_ID, ['manage.eventos', 'view.eventos']);
         $this->event = $this->makeEvent(Campaign::DEFAULT_ID);
@@ -148,6 +149,57 @@ class EventCompromisoTest extends TestCase
         $this->actingAs($this->manager)->get("/eventos/compromisos.xlsx?evento={$other->id}")->assertOk()
             ->assertDownload('compromisos.xlsx');
         $this->assertSame(1, DB::table('audit_logs')->where('action', 'EXPORT eventos.compromisos.excel')->count());
+    }
+
+    // A meeting in Girón with compromisos of Girón and Lebrija: the municipio filter goes by the compromiso's own
+    // municipio and, for one without it, by the event's; another grupo político never sees them.
+    public function test_the_municipio_of_each_compromiso_filters_and_shows(): void
+    {
+        [, [$giron, $lebrija, $sinMunicipio]] = $this->acta($this->event, [
+            [...$this->compromiso('Visitar la vereda'), 'geographic_unit_id' => $this->giron],
+            [...$this->compromiso('Arreglar la vía de Lebrija'), 'geographic_unit_id' => $this->lebrija],
+            $this->compromiso('Sin municipio propio'),
+        ]);
+
+        $ids = fn (string $query, ?User $user = null) => collect($this->actingAs($user ?? $this->manager)->get("/eventos/compromisos{$query}")
+            ->assertOk()->viewData('page')['props']['compromisos']['data'])->pluck('id')->sort()->values()->all();
+        $this->assertSame(collect([$giron, $sinMunicipio])->sort()->values()->all(), $ids("?municipio={$this->giron}"));
+        $this->assertSame([$lebrija], $ids("?municipio={$this->lebrija}"));
+        $this->assertSame([], $ids("?municipio={$this->velez}"));
+
+        $this->actingAs($this->manager)->get('/eventos/compromisos')->assertInertia(fn (AssertableInertia $page) => $page
+            ->where('municipios', [['id' => $this->giron, 'nombre' => 'Girón'], ['id' => $this->lebrija, 'nombre' => 'Lebrija']]));
+        $rows = collect($this->actingAs($this->manager)->get('/eventos/compromisos')->viewData('page')['props']['compromisos']['data'])->keyBy('id');
+        $this->assertSame(['id' => $this->lebrija, 'nombre' => 'Lebrija', 'propio' => true], $rows[$lebrija]['municipio']);
+        $this->assertSame(['id' => $this->giron, 'nombre' => 'Girón', 'propio' => false], $rows[$sinMunicipio]['municipio']);
+        $this->assertSame('Girón', $rows[$lebrija]['evento']['municipio'], 'The event keeps its own municipio');
+
+        $this->actingAs($this->manager)->getJson("/eventos/compromisos/{$lebrija}")->assertOk()
+            ->assertJsonPath('data.municipio', ['id' => $this->lebrija, 'nombre' => 'Lebrija', 'propio' => true]);
+        $this->actingAs($this->manager)->getJson("/eventos/compromisos/{$sinMunicipio}")->assertOk()
+            ->assertJsonPath('data.municipio.propio', false)->assertJsonPath('data.municipio.nombre', 'Girón');
+
+        // Another grupo político: nothing, not even through the municipio filter.
+        $other = $this->eventUser($this->campY, ['manage.eventos', 'view.eventos']);
+        $this->assertSame([], $ids("?municipio={$this->lebrija}", $other));
+        $this->actingAs($other)->getJson("/eventos/compromisos/{$lebrija}")->assertNotFound();
+    }
+
+    public function test_the_daily_summary_and_the_bell_say_the_municipio(): void
+    {
+        $day = now('America/Bogota')->subDay()->toDateString();
+        $this->acta($this->event, [[...$this->compromiso('Vencido de Lebrija', $day), 'geographic_unit_id' => $this->lebrija], $this->compromiso('Vencido del evento', $day)]);
+
+        $items = collect($this->actingAs($this->manager)->getJson('/eventos/compromisos/alertas')->assertOk()->json('data.items'))->keyBy('descripcion');
+        $this->assertSame('Lebrija', $items['Vencido de Lebrija']['municipio']);
+        $this->assertSame('Girón', $items['Vencido del evento']['municipio']);
+
+        $html = (new CompromisosResumen('Ana', ['total' => 2, 'vencidos' => 2, 'por_vencer' => 0, 'recordatorios' => 0, 'items' => [
+            ['id' => 'x', 'tipo' => 'vencido', 'descripcion' => 'Con municipio', 'estado' => 'pendiente', 'fecha_limite' => '2026-11-01', 'recordar_el' => null, 'evento' => 'Gira', 'municipio' => 'Lebrija', 'url' => '/x'],
+            ['id' => 'y', 'tipo' => 'vencido', 'descripcion' => 'Sin municipio', 'estado' => 'pendiente', 'fecha_limite' => '2026-11-01', 'recordar_el' => null, 'evento' => 'Gira', 'municipio' => null, 'url' => '/y'],
+        ]], 'https://app.test/eventos/compromisos'))->render();
+        $this->assertStringContainsString('Municipio: Lebrija', $html);
+        $this->assertStringContainsString('Municipio: —', $html);
     }
 
     public function test_compromisos_of_a_borrador_are_not_listed_nor_followed(): void

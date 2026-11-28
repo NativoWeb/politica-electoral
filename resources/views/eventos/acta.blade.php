@@ -79,6 +79,7 @@
                 <tr>
                     <td>
                         @foreach ($lines($c['descripcion']) as $line)<p>{{ $line }}</p>@endforeach
+                        @if (! empty($c['municipio']))<p><b>Municipio:</b> {{ $c['municipio'] }}</p>@endif
                         @if ($c['fecha_limite'])<p><b>Fecha límite:</b> {{ $fmt::shortDate($c['fecha_limite']) }}</p>@endif
                     </td>
                     <td>@foreach ($c['responsables'] as $r)<p>{{ $r['nombre'] }}</p>@endforeach</td>

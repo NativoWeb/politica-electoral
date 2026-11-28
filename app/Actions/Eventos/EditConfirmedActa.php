@@ -182,7 +182,7 @@ class EditConfirmedActa
         ];
     }
 
-    // Returns [ids by group, fecha_limite/recordar_el before, after] (dates by compromiso id, only those that changed).
+    // Returns [ids by group, fecha_limite/recordar_el/geographic_unit_id before, after] (by compromiso id, only those that changed).
     private function compromisos(CampaignEvent|Organizacion $owner, EventActa $acta, array $items): array
     {
         $existing = EventCompromiso::where('acta_id', $acta->id)->with('responsables')->get()->keyBy('id');
@@ -212,7 +212,7 @@ class EditConfirmedActa
             } elseif ($old !== $new) {
                 $ids['editados'][] = $compromiso->id;
             }
-            $dates = fn (?array $s) => $s === null ? null : ['fecha_limite' => $s['fecha_limite'], 'recordar_el' => $s['recordar_el']];
+            $dates = fn (?array $s) => $s === null ? null : ['fecha_limite' => $s['fecha_limite'], 'recordar_el' => $s['recordar_el'], 'geographic_unit_id' => $s['geographic_unit_id']];
             if ($dates($old) !== $dates($new)) {
                 if ($old !== null) {
                     $antes[$compromiso->id] = $dates($old);
@@ -266,6 +266,7 @@ class EditConfirmedActa
             'descripcion' => $c->descripcion,
             'fecha_limite' => $c->fecha_limite?->toDateString(),
             'recordar_el' => $c->recordar_el?->toDateString(),
+            'geographic_unit_id' => $c->geographic_unit_id,
             'responsables' => $c->responsables->map(fn ($r) => [$r->nombre, $r->telefono, $r->lider_id, $r->sugerencia_rechazada])->values()->all(),
         ];
     }

@@ -380,6 +380,8 @@ class ActaService
             'descripcion' => trim((string) $item['descripcion']),
             'fecha_limite' => $item['fecha_limite'] ?? null,
             'recordar_el' => $item['recordar_el'] ?? null,
+            // Not sent (a page loaded before the column existed): a correction keeps the compromiso's municipio; a draft, which rewrites its compromisos, leaves it empty.
+            'geographic_unit_id' => array_key_exists('geographic_unit_id', $item) ? self::uuid($item['geographic_unit_id']) : $compromiso->geographic_unit_id,
         ]);
         $compromiso->save();
         if ($compromiso->wasRecentlyCreated === false) {

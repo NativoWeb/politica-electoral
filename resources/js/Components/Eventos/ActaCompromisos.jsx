@@ -2,9 +2,15 @@ import { COMPROMISO_FALTANTES, compromisoFaltantes, emptyCompromiso, emptyRespon
 import CompromisoEstado from '@/Components/Eventos/CompromisoEstado';
 import { RowError, fieldProps } from '@/Components/Eventos/ActaParticipantes';
 
-// COMPROMISOS of the acta: description, one or more responsables (name + phone) and an optional deadline. The estado
-// is followed up in the Compromisos screen; here it is only shown.
-export default function ActaCompromisos({ items, onChange, disabled, confirmed = false, error = null }) {
+// The options of a compromiso's municipio: the user's, plus the one it already has when that is not among them.
+function municipioOptions(municipios, c) {
+    if (!c.geographic_unit_id || municipios.some(m => m.id === c.geographic_unit_id)) return municipios;
+    return [{ id: c.geographic_unit_id, nombre: c.municipio || 'Municipio actual' }, ...municipios];
+}
+
+// COMPROMISOS of the acta: municipio (optional: a meeting of several municipios), description, one or more
+// responsables (name + phone) and an optional deadline. The estado is followed up in the Compromisos screen; here it is only shown.
+export default function ActaCompromisos({ items, onChange, disabled, confirmed = false, error = null, municipios = [] }) {
     const set = (key, patch) => onChange(items.map(c => (c.key === key ? { ...c, ...patch } : c)));
     const setResp = (c, rKey, field, value) => set(c.key, { responsables: c.responsables.map(r => (r.key === rKey ? { ...r, [field]: value, lider_id: null, sugerencia_rechazada: null } : r)) });
     const incompletos = items.filter(c => c.descripcion.trim() && compromisoFaltantes(c).length > 0).length;
@@ -48,6 +54,25 @@ export default function ActaCompromisos({ items, onChange, disabled, confirmed =
                     {!disabled && avances > 0 && !c.bloqueo && (
                         <p id={`compromiso-avances-${c.key}`} className="text-[16px] text-[var(--color-ink-soft)]">
                             {avances === 1 ? 'Tiene 1 avance' : `Tiene ${avances} avances`}: no se puede quitar. Si ya no aplica, márquelo como «No cumplido» en Seguimiento.
+                        </p>
+                    )}
+                    <label className="block text-[14px] font-semibold text-[var(--color-ink)] w-full sm:w-[320px]">Municipio (opcional)
+                        <select
+                            {...fieldProps(error, c.key, 'geographic_unit_id')}
+                            value={c.geographic_unit_id ?? ''}
+                            disabled={disabled}
+                            onChange={e => {
+                                const id = e.target.value || null;
+                                set(c.key, { geographic_unit_id: id, municipio: municipios.find(m => m.id === id)?.nombre ?? '', municipio_texto: '' });
+                            }}
+                        >
+                            <option value="">— Sin municipio —</option>
+                            {municipioOptions(municipios, c).map(m => <option key={m.id} value={m.id}>{m.nombre}</option>)}
+                        </select>
+                    </label>
+                    {!c.geographic_unit_id && c.municipio_texto && (
+                        <p className="px-3 py-2 rounded-lg bg-amber-50 border border-amber-200 text-[15px] font-semibold text-amber-900">
+                            En el Excel decía «{c.municipio_texto}» y no se pudo usar: elija el municipio en la lista o déjelo vacío.
                         </p>
                     )}
                     <label className="block text-[14px] font-semibold text-[var(--color-ink)]">Compromiso

@@ -3,6 +3,7 @@
 namespace App\Http\Requests\Eventos;
 
 use App\Rules\NombreSinNumeros;
+use App\Services\Eventos\Actas\CompromisoMunicipios;
 use Closure;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Facades\DB;
@@ -12,6 +13,8 @@ use Illuminate\Support\Str;
 class ActaRequest extends FormRequest
 {
     use AuthorizesEventActa;
+
+    private ?CompromisoMunicipios $municipios = null;
 
     public function rules(): array
     {
@@ -43,6 +46,7 @@ class ActaRequest extends FormRequest
             'compromisos.*.descripcion' => ['required', 'string', 'max:5000'],
             'compromisos.*.fecha_limite' => ['nullable', 'date_format:Y-m-d'],
             'compromisos.*.recordar_el' => ['nullable', 'date_format:Y-m-d'],
+            'compromisos.*.geographic_unit_id' => ['nullable', 'uuid', $this->municipioDeCompromiso(...)],
             'compromisos.*.responsables' => ['nullable', 'array', 'max:15'],
             'compromisos.*.responsables.*.nombre' => ['required', 'string', 'max:200'],
             'compromisos.*.responsables.*.telefono' => ['nullable', 'string', 'max:60'],
@@ -67,6 +71,23 @@ class ActaRequest extends FormRequest
             ? DB::table('event_acta_participantes')->where('id', $id)->where('acta_id', $acta)->value('nombre')
             : null;
         (new NombreSinNumeros($actual))->validate($attribute, $value, $fail);
+    }
+
+    // A municipio of Santander inside the user's territory. One a saved compromiso of this acta already has is kept
+    // as is (a correction by someone with a smaller territory does not lose it).
+    public function municipioDeCompromiso(string $attribute, mixed $value, Closure $fail): void
+    {
+        if (! is_string($value) || ! Str::isUuid($value) || ($this->municipios ??= app(CompromisoMunicipios::class))->allowed($value)) {
+            return;
+        }
+        $id = $this->input('compromisos.'.(explode('.', $attribute)[1] ?? '').'.id');
+        $acta = $this->route('acta');
+        $actual = is_string($id) && Str::isUuid($id) && is_string($acta) && Str::isUuid($acta)
+            ? DB::table('event_compromisos')->where('id', $id)->where('acta_id', $acta)->value('geographic_unit_id')
+            : null;
+        if ($actual !== $value) {
+            $fail('Ese municipio no existe o está fuera de su territorio: elija otro de la lista.');
+        }
     }
 
     public function messages(): array

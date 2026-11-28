@@ -21,7 +21,7 @@ export const newKey = () => `k${Date.now().toString(36)}${(seq += 1)}`;
 
 export const emptyParticipante = () => ({ key: newKey(), id: null, nombre: '', perfil: '', municipio: '', telefono: '', cedula: '', lider_id: null, attendee_id: null, sugerencia_rechazada: null });
 export const emptyResponsable = () => ({ key: newKey(), nombre: '', telefono: '', lider_id: null, sugerencia_rechazada: null });
-export const emptyCompromiso = () => ({ key: newKey(), id: null, descripcion: '', fecha_limite: '', recordar_el: '', estado: 'pendiente', responsables: [emptyResponsable()] });
+export const emptyCompromiso = () => ({ key: newKey(), id: null, geographic_unit_id: null, municipio: '', municipio_texto: '', descripcion: '', fecha_limite: '', recordar_el: '', estado: 'pendiente', responsables: [emptyResponsable()] });
 
 const str = v => (v === null || v === undefined ? '' : String(v));
 
@@ -53,7 +53,7 @@ export function toForm(acta, defaults = {}) {
 function nullsToEmpty(obj) {
     const out = {};
     Object.entries(obj ?? {}).forEach(([k, v]) => {
-        out[k] = v === null && !['id', 'lider_id', 'attendee_id', 'sugerencia_rechazada'].includes(k) ? '' : v;
+        out[k] = v === null && !['id', 'lider_id', 'attendee_id', 'sugerencia_rechazada', 'geographic_unit_id'].includes(k) ? '' : v;
     });
     return out;
 }
@@ -105,6 +105,7 @@ export function toPayload(form) {
         })),
         compromisos: form.compromisos.filter(c => str(c.descripcion).trim()).map(c => ({
             id: c.id || null,
+            geographic_unit_id: c.geographic_unit_id || null,
             descripcion: str(c.descripcion).trim(),
             fecha_limite: blankToNull(c.fecha_limite),
             recordar_el: blankToNull(c.recordar_el),
@@ -225,6 +226,12 @@ export function failure(res, fallback) {
     return res.status ? errorFor(res.status, res.body) : fallback;
 }
 
+// The municipio a compromiso shows: its own, else its event's or organization's (marked), else «—».
+export function compromisoMunicipio(m, origen = 'evento') {
+    if (!m?.nombre) return '—';
+    return m.propio === false ? `${m.nombre} (${origen === 'organizacion' ? 'de la organización' : 'del evento'})` : m.nombre;
+}
+
 export function compromisosQuery(filters) {
     const params = new URLSearchParams();
     Object.entries(filters ?? {}).forEach(([k, v]) => { if (v !== null && v !== undefined && v !== '') params.set(k, v); });
@@ -308,7 +315,7 @@ const DATOS = {
 };
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const participanteDatos = p => ['nombre', 'perfil', 'municipio', 'telefono', 'cedula'].map(k => p[k] ?? null);
-const compromisoDatos = c => [c.descripcion, c.fecha_limite ?? null, c.recordar_el ?? null, c.responsables.map(r => [r.nombre, r.telefono ?? null])];
+const compromisoDatos = c => [c.descripcion, c.fecha_limite ?? null, c.recordar_el ?? null, c.geographic_unit_id ?? null, c.responsables.map(r => [r.nombre, r.telefono ?? null])];
 
 // What a correction changes: the confirmed acta against the payload to send, rows compared by id (as the server does).
 export function correctionSummary(acta, payload, asistentes = []) {
@@ -470,7 +477,7 @@ export function rowError(body, form) {
             const kept = row.responsables.filter(r => str(r.nombre).trim());
             const r = kept[Number(resp[1])];
             field = r ? `responsable:${r.key}` : 'descripcion';
-        } else if (!['descripcion', 'fecha_limite', 'recordar_el'].includes(rest)) field = 'descripcion';
+        } else if (!['descripcion', 'fecha_limite', 'recordar_el', 'geographic_unit_id'].includes(rest)) field = 'descripcion';
     }
     const text = [messages].flat()[0] ?? '';
     return {

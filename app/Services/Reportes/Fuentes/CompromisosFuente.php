@@ -92,6 +92,7 @@ class CompromisosFuente implements Fuente
             new Columna('origen', 'Origen', 'Origen'),
             new Columna('origen_nombre', 'Evento u organización', 'Origen'),
             new Columna('acta', 'Acta', 'Origen'),
+            // The compromiso's own municipio, else the event's or organization's.
             new Columna('municipio', 'Municipio', 'Origen', ordenable: true),
         ];
         if ($this->veVariosGrupos()) {
@@ -194,7 +195,7 @@ class CompromisosFuente implements Fuente
                 ->whereColumn('r.compromiso_id', 'c.id')->whereIn('r.nombre', $f['responsable']));
         }
         if (isset($f['municipio'])) {
-            $q->whereIn('m.id', $f['municipio']);
+            CompromisoListing::whereMunicipio($q, $f['municipio']);
         }
         if (isset($f['grupo'])) {
             $q->whereIn('c.campaign_id', $f['grupo']);
@@ -272,7 +273,7 @@ class CompromisosFuente implements Fuente
 
         match ($spec->ordenCampo) {
             'estado' => $q->orderByRaw($abiertos)->orderByRaw($sinFecha)->orderBy('c.fecha_limite'),
-            'municipio' => $q->orderByRaw('m.canonical_name asc'.self::nullsLast())->orderByRaw($sinFecha)->orderBy('c.fecha_limite'),
+            'municipio' => $q->orderByRaw(CompromisoListing::MUNICIPIO.' asc'.self::nullsLast())->orderByRaw($sinFecha)->orderBy('c.fecha_limite'),
             default => $q->orderByRaw($sinFecha)->orderBy('c.fecha_limite', $spec->ordenDir === 'desc' ? 'desc' : 'asc'),
         };
 

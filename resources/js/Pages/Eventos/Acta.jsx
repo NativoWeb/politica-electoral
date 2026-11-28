@@ -40,7 +40,7 @@ function despuesDeConfirmar(canEdit, canDelete) {
 // A BORRADOR is written by hand or prefilled from a Word file, saved as many times as needed and deleted freely;
 // "Confirmar acta" writes Votantes and the attendees (an organization: its members) and leaves it read-only; with
 // can.edit_confirmed (edit.actas) "Corregir acta" opens the same editor and saves through PUT …/correccion.
-export default function Acta({ evento, acta, defaults, asistentes, can, origen = null, historial = null }) {
+export default function Acta({ evento, acta, defaults, asistentes, can, origen = null, historial = null, municipios = [] }) {
     const isOrg = origen?.tipo === 'organizacion';
     const back = origen?.volver ?? `/eventos/${evento.id}`;
     const seccion = origen?.seccion ?? { label: 'EVENTOS', href: '/eventos' };
@@ -455,7 +455,7 @@ export default function Acta({ evento, acta, defaults, asistentes, can, origen =
                 <Section title="4. Compromisos">
                     {editable && <p className="text-[14px] text-[var(--color-ink-soft)]">Si un responsable ya está en Votantes, se le pregunta si es esa persona; si no, queda solo con nombre y teléfono.</p>}
                     {correcting && <p className="text-[16px] text-[var(--color-ink-soft)]">El estado y los avances de cada compromiso se conservan. Un compromiso con avances no se puede quitar.</p>}
-                    <ActaCompromisos error={rowErr} items={form.compromisos} onChange={v => set('compromisos', v)} disabled={!editable} confirmed={confirmed} />
+                    <ActaCompromisos error={rowErr} items={form.compromisos} onChange={v => set('compromisos', v)} disabled={!editable} confirmed={confirmed} municipios={municipios} />
                     {confirmed && !correcting && <Link href={isOrg ? '/eventos/compromisos?origen=organizacion' : '/eventos/compromisos'} className="inline-flex min-h-[44px] items-center text-[15px] font-bold text-[var(--color-primary)] underline">Seguimiento de los compromisos (estados y avances)</Link>}
                 </Section>
 

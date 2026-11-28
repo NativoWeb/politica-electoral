@@ -1532,9 +1532,19 @@ grupo político y territorio). La plantilla (generada con PhpSpreadsheet) trae:
   orden del día, en el mismo orden: toma el título de ese punto), Conclusiones (→ un punto más del desarrollo titulado
   "Conclusiones"; el acta no tiene campo propio) y Cierre. "Hora" sola acepta "10:45 - 12:00" (inicio y fin).
 - **Participantes**: Nombre, Cédula, Teléfono, Municipio, Perfil / cargo (cédula y teléfono con formato texto).
-- **Compromisos**: Descripción, Responsable, Teléfono del responsable, Fecha límite, Recordar el. Varios responsables: uno
+- **Compromisos**: Municipio, Descripción, Responsable, Teléfono del responsable, Fecha límite, Recordar el. Varios responsables: uno
   por línea o separados por `;`, con sus teléfonos en el mismo orden (misma regla que el Word). El compromiso no tiene
-  "observación": no está en la plantilla.
+  "observación": no está en la plantilla. **Municipio** (2026-11-28, opcional; una reunión de varios municipios): lista
+  desplegable con los municipios de Santander del territorio del usuario (hoja oculta «Municipios»; otro valor se permite
+  tras una advertencia). La lectura detecta las columnas por encabezado, así que una plantilla vieja sin la columna se lee
+  igual que antes (sin municipio). El texto se resuelve sin tildes ni mayúsculas y sin un «Municipio de» inicial, por el
+  nombre canónico o un alias de `geographic_aliases` (un alias de dos municipios no cuenta); no reconocido o fuera del
+  territorio → aviso «Compromisos, fila N: el municipio «X» no se reconoció / está fuera de su territorio; quedó vacío»,
+  el compromiso se carga sin municipio y el formulario muestra lo escrito. Al guardar, `compromisos.*.geographic_unit_id`
+  debe ser un municipio de esa lista (422 si no), salvo el que ese compromiso ya tenía (una corrección hecha por alguien de
+  territorio menor no lo pierde). Si el campo no llega en una corrección, el compromiso conserva el suyo. Seguimiento,
+  campana, correo y Reportes usan el municipio del compromiso y, si no tiene, el del evento u organización (filtro y
+  columna «Municipio»); la visibilidad del compromiso sigue siendo la de su evento u organización.
 - **Instrucciones** con un ejemplo ficticio; las hojas de datos van sin filas de ejemplo para no cargar datos falsos.
 
 La lectura devuelve lo mismo que la del .docx (borrador prellenado; participantes y responsables pasan por "¿Es esta
@@ -1555,7 +1565,8 @@ ninguna de las tres hojas → 422 `archivo`. Máximo 300 participantes y 150 com
 desarrollo jsonb, cierre, archivo_path/mime/nombre, created_by, updated_by), `event_acta_participantes` (acta_id, orden,
 nombre, perfil, municipio, telefono, cedula, lider_id, sugerencia_rechazada, attendee_id, created_lider, created_attendee — estas dos
 por la migración aditiva `2026_11_11_000001_add_created_flags_to_event_acta_participantes`, se llenan al confirmar), `event_compromisos` (acta_id,
-event_id, campaign_id, orden, descripcion, fecha_limite, recordar_el, estado), `event_compromiso_responsables`
+event_id, campaign_id, orden, descripcion, fecha_limite, recordar_el, estado; geographic_unit_id nullable por la migración aditiva
+`2026_11_28_000001_add_municipio_to_event_compromisos`), `event_compromiso_responsables`
 (compromiso_id, orden, nombre, telefono, lider_id, sugerencia_rechazada), `event_compromiso_avances` (compromiso_id, nota, estado_anterior, estado_nuevo, archivo_*, user_id, created_at).
 Amplía `event_attendees_source_check` con `'acta'` (en producción hoy: qr, operador, excel, ocr). El `down()` falla a
 propósito en PostgreSQL mientras existan asistentes con `source = 'acta'`.

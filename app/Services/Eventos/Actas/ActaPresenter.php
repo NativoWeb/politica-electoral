@@ -15,7 +15,7 @@ class ActaPresenter
 
     public static function payload(EventActa $acta): array
     {
-        $acta->loadMissing(['participantes', 'compromisos.responsables', 'creator:id,name', 'confirmer:id,name']);
+        $acta->loadMissing(['participantes', 'compromisos.responsables', 'compromisos.municipio:id,canonical_name', 'creator:id,name', 'confirmer:id,name']);
         $acta->compromisos->loadCount('avances');
 
         return [
@@ -42,6 +42,8 @@ class ActaPresenter
                 'descripcion' => $c->descripcion,
                 'fecha_limite' => $c->fecha_limite?->toDateString(),
                 'recordar_el' => $c->recordar_el?->toDateString(),
+                'geographic_unit_id' => $c->geographic_unit_id,
+                'municipio' => $c->municipio?->canonical_name,
                 'estado' => $c->estado,
                 'vencido' => $c->vencido(),
                 'avances' => (int) $c->avances_count,
