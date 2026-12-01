@@ -480,8 +480,9 @@ export default function WhatsApp({
             const [, month, day] = birthdayValue.split('-');
 
             if (month && day) {
-                params.birth_month = month;
-                params.birth_day = day;
+                // Without the leading zero: «01» is not an integer for the server.
+                params.birth_month = String(Number(month));
+                params.birth_day = String(Number(day));
             }
         }
 

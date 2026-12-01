@@ -78,6 +78,15 @@ class WhatsAppRecipientsPostgresTest extends TestCase
         ]);
     }
 
+    public function test_a_birthday_day_with_a_leading_zero_is_accepted(): void
+    {
+        // The screen sends the day of a date input («2026-12-01»): «01» used to fail «birth day debe ser un número entero».
+        $this->actingAs($this->user)->postJson('/admin/whatsapp/prepare', [
+            'template_id' => $this->templateId, 'select_all_matching' => true, 'source' => 'lideres',
+            'filter_municipio' => 'whatsapp paginado', 'birth_month' => '12', 'birth_day' => '01',
+        ])->assertJsonMissingValidationErrors(['birth_day', 'birth_month']);
+    }
+
     public function test_the_screen_filters_and_pages_the_lideres_in_sql(): void
     {
         $first = $this->screen();

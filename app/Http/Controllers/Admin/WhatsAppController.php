@@ -287,6 +287,13 @@ class WhatsAppController extends Controller
     public function prepare(Request $request)
     {
         $selectAllMatching = $request->boolean('select_all_matching');
+        // The birthday filter comes from a date input («2026-12-01»): «01» is a valid day, the integer rule rejects the zero.
+        foreach (['birth_month', 'birth_day'] as $key) {
+            $value = $request->input($key);
+            if (is_string($value) && preg_match('/^0+\d$/', $value)) {
+                $request->merge([$key => ltrim($value, '0')]);
+            }
+        }
 
         $validated = $request->validate([
             'template_id' => [
