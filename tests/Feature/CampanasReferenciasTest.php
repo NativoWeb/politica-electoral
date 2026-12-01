@@ -285,6 +285,60 @@ class CampanasReferenciasTest extends TestCase
         $this->assertSame($antes + 1, DB::table('puestos_votacion')->count(), 'only the Girón puesto of this test was added');
     }
 
+    public function test_two_similar_new_puestos_in_one_batch_save_nothing(): void
+    {
+        $ref = $this->crear();
+        $antes = DB::table('puestos_votacion')->count();
+        $nuevo = fn (string $nombre) => ['puesto_nuevo' => ['nombre' => $nombre, 'municipio_id' => $this->bucaramanga, 'comuna_id' => $this->comuna1], 'mesas' => 1];
+
+        $this->datos($ref, [$nuevo('Colegio Nuevo Sol'), $nuevo('Colegio Nuevo Sool')])->assertStatus(422)
+            ->assertJsonPath('errors', ['datos.1.puesto_nuevo' => ['¿Es «COLEGIO NUEVO SOL»? Escribe ese nombre exacto.']]);
+        $this->datos($ref, [$nuevo('Colegio Nuevo Sol'), $nuevo('colegio  nuevo sol')])->assertStatus(422)
+            ->assertJsonPath('errors', ['datos.1.puesto_nuevo' => ['El puesto «COLEGIO NUEVO SOL» está repetido.']]);
+        $this->assertSame($antes, DB::table('puestos_votacion')->count());
+        $this->assertSame([], $this->valores($ref));
+    }
+
+    public function test_an_item_names_a_single_target(): void
+    {
+        $ref = $this->crear();
+        $this->datos($ref, [['geographic_unit_id' => $this->comuna1, 'puesto_votacion_id' => $this->inem, 'mesas' => 1]])->assertStatus(422)
+            ->assertJsonPath('errors', ['datos.0.geographic_unit_id' => ['Elige un solo destino: un territorio, un puesto o un puesto nuevo.']]);
+        $this->datos($ref, [['puesto_votacion_id' => $this->inem, 'puesto_nuevo' => ['nombre' => 'Otro', 'municipio_id' => $this->bucaramanga, 'comuna_id' => $this->comuna1], 'mesas' => 1]])
+            ->assertStatus(422)->assertJsonValidationErrors('datos.0.puesto_votacion_id');
+        $this->assertSame([], $this->valores($ref));
+    }
+
+    public function test_choosing_a_reference_reloads_only_the_reference_props(): void
+    {
+        $primera = $this->crear();
+        $segunda = $this->crear(['nombre' => 'Atípica 2025', 'anio' => 2025]);
+        $this->datos($segunda, [['geographic_unit_id' => $this->comuna1, 'votaron' => 77]])->assertOk();
+
+        $json = array_keys($this->actingAs($this->user)->getJson("/campanas-electorales/{$this->bga->id}")->json('data'));
+        $this->actingAs($this->user)->get("/campanas-electorales/{$this->bga->id}")->assertOk()
+            ->assertInertia(function (AssertableInertia $p) use ($json, $primera) {
+                $props = array_keys($p->toArray()['props']);
+                $this->assertSame([], array_values(array_diff($json, $props)), 'the page gets every key of the JSON');
+                $p->where('referencia.id', $primera)
+                    ->reloadOnly(['referencias', 'referencia'], fn (AssertableInertia $r) => $r->missing('filas')->missing('totales')->missing('campana')
+                        ->has('referencias', 2)->where('referencia.id', $primera));
+            });
+
+        $this->actingAs($this->user)->get("/campanas-electorales/{$this->bga->id}?referencia={$segunda}")
+            ->assertInertia(function (AssertableInertia $p) use ($segunda) {
+                // The partial reload never builds the detail: no query of goals nor of fichas.
+                $sql = [];
+                DB::listen(function ($q) use (&$sql) {
+                    $sql[] = $q->sql;
+                });
+                $p->reloadOnly(['referencias', 'referencia'], fn (AssertableInertia $r) => $r
+                    ->missing('filas')->where('referencia.id', $segunda)->where("referencia.filas_por_unidad.{$this->comuna1}.votaron", 77));
+                $this->assertNotSame([], $sql);
+                $this->assertSame([], array_values(array_filter($sql, fn ($s) => str_contains($s, 'electoral_campaign_goals') || str_contains($s, '"lideres"'))));
+            });
+    }
+
     public function test_a_jal_only_reaches_the_puestos_of_its_comuna(): void
     {
         $jal = $this->campana(['name' => 'JAL Comuna 1', 'cargo' => 'jal', 'scope_level' => 'comuna'], [$this->comuna1]);

@@ -147,11 +147,33 @@ class ElectoralCampaignController extends Controller
     public function show(Request $request, ReferenciasService $referencias, string $id): Response|JsonResponse
     {
         $c = $this->access->find($id);
-        $data = $this->detalle->detalle($c) + $referencias->paraDetalle($c, $this->detalle->filas($c), $request->query('referencia'));
+        $refId = $request->query('referencia');
+        if (self::wantsData($request)) {
+            $data = $this->detalle->detalle($c) + $referencias->paraDetalle($c, $this->detalle->filas($c), $refId);
 
-        return self::wantsData($request)
-            ? response()->json(['success' => true, 'data' => $data])
-            : Inertia::render('CampanasElectorales/Detalle', $data);
+            return response()->json(['success' => true, 'data' => $data]);
+        }
+
+        // Lazy props: choosing another reference reloads only referencias/referencia, never the goals and progress.
+        $detalle = null;
+        $refs = null;
+        $props = [];
+        foreach (['campana', 'can', 'soloLectura', 'sugerencias', 'filas', 'totales'] as $k) {
+            $props[$k] = function () use (&$detalle, $c, $k) {
+                $detalle ??= $this->detalle->detalle($c);
+
+                return $detalle[$k];
+            };
+        }
+        foreach (['referencias', 'referencia'] as $k) {
+            $props[$k] = function () use (&$refs, $c, $k, $referencias, $refId) {
+                $refs ??= $referencias->paraDetalle($c, $this->detalle->filas($c), $refId);
+
+                return $refs[$k];
+            };
+        }
+
+        return Inertia::render('CampanasElectorales/Detalle', $props);
     }
 
     // GET /campanas-electorales/{id}/editar

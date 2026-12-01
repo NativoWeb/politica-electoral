@@ -449,12 +449,16 @@ class ReferenciasService
         }
 
         return ['filas' => $filas, 'porId' => $porId, 'municipios' => array_flip($municipios), 'soloComunas' => $soloComunas,
-            'puestos' => $puestos, 'porNombre' => $porNombre, 'todos' => $todos, 'nuevos' => []];
+            'puestos' => $puestos, 'porNombre' => $porNombre, 'todos' => $todos];
     }
 
     // The row an item names: ['clave', 'puesto' (bool), 'nuevo' (bool), 'unidad', 'territorio', 'nombre', ...] or ['error', 'campo'].
     private function destino(array $item, array &$ctx): array
     {
+        $destinos = array_values(array_filter(['geographic_unit_id', 'puesto_votacion_id', 'puesto_nuevo'], fn ($k) => isset($item[$k])));
+        if (count($destinos) > 1) {
+            return ['error' => 'Elige un solo destino: un territorio, un puesto o un puesto nuevo.', 'campo' => $destinos[0]];
+        }
         if (isset($item['geographic_unit_id'])) {
             $f = is_string($item['geographic_unit_id']) ? ($ctx['porId'][$item['geographic_unit_id']] ?? null) : null;
             if ($f === null) {
@@ -507,7 +511,7 @@ class ReferenciasService
         if ($existente === null) {
             foreach ($ctx['todos'][$municipio] ?? [] as $p) {
                 if ($p['norm'] === $norm || in_array($norm, $p['alias'], true)) {
-                    return ['error' => self::PUESTO_FUERA, 'campo' => $campo];
+                    return ['error' => ($p['nuevo'] ?? false) ? "El puesto «{$p['nombre']}» está repetido." : self::PUESTO_FUERA, 'campo' => $campo];
                 }
             }
         }
@@ -550,6 +554,8 @@ class ReferenciasService
         }
 
         $unidad = $comuna ?? $municipio;
+        // The next rows of the batch compare against this one too (two typings of the same new puesto).
+        $ctx['todos'][$municipio][] = ['id' => null, 'nombre' => Str::upper($nombre), 'norm' => $norm, 'comuna_id' => $comuna, 'alias' => [], 'nuevo' => true];
 
         return ['clave' => 'n:'.$municipio.'|'.$norm, 'campo' => $campo, 'puesto' => true, 'nuevo' => true, 'puesto_id' => null,
             'municipio_id' => $municipio, 'comuna_id' => $comuna, 'norm' => $norm, 'unidad' => $unidad,
