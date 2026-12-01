@@ -16,6 +16,7 @@ use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Inertia\Inertia;
@@ -33,6 +34,9 @@ class WhatsAppController extends Controller
         'barrio' => 'l.barrio',
         'estado' => "CASE WHEN l.is_active THEN 'Activo' ELSE 'Inactivo' END",
     ];
+
+    // Longest a birthday send may hold its lock (n8n answers within Http's 30 s timeout).
+    private const BIRTHDAY_LOCK_SECONDS = 120;
 
     // Values offered per filter of the screen.
     private const FILTER_OPTIONS_LIMIT = 500;
@@ -308,6 +312,7 @@ class WhatsAppController extends Controller
             ],
             'contact_ids.*' => ['uuid'],
             'select_all_matching' => ['nullable', 'boolean'],
+            'confirmar_repetido' => ['nullable', 'boolean'],
             'variables' => ['nullable', 'array'],
             'image_url' => ['nullable', 'url'],
             'image' => ['nullable', 'image', 'max:10240'],
@@ -592,6 +597,72 @@ class WhatsAppController extends Controller
             default => null,
         };
 
+        if ($campaignType !== 'birthday') {
+            return $this->createAndDispatch($request, $template, $recipients, $campaignType, $validated);
+        }
+
+        // One birthday greeting per campaign and day: a second click, or another tab, would message everyone twice.
+        // The lock covers the check, the send and the call to n8n, so two requests at once cannot both pass.
+        $date = Carbon::now('America/Bogota')->toDateString();
+        $lock = Cache::lock('whatsapp-cumpleanos:'.$template->campaign_id.':'.$date, self::BIRTHDAY_LOCK_SECONDS);
+        if (! $lock->get()) {
+            return response()->json([
+                'success' => false,
+                'en_curso' => true,
+                'message' => 'Ya se está preparando el saludo de cumpleaños de hoy. Espera unos segundos y revisa el historial.',
+            ], 409);
+        }
+
+        try {
+            $previous = $request->boolean('confirmar_repetido')
+                ? null
+                : $this->birthdaySendOf($template->campaign_id, $date);
+
+            if ($previous) {
+                // Everyone greeted today, across all of the day's sends; the time is the latest one's.
+                $count = (int) $previous->recipients_today;
+                $time = $previous->created_at?->copy()->setTimezone('America/Bogota')->format('H:i');
+
+                return response()->json([
+                    'success' => false,
+                    'duplicado' => true,
+                    'message' => 'Ya se envió el saludo de cumpleaños de hoy a '.number_format($count, 0, ',', '.')
+                        .' '.($count === 1 ? 'persona' : 'personas').($time ? ' (a las '.$time.')' : '').'. ¿Enviarlo de nuevo?',
+                    'enviados' => $count,
+                    'hora' => $time,
+                ], 409);
+            }
+
+            return $this->createAndDispatch($request, $template, $recipients, $campaignType, $validated);
+        } finally {
+            $lock->release();
+        }
+    }
+
+    // Today's latest birthday send of the campaign with someone in it (a send of n8n's daily list counts too), with
+    // recipients_today = the recipients of all of today's birthday sends of the campaign.
+    private function birthdaySendOf(string $campaignId, string $date): ?WhatsAppSend
+    {
+        $today = fn () => WhatsAppSend::query()
+            ->where('campaign_id', $campaignId)
+            ->where('campaign_type', 'birthday')
+            ->whereDate('campaign_date', $date);
+
+        $latest = $today()->whereHas('recipients')->latest('id')->first();
+        $latest?->setAttribute('recipients_today', WhatsAppSendRecipient::query()
+            ->whereIn('whatsapp_send_id', $today()->select('id'))->count());
+
+        return $latest;
+    }
+
+    // Saves the send with its recipients and hands it to n8n; a failure deletes it again.
+    private function createAndDispatch(
+        Request $request,
+        WhatsAppTemplate $template,
+        Collection $recipients,
+        ?string $campaignType,
+        array $validated
+    ) {
         $send = DB::transaction(function () use (
             $template,
             $recipients,

@@ -159,4 +159,26 @@ class WhatsAppRecipientsPostgresTest extends TestCase
         $this->assertSame(120, DB::table('whatsapp_send_recipients')->where('whatsapp_send_id', $sendId)->count());
         Http::assertSent(fn ($request) => count($request['recipients']) === 120);
     }
+
+    public function test_the_birthday_greeting_asks_before_going_out_twice_the_same_day(): void
+    {
+        if (DB::table('whatsapp_templates')->where('meta_name', 'oscarfc')->exists()) {
+            $this->markTestSkipped('This database already has the oscarfc template (meta_name is unique).');
+        }
+        config(['services.n8n.whatsapp_webhook' => 'https://n8n.test/webhook']);
+        Http::fake(['*' => Http::response(['ok' => true])]);
+        DB::table('whatsapp_templates')->where('id', $this->templateId)->update(['meta_name' => 'oscarfc']);
+
+        $this->prepare()->assertOk()->assertJsonPath('recipients_count', 120);
+        $this->prepare()->assertStatus(409)->assertJsonPath('duplicado', true)->assertJsonPath('enviados', 120);
+        $this->assertSame(1, DB::table('whatsapp_sends')->where('template_id', $this->templateId)->count());
+        Http::assertSentCount(1);
+
+        $this->actingAs($this->user)->postJson('/admin/whatsapp/prepare', [
+            'template_id' => $this->templateId, 'select_all_matching' => true, 'source' => 'lideres',
+            'filter_municipio' => 'whatsapp paginado', 'confirmar_repetido' => '1',
+        ])->assertOk();
+        $this->assertSame(2, DB::table('whatsapp_sends')->where('template_id', $this->templateId)->count());
+        Http::assertSentCount(2);
+    }
 }

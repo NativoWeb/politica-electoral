@@ -1,4 +1,5 @@
 import AppLayout from '@/Layouts/AppLayout';
+import ConfirmDialog from '@/Components/ConfirmDialog';
 import { Head, router } from '@inertiajs/react';
 import { useMemo, useState, useEffect } from 'react';
 
@@ -212,6 +213,8 @@ export default function WhatsApp({
     const [isSending, setIsSending] = useState(false);
     const [sendMessage, setSendMessage] = useState('');
     const [sendError, setSendError] = useState('');
+    // Today's birthday greeting already went out: the server's question, answered in a dialog.
+    const [repeatQuestion, setRepeatQuestion] = useState('');
 
     // Se conserva el sondeo para evitar preparar otro envío mientras
     // el actual sigue en progreso. Ya no se muestra la tabla de seguimiento.
@@ -676,7 +679,7 @@ export default function WhatsApp({
         setSendError('');
     };
 
-    const prepareSending = async () => {
+    const prepareSending = async ({ confirmRepeat = false } = {}) => {
         if (
             !selectedTemplate ||
             selectedCount === 0 ||
@@ -705,6 +708,10 @@ export default function WhatsApp({
 
         formData.set('template_id', String(selectedTemplate.id));
         formData.set('source', source);
+
+        if (confirmRepeat) {
+            formData.append('confirmar_repetido', '1');
+        }
 
         if (selectAllMatching) {
             formData.append('select_all_matching', '1');
@@ -746,6 +753,11 @@ export default function WhatsApp({
             });
 
             const data = await response.json();
+
+            if (response.status === 409 && data?.duplicado) {
+                setRepeatQuestion(data.message);
+                return;
+            }
 
             if (!response.ok) {
                 throw new Error(
@@ -1686,7 +1698,7 @@ export default function WhatsApp({
                             <div className="pt-2">
                                 <button
                                     type="button"
-                                    onClick={prepareSending}
+                                    onClick={() => prepareSending()}
                                     disabled={!canSend}
                                     className={`rounded-lg bg-[var(--color-primary)] px-5 py-2.5 text-sm font-semibold text-white ${
                                         !canSend
@@ -2166,6 +2178,20 @@ export default function WhatsApp({
                     </div>
                 </div>
             </div>
+
+            {repeatQuestion && (
+                <ConfirmDialog
+                    title="Saludo de cumpleaños ya enviado"
+                    message={repeatQuestion}
+                    confirmLabel="Enviar de nuevo"
+                    danger
+                    onCancel={() => setRepeatQuestion('')}
+                    onConfirm={() => {
+                        setRepeatQuestion('');
+                        prepareSending({ confirmRepeat: true });
+                    }}
+                />
+            )}
 
             {canViewAnalytics && analyticsOpen && (
                 <div
