@@ -5,6 +5,7 @@ import { downloadMunicipio, downloadProvincia, isDownloaded, getAllOfflineData }
 import { fmt, partyLogo, partyColor, partyKey } from '@/lib/electoral';
 import { apiFetch } from '@/lib/api';
 import { CARGOS_DISPONIBLES, AREA_METROPOLITANA, ASISTENTES_EVENTO_LABEL, VOTANTES_LABEL, coversAllTipos, tipoOptionsFor, inAreaMetropolitana, municipioLabel } from '@/lib/mapaPoliticoConstants';
+import { cedulaMatches, searchedCedula } from '@/lib/cedulaSearch';
 import { appendNew, mergeSectionRows, nextOffset, remainingInSection, sectionQuery } from '@/lib/mapaPoliticoPaging';
 import SectionLoadMore from '@/Components/SectionLoadMore';
 import { canSeeEventAttendees } from '@/lib/eventosIntegracion';
@@ -401,8 +402,11 @@ export default function MapaPolitico({ data: serverData = [], municipios = [], p
         let result = allData;
         const f = localFilters;
         if (f.search) {
+            const cedula = searchedCedula(f.search);
             const q = f.search.toLowerCase();
-            result = result.filter(r => (r.nombre || '').toLowerCase().includes(q) || (r.cedula || '').includes(q));
+            result = cedula
+                ? result.filter(r => cedulaMatches(r.cedula, cedula))
+                : result.filter(r => (r.nombre || '').toLowerCase().includes(q) || (r.cedula || '').includes(q));
         }
         if (f.municipio) {
             result = result.filter(r => r.municipioId === f.municipio || r.municipio_id === f.municipio);
@@ -678,7 +682,7 @@ export default function MapaPolitico({ data: serverData = [], municipios = [], p
                         )}
                         <svg className={`w-4 h-4 transition-transform ${filtersOpen ? 'rotate-180' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}><path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" /></svg>
                     </button>
-                    <input type="text" value={localSearch} onChange={e => setLocalSearch(e.target.value)} onKeyDown={handleSearch} placeholder="Buscar nombre..."
+                    <input type="text" value={localSearch} onChange={e => setLocalSearch(e.target.value)} onKeyDown={handleSearch} placeholder="Nombre o cédula…" aria-label="Buscar por nombre o cédula"
                         className="flex-1 min-w-0 text-[14px] border border-[var(--color-line)] rounded-lg px-3 py-2.5 focus:outline-none focus:border-[var(--color-primary)] text-[var(--color-ink)]" />
                     <button onClick={() => applyFilters({ search: localSearch || undefined })} className="px-3 py-2.5 bg-[var(--color-primary)] text-white text-[13px] font-bold rounded-lg flex-shrink-0">
                         <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" /></svg>
@@ -823,7 +827,7 @@ export default function MapaPolitico({ data: serverData = [], municipios = [], p
                         {/* Search visible only on desktop (mobile has it above) */}
                         <div className="hidden lg:block">
                             <label className="block text-[12px] font-extrabold uppercase tracking-wider text-[var(--color-ink)] mb-1">Buscar</label>
-                            <input type="text" value={localSearch} onChange={e => setLocalSearch(e.target.value)} onKeyDown={handleSearch} placeholder="Nombre..."
+                            <input type="text" value={localSearch} onChange={e => setLocalSearch(e.target.value)} onKeyDown={handleSearch} placeholder="Nombre o cédula…"
                                 className="text-[15px] border border-[var(--color-line)] rounded-lg px-4 py-3 w-[240px] focus:outline-none focus:border-[var(--color-primary)] text-[var(--color-ink)]" />
                         </div>
                         <div className="col-span-2 lg:col-span-1 flex gap-2 pt-1 lg:pt-4">

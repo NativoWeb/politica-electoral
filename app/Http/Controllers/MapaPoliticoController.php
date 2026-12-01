@@ -45,6 +45,12 @@ class MapaPoliticoController extends Controller
 {
     use FiltersByCargo, ScopesTerritory;
 
+    // Digits from which a cédula search also matches the cédulas starting with them.
+    public const CEDULA_PREFIX_MIN = 6;
+
+    // Fichas of a cédula search whose candidates are looked up (a prefix may match several).
+    private const CEDULA_LINK_MAX = 50;
+
     // #3: Escape LIKE wildcards to prevent wildcard injection
     private function escapeLike(string $value): string
     {
@@ -399,6 +405,7 @@ class MapaPoliticoController extends Controller
 
         // #3: Escape search for ILIKE
         $searchEscaped = $search ? $this->escapeLike($search) : null;
+        $cedulaSearch = self::searchedCedula($search);
         $barrioEscaped = $barrio ? $this->escapeLike($barrio) : null;
 
         // Santander plus the municipios of other departamentos with fichas of the visible campaigns.
@@ -458,8 +465,13 @@ class MapaPoliticoController extends Controller
 
             return $query;
         };
-        $sectionFilters = compact('tipos', 'seesEventos', 'campana', 'munId', 'provinciaIds', 'searchEscaped', 'cargos',
-            'barrios_filter', 'partido', 'destacado', 'profesion', 'applyEstado');
+        $sectionFilters = compact('tipos', 'seesEventos', 'campana', 'munId', 'provinciaIds', 'searchEscaped', 'cedulaSearch',
+            'cargos', 'barrios_filter', 'partido', 'destacado', 'profesion', 'applyEstado');
+        // A candidate has no cédula: a cédula search reaches it through the own ficha of the same name and municipio,
+        // the one its row unifies with below.
+        $cedulaFichas = $cedulaSearch !== null && $electoral && $page === null
+            ? $this->fichasWithCedula($cedulaSearch, $applyEstado, $munId, $provinciaIds)
+            : null;
 
         if ($page !== null) {
             $query = $this->personSectionQuery($page['section'], $sectionFilters);
@@ -475,7 +487,8 @@ class MapaPoliticoController extends Controller
             $nextOffset = $page['offset'] + count($rows);
             // A ficha already shown merged into its Alcaldía/Concejo row on the page is not listed again.
             if ($electoral && $rows !== []) {
-                $merged = $this->candidateKeys($rows, $tipoMatch, $cargos, $noGeoFilter, $searchEscaped);
+                // The fichas of a cédula search are already the searched ones: their namesake candidates need no name match.
+                $merged = $this->candidateKeys($rows, $tipoMatch, $cargos, $noGeoFilter, $cedulaSearch !== null ? null : $searchEscaped);
                 $own = $this->campaign()->ownId() ?? '';
                 $index = self::municipioIndex();
                 $rows = array_values(array_filter($rows, fn ($row) => ($row['campaign_id'] ?? null) !== $own
@@ -511,9 +524,7 @@ class MapaPoliticoController extends Controller
             } elseif ($provinciaIds) {
                 $query->whereIn('con.geographic_unit_id', $provinciaIds);
             }
-            if ($searchEscaped) {
-                $query->where('p.full_name', 'ilike', "%{$searchEscaped}%");
-            }
+            $this->wherePersonSearched($query, $searchEscaped, $cedulaFichas, 'con.geographic_unit_id');
             if (! empty($cargos)) {
                 $query->whereIn(DB::raw("CASE WHEN c.outcome = 'elected' THEN 'Alcalde Electo' ELSE 'Candidato Alcaldía' END"), $cargos);
             }
@@ -552,9 +563,7 @@ class MapaPoliticoController extends Controller
             } elseif ($provinciaIds) {
                 $query->whereIn('con.geographic_unit_id', $provinciaIds);
             }
-            if ($searchEscaped) {
-                $query->where('p.full_name', 'ilike', "%{$searchEscaped}%");
-            }
+            $this->wherePersonSearched($query, $searchEscaped, $cedulaFichas, 'con.geographic_unit_id');
             if (! empty($cargos)) {
                 $query->whereIn(DB::raw("CASE WHEN c.outcome = 'elected' THEN 'Concejal' ELSE 'Candidato Concejo' END"), $cargos);
             }
@@ -635,9 +644,8 @@ class MapaPoliticoController extends Controller
                     ->selectRaw('? as tipo_registro', [$label])
                     ->selectRaw("CASE WHEN c.outcome = 'elected' THEN ? ELSE ? END as cargo", array_values(self::CORP_CARGOS[$info['corp']]));
 
-                if ($searchEscaped) {
-                    $query->where('p.full_name', 'ilike', "%{$searchEscaped}%");
-                }
+                // Departmental: the candidate unifies with the namesake ficha wherever it lives.
+                $this->wherePersonSearched($query, $searchEscaped, $cedulaFichas, null);
                 [$electo, $candidato] = array_values(self::CORP_CARGOS[$info['corp']]);
                 $this->whereOutcomeCargoIn($query, $electo, $candidato, $cargos);
 
@@ -866,6 +874,70 @@ class MapaPoliticoController extends Controller
         return $rows;
     }
 
+    // The search box holds a cédula when only digits remain without dots, spaces and dashes ("1.098.639.719"):
+    // those digits, or null for a name.
+    public static function searchedCedula(?string $search): ?string
+    {
+        $cedula = Cedula::normalize($search);
+
+        return $cedula !== null && $cedula !== '' && ctype_digit($cedula) ? $cedula : null;
+    }
+
+    // The exact cédula, and the cédulas starting with it from CEDULA_PREFIX_MIN digits on: fewer digits would match a
+    // whole city. Equality uses lideres_cedula_idx, the prefix lideres_cedula_trgm.
+    private function whereCedulaSearched(Builder $query, string $cedula, string $column = 'cedula'): void
+    {
+        if (strlen($cedula) >= self::CEDULA_PREFIX_MIN) {
+            $query->where($column, 'like', $cedula.'%');
+        } else {
+            $query->where($column, $cedula);
+        }
+    }
+
+    // Name and municipio of the own fichas with the searched cédula (the ones an electoral row unifies with), with
+    // the page's estado and territory.
+    private function fichasWithCedula(string $cedula, Closure $applyEstado, ?string $munId, ?array $provinciaIds): array
+    {
+        $query = $this->ownLideres();
+        $applyEstado($query);
+        $this->whereCedulaSearched($query, $cedula);
+        if ($munId) {
+            $query->where('geographic_unit_id', $munId);
+        } elseif ($provinciaIds) {
+            $query->whereIn('geographic_unit_id', $provinciaIds);
+        }
+
+        return $query->orderBy('nombre')->limit(self::CEDULA_LINK_MAX)->get(['nombre', 'geographic_unit_id'])->all();
+    }
+
+    // The search of an electoral (persons) query: the name typed, or for a cédula the candidates named like one of
+    // $cedulaFichas, in its municipio when $geoColumn is given.
+    private function wherePersonSearched(Builder $query, ?string $searchEscaped, ?array $cedulaFichas, ?string $geoColumn): void
+    {
+        if ($cedulaFichas === null) {
+            if ($searchEscaped) {
+                $query->where('p.full_name', 'ilike', "%{$searchEscaped}%");
+            }
+
+            return;
+        }
+        if ($cedulaFichas === []) {
+            $query->whereRaw('1 = 0');
+
+            return;
+        }
+        $query->where(function ($q) use ($cedulaFichas, $geoColumn) {
+            foreach ($cedulaFichas as $ficha) {
+                $q->orWhere(function ($w) use ($ficha, $geoColumn) {
+                    $w->whereIn(DB::raw('LOWER(TRIM(p.full_name))'), self::nameVariants([$ficha->nombre]));
+                    if ($geoColumn !== null) {
+                        $w->where($geoColumn, $ficha->geographic_unit_id);
+                    }
+                });
+            }
+        });
+    }
+
     // personKey => true of the Alcaldía and Concejo candidates that the listing shows with the same filters and that
     // share name and municipio with these fichas: rows() merges those fichas into the candidate's row.
     private function candidateKeys(array $rows, Closure $tipoMatch, array $cargos, bool $noGeoFilter, ?string $searchEscaped): array
@@ -963,7 +1035,9 @@ class MapaPoliticoController extends Controller
         } elseif ($f['provinciaIds']) {
             $query->whereIn('geographic_unit_id', $f['provinciaIds']);
         }
-        if ($f['searchEscaped']) {
+        if ($f['cedulaSearch'] ?? null) {
+            $this->whereCedulaSearched($query, $f['cedulaSearch']);
+        } elseif ($f['searchEscaped']) {
             $search = $f['searchEscaped'];
             $query->where(fn ($q) => $q->where('nombre', 'ilike', "%{$search}%")->orWhere('cedula', 'like', "%{$search}%"));
         }
