@@ -84,6 +84,11 @@ export function normalizarCampana(raw = {}) {
     const cargo = r.cargo ?? '';
     const territorioIds = r.territorio_ids ?? (r.territorio?.unidades ?? []).filter(u => u.tipo !== 'department').map(u => u.id);
     const total = num(r.metas?.total) ?? 0;
+    const partidos = (Array.isArray(r.partidos) ? r.partidos : (r.partido ? [r.partido] : []))
+        .filter(p => p?.id).map(p => ({ id: p.id, nombre: texto(p.nombre) }));
+    const partidoIds = Array.isArray(r.political_organization_ids)
+        ? r.political_organization_ids
+        : (partidos.length ? partidos.map(p => p.id) : (r.political_organization_id ? [r.political_organization_id] : []));
     return {
         id: r.id,
         nombre: texto(r.name),
@@ -94,8 +99,9 @@ export function normalizarCampana(raw = {}) {
         candidatoId: r.candidate_person_id ?? r.candidato?.person_id ?? null,
         candidatoNombre: texto(r.candidato_nombre ?? r.candidato?.nombre ?? r.candidate_name),
         candidatoTexto: texto(r.candidate_name),
-        partidoId: r.political_organization_id ?? r.partido?.id ?? null,
-        partidoNombre: texto(r.partido?.nombre),
+        partidoIds,
+        partidos,
+        partidoNombre: partidos.map(p => p.nombre).filter(Boolean).join(' · '),
         alcance: r.scope_level ?? null,
         territorioIds,
         territorioResumen: texto(r.territorio?.resumen),
@@ -324,7 +330,6 @@ export function contarComunas(fila) {
 
 export function formularioInicial(campana = null, opciones = null) {
     const c = campana;
-    const f = opciones?.factores ?? FACTORES;
     const cargo = cargoDe(c?.cargo);
     return {
         nombre: c?.nombre ?? '',
@@ -333,19 +338,23 @@ export function formularioInicial(campana = null, opciones = null) {
         fecha: c?.fecha ? String(c.fecha).slice(0, 10) : '',
         candidatoId: c?.candidatoId ?? null,
         candidatoNombre: c?.candidatoNombre ?? '',
-        partidoId: c?.partidoId ?? '',
+        partidoIds: c?.partidoIds ?? [],
         alcance: c?.alcance === 'municipality' && cargo?.territorio === 'departamento_o_municipios' ? 'municipios' : 'departamento',
         territorioIds: cargo?.territorio === 'departamento' ? [] : c?.territorioIds ?? [],
-        factor_votos: decimal(c?.factores?.factor_votos ?? f.factor_votos.defecto),
-        factor_registro: decimal(c?.factores?.factor_registro ?? f.factor_registro.defecto),
-        votos_por_lider: String(c?.factores?.votos_por_lider ?? f.votos_por_lider.defecto),
     };
 }
 
-const aNumero = (t) => {
-    const s = String(t ?? '').trim().replace(',', '.');
-    return s === '' ? NaN : Number(s);
-};
+export const PARTIDOS_MAX = 20;
+
+// For the party search box: without accents, case or extra spaces.
+export function sinTildes(v) {
+    return String(v ?? '').normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+export function filtrarPartidos(partidos, q) {
+    const t = sinTildes(q);
+    return t ? partidos.filter(p => sinTildes(p.nombre).includes(t)) : partidos;
+}
 
 export function validarFormulario(f, opciones = null) {
     const e = {};
@@ -361,16 +370,12 @@ export function validarFormulario(f, opciones = null) {
     if (cargo?.territorio === 'municipio' && f.territorioIds.length !== 1) e.territorio = 'Elige un municipio';
     if (cargo?.territorio === 'comuna' && f.territorioIds.length !== 1) e.territorio = 'Elige una comuna o corregimiento';
     if (cargo?.territorio === 'departamento_o_municipios' && f.alcance === 'municipios' && f.territorioIds.length === 0) e.territorio = 'Elige al menos un municipio';
-    Object.entries(opciones?.factores ?? FACTORES).forEach(([clave, def]) => {
-        const n = aNumero(f[clave]);
-        if (!Number.isFinite(n) || n < def.min || n > def.max || (!def.decimal && !Number.isInteger(n))) {
-            e[clave] = `Escribe un número entre ${def.decimal ? decimal(def.min) : numero(def.min)} y ${def.decimal ? decimal(def.max) : numero(def.max)}`;
-        }
-    });
+    if ((f.partidoIds ?? []).length > PARTIDOS_MAX) e.partido = `Puedes marcar hasta ${PARTIDOS_MAX} partidos`;
     return e;
 }
 
-// The body of POST and PUT /campanas-electorales/{id}. Department: no ids (the server sets Santander).
+// The body of POST and PUT /campanas-electorales/{id}. Department: no ids (the server sets Santander). The factors
+// are not sent: the server keeps the saved ones (or the defaults on a new campaign).
 export function cuerpoFormulario(f) {
     const cargo = cargoDe(f.cargo);
     let scope = 'department';
@@ -385,19 +390,16 @@ export function cuerpoFormulario(f) {
         election_date: f.fecha || null,
         candidate_person_id: f.candidatoId || null,
         candidate_name: f.candidatoId ? null : (f.candidatoNombre.trim() || null),
-        political_organization_id: f.partidoId || null,
+        political_organization_ids: [...new Set(f.partidoIds ?? [])],
         scope_level: scope,
         territorio_ids: ids,
-        factor_votos: aNumero(f.factor_votos),
-        factor_registro: aNumero(f.factor_registro),
-        votos_por_lider: aNumero(f.votos_por_lider),
     };
 }
 
 // The server's 422 errors (Laravel field names) on the form's fields.
 const CAMPO_FORM = {
     name: 'nombre', cargo: 'cargo', election_year: 'anio', election_date: 'fecha', candidate_person_id: 'candidato',
-    candidate_name: 'candidato', political_organization_id: 'partido', scope_level: 'territorio', territorio_ids: 'territorio',
+    candidate_name: 'candidato', political_organization_id: 'partido', political_organization_ids: 'partido', scope_level: 'territorio', territorio_ids: 'territorio',
     territorio: 'territorio', factor_votos: 'factor_votos', factor_registro: 'factor_registro', votos_por_lider: 'votos_por_lider',
     grupo: 'general',
 };

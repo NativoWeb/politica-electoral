@@ -84,7 +84,10 @@ describe('Lista de campañas', () => {
         const primera = screen.getByRole('heading', { name: 'Gobernación 2027' }).closest('li');
         expect(within(primera).getByText('87 municipios · Metas cargadas: 12 de 87')).toBeInTheDocument();
         expect(within(primera).getByText(/Ana Ruiz · Centro Democrático/)).toBeInTheDocument();
-        expect(within(primera).getByRole('link', { name: 'Ver campaña Gobernación 2027' })).toHaveAttribute('href', '/campanas-electorales/e1');
+        // The whole card is one link to the Detalle; no separate buttons.
+        expect(primera.querySelectorAll('a')).toHaveLength(1);
+        expect(within(primera).getByRole('link', { name: /Gobernación 2027/ })).toHaveAttribute('href', '/campanas-electorales/e1');
+        expect(within(primera).queryByRole('link', { name: /Ver tablero|Ver campaña/ })).not.toBeInTheDocument();
         expect(screen.getByText('Grupo político: Alejandro Cárdenas · Solo lectura')).toBeInTheDocument();
     });
 
@@ -167,7 +170,7 @@ const OPCIONES = {
     departamento: { id: 'sant', nombre: 'Santander' },
     municipios: [{ id: 'giron', nombre: 'Girón' }, { id: 'bga', nombre: 'Bucaramanga' }],
     comunas: [{ id: 'c1', nombre: 'Comuna 1 Norte', tipo: 'comuna', municipio_id: 'bga', municipio: 'Bucaramanga' }],
-    partidos: [{ id: 'cd', nombre: 'Centro Democrático' }],
+    partidos: [{ id: 'cd', nombre: 'Centro Democrático' }, { id: 'cdx', nombre: 'CENTRO DEMOCRATICO' }, { id: 'verde', nombre: 'Alianza Verde' }],
     factores: { factor_votos: { defecto: 1.1, min: 0.5, max: 3 }, factor_registro: { defecto: 1, min: 0.1, max: 3 }, votos_por_lider: { defecto: 50, min: 5, max: 1000 } },
 };
 
@@ -236,18 +239,69 @@ describe('Formulario de campaña', () => {
         vi.useRealTimers();
     });
 
-    it('without permission to search (no electoral results), never offers it nor talks about suggestions', () => {
+    it('without permission to search (no electoral results), never offers it', () => {
         render(<Formulario opciones={OPCIONES} puedeBuscarCandidatos={false} />);
         expect(screen.queryByLabelText('Busca al candidato en la plataforma')).not.toBeInTheDocument();
-        expect(screen.queryByText('Se usa para sugerir metas.')).not.toBeInTheDocument();
     });
 
-    it('with results, the party says what it is for; the factors show two decimals', () => {
+    it('has no section about how goals are suggested and sends no factors', async () => {
+        globalThis.fetch = vi.fn(() => json({ success: true, data: { campana: { id: 'nueva' } } }, 201));
         render(<Formulario opciones={OPCIONES} />);
-        expect(screen.getByText('Se usa para sugerir metas.')).toBeInTheDocument();
-        fireEvent.click(screen.getByRole('button', { name: 'Cómo sugerimos las metas' }));
-        expect(screen.getByLabelText('Votos que queremos sacar')).toHaveValue('1,10');
-        expect(screen.getByLabelText('Votantes que hay que registrar')).toHaveValue('1,00');
+        expect(screen.queryByText('Cómo sugerimos las metas')).not.toBeInTheDocument();
+        expect(screen.queryByText('Se usa para sugerir metas.')).not.toBeInTheDocument();
+        expect(screen.queryByLabelText('Votos que queremos sacar')).not.toBeInTheDocument();
+        fireEvent.change(screen.getByLabelText('Nombre de la campaña'), { target: { value: 'Gobernación 2027' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Gobernación' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Guardar campaña' }));
+        await waitFor(() => expect(llamadas('POST', '/campanas-electorales')).toHaveLength(1));
+        const body = cuerpo(llamadas('POST', '/campanas-electorales')[0]);
+        expect(body).not.toHaveProperty('factor_votos');
+        expect(body).not.toHaveProperty('factor_registro');
+        expect(body).not.toHaveProperty('votos_por_lider');
+        expect(body.political_organization_ids).toEqual([]);
+    });
+
+    it('parties: the search ignores accents and case, several can be marked, none is «Sin partido»', async () => {
+        globalThis.fetch = vi.fn(() => json({ success: true, data: { campana: { id: 'nueva' } } }, 201));
+        render(<Formulario opciones={OPCIONES} />);
+        expect(screen.getByText('Sin partido')).toBeInTheDocument();
+        fireEvent.change(screen.getByLabelText('Busca y marca los partidos'), { target: { value: 'centro' } });
+        expect(screen.getByLabelText('Centro Democrático')).toBeInTheDocument();
+        expect(screen.getByLabelText('CENTRO DEMOCRATICO')).toBeInTheDocument();
+        expect(screen.queryByLabelText('Alianza Verde')).not.toBeInTheDocument();
+        fireEvent.change(screen.getByLabelText('Busca y marca los partidos'), { target: { value: 'DEMOCRÁTICO' } });
+        expect(screen.getByLabelText('CENTRO DEMOCRATICO')).toBeInTheDocument();
+        fireEvent.click(screen.getByLabelText('Centro Democrático'));
+        fireEvent.change(screen.getByLabelText('Busca y marca los partidos'), { target: { value: 'verde' } });
+        fireEvent.click(screen.getByLabelText('Alianza Verde'));
+        expect(screen.getByText('Centro Democrático · Alianza Verde')).toBeInTheDocument();
+        fireEvent.change(screen.getByLabelText('Busca y marca los partidos'), { target: { value: 'zzz' } });
+        expect(screen.getByText('Ningún partido se llama así.')).toBeInTheDocument();
+
+        fireEvent.change(screen.getByLabelText('Nombre de la campaña'), { target: { value: 'Gobernación 2027' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Gobernación' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Guardar campaña' }));
+        await waitFor(() => expect(llamadas('POST', '/campanas-electorales')).toHaveLength(1));
+        expect(cuerpo(llamadas('POST', '/campanas-electorales')[0]).political_organization_ids).toEqual(['cd', 'verde']);
+    });
+
+    it('editing: the saved parties come marked and unmarking all leaves «Sin partido»', () => {
+        render(<Formulario opciones={OPCIONES} campana={{ id: 'e1', name: 'X', cargo: 'gobernacion', election_year: 2027, political_organization_ids: ['verde', 'cd'], territorio_ids: [] }} />);
+        expect(screen.getByLabelText('Alianza Verde')).toBeChecked();
+        expect(screen.getByLabelText('Centro Democrático')).toBeChecked();
+        expect(screen.getByText('Alianza Verde · Centro Democrático')).toBeInTheDocument();
+        fireEvent.click(screen.getByLabelText('Alianza Verde'));
+        fireEvent.click(screen.getByLabelText('Centro Democrático'));
+        expect(screen.getByText('Sin partido')).toBeInTheDocument();
+    });
+
+    it('a 422 on the parties shows under the party field', async () => {
+        globalThis.fetch = vi.fn(() => json({ message: 'x', errors: { 'political_organization_ids.1': ['Marcaste el mismo partido dos veces.'] } }, 422));
+        render(<Formulario opciones={OPCIONES} />);
+        fireEvent.change(screen.getByLabelText('Nombre de la campaña'), { target: { value: 'Gobernación 2027' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Gobernación' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Guardar campaña' }));
+        expect(await screen.findByText('Marcaste el mismo partido dos veces.')).toHaveAttribute('id', 'error-partido');
     });
 });
 

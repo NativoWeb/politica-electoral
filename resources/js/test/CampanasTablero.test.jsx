@@ -508,9 +508,10 @@ describe('Tablero en el teléfono', () => {
 });
 
 describe('Entradas al tablero', () => {
-    it('each card of the list has «Ver tablero»', () => {
+    it('the list has no «Ver tablero»: the card opens the campaign', () => {
         render(<Lista campanas={[campanaRaw()]} can={{ manage: true }} filtros={{ archivadas: false }} />);
-        expect(screen.getByRole('link', { name: 'Ver tablero de Gobernación 2027' })).toHaveAttribute('href', `/campanas-electorales/${IDS.campana}/tablero`);
+        expect(screen.queryByRole('link', { name: /Ver tablero/ })).not.toBeInTheDocument();
+        expect(screen.getByRole('link', { name: /Gobernación 2027/ })).toHaveAttribute('href', `/campanas-electorales/${IDS.campana}`);
     });
 
     it('the campaign detail has «Ver tablero», also read-only', () => {

@@ -37,6 +37,8 @@ class ElectoralCampaignRequest extends FormRequest
             'candidate_person_id' => ['nullable', 'uuid'],
             'candidate_name' => ['nullable', 'string', 'max:160'],
             'political_organization_id' => ['nullable', 'uuid'],
+            'political_organization_ids' => ['nullable', 'array', 'max:'.(int) config('campanas_electorales.partidos_max')],
+            'political_organization_ids.*' => ['uuid', 'distinct:ignore_case'],
             'scope_level' => ['nullable', 'string', Rule::in([ElectoralCampaign::SCOPE_DEPARTMENT, ElectoralCampaign::SCOPE_MUNICIPALITY, ElectoralCampaign::SCOPE_COMUNA])],
             'territorio_ids' => ['nullable', 'array', 'max:200'],
             'territorio_ids.*' => ['uuid'],
@@ -60,6 +62,10 @@ class ElectoralCampaignRequest extends FormRequest
             'candidate_person_id.*' => 'Elige un candidato de la lista.',
             'candidate_name.max' => 'El nombre del candidato puede tener hasta 160 letras.',
             'political_organization_id.*' => 'Elige un partido de la lista.',
+            'political_organization_ids.max' => 'Puedes marcar hasta '.(int) config('campanas_electorales.partidos_max').' partidos.',
+            'political_organization_ids.array' => 'Elige los partidos de la lista.',
+            'political_organization_ids.*.distinct' => 'Marcaste el mismo partido dos veces.',
+            'political_organization_ids.*.*' => 'Elige los partidos de la lista.',
             'scope_level.*' => 'Ese alcance no corresponde al cargo.',
             'territorio_ids.*' => 'Elige el territorio de la lista.',
             'territorio_ids.*.*' => 'Elige el territorio de la lista.',
@@ -70,9 +76,9 @@ class ElectoralCampaignRequest extends FormRequest
     }
 
     /**
-     * The campaign's columns and its territory units, after the rules that need the database.
+     * The campaign's columns, its territory units and its parties (principal first), after the rules that need the database.
      *
-     * @return array{0: array<string, mixed>, 1: array<int, string>}
+     * @return array{0: array<string, mixed>, 1: array<int, string>, 2: array<int, string>}
      */
     public function datos(ElectoralCampaignAccess $access, string $grupoId): array
     {
@@ -104,10 +110,15 @@ class ElectoralCampaignRequest extends FormRequest
                 $errores['candidate_person_id'] = 'Elige un candidato de la lista.';
             }
         }
-        $partyId = $v['political_organization_id'] ?? null;
-        if ($partyId !== null && ! DB::table('political_organizations')->where('id', $partyId)->whereNull('merged_into_id')->exists()) {
-            $errores['political_organization_id'] = 'Elige un partido de la lista.';
+        // political_organization_ids (the form) wins; a body with only political_organization_id is a single party.
+        $partidos = array_map('strtolower', array_key_exists('political_organization_ids', $v)
+            ? array_values($v['political_organization_ids'] ?? [])
+            : (isset($v['political_organization_id']) ? [$v['political_organization_id']] : []));
+        $campoPartido = array_key_exists('political_organization_ids', $v) ? 'political_organization_ids' : 'political_organization_id';
+        if ($partidos !== [] && DB::table('political_organizations')->whereIn('id', $partidos)->whereNull('merged_into_id')->count() !== count($partidos)) {
+            $errores[$campoPartido] = $campoPartido === 'political_organization_id' ? 'Elige un partido de la lista.' : 'Elige los partidos de la lista.';
         }
+        $partyId = $partidos[0] ?? null;
         if ($errores) {
             throw ValidationException::withMessages($errores);
         }
@@ -132,6 +143,6 @@ class ElectoralCampaignRequest extends FormRequest
             'factor_votos' => round((float) $factor('factor_votos'), 2),
             'factor_registro' => round((float) $factor('factor_registro'), 2),
             'votos_por_lider' => (int) $factor('votos_por_lider'),
-        ], $territorio];
+        ], $territorio, $partidos];
     }
 }

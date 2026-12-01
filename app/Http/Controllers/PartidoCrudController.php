@@ -7,6 +7,7 @@ use App\Support\PartyLogos;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
@@ -144,6 +145,15 @@ class PartidoCrudController extends Controller
         // Move endorsements to null before deleting
         DB::table('candidacy_endorsements')->where('organization_id', $id)->delete();
         DB::table('lideres')->where('partido', DB::table('political_organizations')->where('id', $id)->value('canonical_name'))->update(['partido' => null]);
+        // An electoral campaign whose main party is this one takes the next party of its list as main (its row in
+        // electoral_campaign_organizations goes with the cascade): the main column stays the first of the list.
+        if (Schema::hasTable('electoral_campaign_organizations')) {
+            DB::table('electoral_campaigns')->where('political_organization_id', $id)->update([
+                'political_organization_id' => DB::raw('(SELECT o.political_organization_id FROM electoral_campaign_organizations o
+                    WHERE o.electoral_campaign_id = electoral_campaigns.id AND o.political_organization_id <> '.DB::getPdo()->quote($id).'
+                    ORDER BY o.orden LIMIT 1)'),
+            ]);
+        }
         DB::table('political_organizations')->where('id', $id)->delete();
         $this->deleteLogoFile($logoPath);
 

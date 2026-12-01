@@ -36,7 +36,7 @@
     <div class="header">
         <span class="date">{{ $fecha }} (hora de Bogotá)</span>
         <h1>Tablero · {{ $c->name }}</h1>
-        <p>Inteligencia Electoral Santander &middot; {{ $c->cargoLabel() }} {{ $c->election_year }} &middot; {{ $data['campana']['territorio']['resumen'] }}</p>
+        <p>Inteligencia Electoral Santander &middot; {{ $c->cargoLabel() }} {{ $c->election_year }} &middot; {{ $data['campana']['territorio']['resumen'] }}@if ($data['campana']['partidos']) &middot; {{ implode(' · ', array_column($data['campana']['partidos'], 'nombre')) }}@endif</p>
     </div>
 
     @foreach($data['avisos'] as $aviso)

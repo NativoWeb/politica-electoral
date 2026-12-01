@@ -29,6 +29,9 @@ return [
 
     'candidatos_max' => 20,
 
+    // Parties a campaign may mark (coalitions).
+    'partidos_max' => 20,
+
     // Tablero (Fase 5): how progress is measured and shown.
     'tablero' => [
         'peso_votantes' => 0.6,

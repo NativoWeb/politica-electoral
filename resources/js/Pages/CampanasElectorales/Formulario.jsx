@@ -2,16 +2,16 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Head, router, usePage } from '@inertiajs/react';
 import AppLayout from '@/Layouts/AppLayout';
 import {
-    AvisoError, Boton, Chip, ErrorCampo, Girando, IconoBuscar, IconoChevron, LinkBoton, ayudaCls, campoCls, etiquetaCls, focoCls, tactilCls,
+    AvisoError, Boton, Chip, ErrorCampo, Girando, IconoBuscar, LinkBoton, ayudaCls, campoCls, etiquetaCls, focoCls, tactilCls,
     tarjetaCls, tituloPaginaCls,
 } from '@/Components/CampanasElectorales/ui';
 import { showGlobalToast } from '@/lib/api';
 import {
-    BASE, CANDIDATO_MIN_LETRAS, buscarCandidatos, cargoDe, crearCampana, cuerpoFormulario, editarCampana,
-    erroresServidor, formularioInicial, mensajeDe, normalizarCampana, normalizarOpciones, validarFormulario,
+    BASE, CANDIDATO_MIN_LETRAS, PARTIDOS_MAX, buscarCandidatos, cargoDe, crearCampana, cuerpoFormulario, editarCampana,
+    erroresServidor, filtrarPartidos, formularioInicial, mensajeDe, normalizarCampana, normalizarOpciones, validarFormulario,
 } from '@/lib/campanas';
 
-const ORDEN_CAMPOS = ['nombre', 'cargo', 'anio', 'fecha', 'candidato', 'partido', 'territorio', 'factor_votos', 'factor_registro', 'votos_por_lider'];
+const ORDEN_CAMPOS = ['nombre', 'cargo', 'anio', 'fecha', 'candidato', 'partido', 'territorio'];
 
 function Paso({ numero, titulo, htmlFor, children, ayuda, id }) {
     const Titulo = htmlFor ? 'label' : 'h2';
@@ -95,6 +95,45 @@ function BuscadorCandidato({ form, set, error, puedeBuscar, onSinPermiso }) {
                 <p className={ayudaCls}>Puedes dejarlo vacío si aún no hay candidato.</p>
                 <ErrorCampo id="error-candidato">{error}</ErrorCampo>
             </div>
+        </div>
+    );
+}
+
+// Several parties (a coalition): the first one marked is the principal one. None marked = «Sin partido».
+function Partidos({ form, set, opciones, error }) {
+    const [filtro, setFiltro] = useState('');
+    const elegidos = new Set(form.partidoIds);
+    const visibles = filtrarPartidos(opciones.partidos, filtro);
+    const nombre = Object.fromEntries(opciones.partidos.map(p => [p.id, p.nombre]));
+    const alternar = (idP) => set({ partidoIds: elegidos.has(idP) ? form.partidoIds.filter(x => x !== idP) : [...form.partidoIds, idP] });
+    const n = form.partidoIds.length;
+
+    return (
+        <div>
+            <label htmlFor="campo-partido" className={etiquetaCls}>Busca y marca los partidos</label>
+            <div className="relative mt-1">
+                <IconoBuscar className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-ink-soft pointer-events-none" />
+                <input id="campo-partido" type="search" value={filtro} onChange={e => setFiltro(e.target.value)} autoComplete="off"
+                    aria-invalid={!!error || undefined} aria-describedby={error ? 'error-partido estado-partido' : 'estado-partido'}
+                    className={`${campoCls} pl-9`} placeholder="Nombre del partido o movimiento" />
+            </div>
+            <p id="estado-partido" className="mt-1 text-[13px] text-ink-soft" aria-live="polite">
+                {n === 0 ? 'Sin partido' : form.partidoIds.map(id => nombre[id] ?? '').filter(Boolean).join(' · ')}
+            </p>
+            <ul className="mt-1 max-h-72 overflow-y-auto rounded-md border border-line bg-panel divide-y divide-line" aria-label="Partidos y movimientos">
+                {visibles.map(p => (
+                    <li key={p.id}>
+                        <label className="flex items-center gap-3 min-h-11 sm:min-h-9 px-3 text-sm cursor-pointer hover:bg-bg">
+                            <input type="checkbox" checked={elegidos.has(p.id)} onChange={() => alternar(p.id)}
+                                disabled={!elegidos.has(p.id) && n >= PARTIDOS_MAX} className="w-4 h-4 accent-primary" />
+                            {p.nombre}
+                        </label>
+                    </li>
+                ))}
+                {visibles.length === 0 && <li className="px-3 py-3 text-sm text-ink-soft">{opciones.partidos.length ? 'Ningún partido se llama así.' : 'No hay partidos registrados todavía.'}</li>}
+            </ul>
+            {n >= PARTIDOS_MAX && <p className={ayudaCls}>Marcaste el máximo de {PARTIDOS_MAX} partidos.</p>}
+            <ErrorCampo id="error-partido">{error}</ErrorCampo>
         </div>
     );
 }
@@ -189,9 +228,6 @@ export default function CampanaFormulario({ campana: campanaRaw = null, opciones
     const [errores, setErrores] = useState({});
     const [guardando, setGuardando] = useState(false);
     const [puedeBuscar, setPuedeBuscar] = useState(!!puedeBuscarCandidatos);
-    const [factoresAbiertos, setFactoresAbiertos] = useState(false);
-    // A group without electoral results gets no suggestions: the party is not "used to suggest" anything.
-    const sinResultados = !puedeBuscarCandidatos || props.auth?.user?.seesElectoralResults === false;
     const enviando = useRef(false);
 
     const set = (cambios) => setForm(f => ({ ...f, ...cambios }));
@@ -206,7 +242,6 @@ export default function CampanaFormulario({ campana: campanaRaw = null, opciones
 
     function enfocarPrimerError(e) {
         const primero = ORDEN_CAMPOS.find(k => e[k]);
-        if (primero === 'factor_votos' || primero === 'factor_registro' || primero === 'votos_por_lider') setFactoresAbiertos(true);
         if (primero) setTimeout(() => document.getElementById(`campo-${primero}`)?.focus(), 0);
     }
 
@@ -284,38 +319,13 @@ export default function CampanaFormulario({ campana: campanaRaw = null, opciones
                         <BuscadorCandidato form={form} set={set} error={errores.candidato} puedeBuscar={puedeBuscar} onSinPermiso={sinPermisoBuscar} />
                     </Paso>
 
-                    <Paso numero={5} titulo="Partido o movimiento" htmlFor="campo-partido" ayuda={sinResultados ? undefined : 'Se usa para sugerir metas.'}>
-                        <select id="campo-partido" value={form.partidoId} onChange={e => set({ partidoId: e.target.value })}
-                            aria-invalid={!!errores.partido || undefined} aria-describedby={describir('partido')} className={campoCls}>
-                            <option value="">Sin partido</option>
-                            {opciones.partidos.map(p => <option key={p.id} value={p.id}>{p.nombre}</option>)}
-                        </select>
-                        <ErrorCampo id="error-partido">{errores.partido}</ErrorCampo>
+                    <Paso numero={5} titulo="Partido o movimiento" id="paso-partido">
+                        <Partidos form={form} set={set} opciones={opciones} error={errores.partido} />
                     </Paso>
 
                     <Paso numero={6} titulo="¿Dónde?" id="paso-territorio">
                         <Territorio form={form} set={set} opciones={opciones} error={errores.territorio} />
                     </Paso>
-
-                    <section className="pt-4">
-                        <button type="button" aria-expanded={factoresAbiertos} aria-controls="factores" onClick={() => setFactoresAbiertos(a => !a)}
-                            className={`w-full ${tactilCls} flex items-center justify-between gap-3 text-left font-heading text-base font-bold text-ink rounded-md ${focoCls}`}>
-                            Cómo sugerimos las metas
-                            <IconoChevron abierto={factoresAbiertos} className="w-5 h-5" />
-                        </button>
-                        <div id="factores" hidden={!factoresAbiertos} className="mt-2 space-y-4">
-                            <p className="text-sm text-ink-soft">Puedes dejarlo así. Solo cambia la sugerencia; las metas las decides tú.</p>
-                            {Object.entries(opciones.factores).map(([clave, def]) => (
-                                <div key={clave}>
-                                    <label htmlFor={`campo-${clave}`} className={etiquetaCls}>{def.etiqueta}</label>
-                                    <p className={ayudaCls}>{def.ayuda}</p>
-                                    <input id={`campo-${clave}`} type="text" inputMode={def.decimal ? 'decimal' : 'numeric'} value={form[clave]} onChange={e => set({ [clave]: e.target.value })}
-                                        aria-invalid={!!errores[clave] || undefined} aria-describedby={describir(clave)} className={`${campoCls} mt-1 sm:max-w-40 tabular-nums`} />
-                                    <ErrorCampo id={`error-${clave}`}>{errores[clave]}</ErrorCampo>
-                                </div>
-                            ))}
-                        </div>
-                    </section>
 
                     <div className="pt-4 space-y-3">
                         {errores.general && <AvisoError>{errores.general}</AvisoError>}

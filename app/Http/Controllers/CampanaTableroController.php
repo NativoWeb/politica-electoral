@@ -155,6 +155,7 @@ class CampanaTableroController extends Controller
             $writer->addRow(Row::fromValues(['Tablero de la campaña', self::texto($c->name)], $bold));
             foreach ([
                 ['Cargo', $c->cargoLabel()],
+                ['Partidos', self::texto(implode(' · ', array_column($data['campana']['partidos'], 'nombre')) ?: 'Sin partido')],
                 ['Territorio', $data['campana']['territorio']['resumen']],
                 ['Generado (hora de Bogotá)', now('America/Bogota')->format('d/m/Y H:i')],
                 ['Estado', $c->isActive() ? 'Activa' : 'Archivada'],

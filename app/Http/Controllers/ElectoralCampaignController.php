@@ -21,6 +21,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
@@ -45,6 +46,7 @@ class ElectoralCampaignController extends Controller
     private const CAMPOS = [
         'name' => 'Nombre', 'cargo' => 'Cargo', 'election_year' => 'Año', 'election_date' => 'Fecha de la elección',
         'candidate_person_id' => 'Candidato', 'candidate_name' => 'Candidato', 'political_organization_id' => 'Partido',
+        'partidos' => 'Partidos',
         'scope_level' => 'Alcance', 'territorio' => 'Territorio', 'factor_votos' => 'Factor de votos',
         'factor_registro' => 'Factor de registro', 'votos_por_lider' => 'Votos por líder',
         'votos_meta' => 'Votos meta', 'lideres_meta' => 'Líderes meta', 'votantes_meta' => 'Votantes meta',
@@ -71,7 +73,7 @@ class ElectoralCampaignController extends Controller
         $archivadas = $request->boolean('archivadas');
         $max = (int) config('campanas_electorales.listado_max');
         $campanas = $this->access->query()
-            ->with(['grupo:id,name', 'candidate:id,full_name', 'politicalOrganization:id,canonical_name'])
+            ->with(['grupo:id,name', 'candidate:id,full_name', 'politicalOrganization:id,canonical_name', 'organizations:id,canonical_name'])
             ->where('status', $archivadas ? ElectoralCampaign::ARCHIVED : ElectoralCampaign::ACTIVE)
             ->orderByDesc('election_year')->orderBy('name')->orderBy('id')
             ->limit($max + 1)
@@ -110,16 +112,17 @@ class ElectoralCampaignController extends Controller
         $this->denyTerritoryUser();
         $own = $this->campaign()->ownId();
         abort_if($own === null, 403);
-        [$data, $territorio] = $request->datos($this->access, $own);
+        [$data, $territorio, $partidos] = $request->datos($this->access, $own);
         $user = $request->user();
 
         try {
-            $c = DB::transaction(function () use ($data, $territorio, $own, $user) {
+            $c = DB::transaction(function () use ($data, $territorio, $partidos, $own, $user) {
                 $c = new ElectoralCampaign($data);
                 $c->forceFill(['campaign_id' => $own, 'status' => ElectoralCampaign::ACTIVE, 'created_by' => $user->id, 'updated_by' => $user->id])->save();
                 $this->syncTerritorio($c, $territorio);
+                $this->syncPartidos($c, $partidos);
                 $this->audit('electoral_campaign.created', $c, ['cargo' => $c->cargo, 'election_year' => $c->election_year,
-                    'scope_level' => $c->scope_level, 'territorio' => $territorio]);
+                    'scope_level' => $c->scope_level, 'territorio' => $territorio, 'partidos' => $partidos]);
 
                 return $c;
             });
@@ -150,7 +153,7 @@ class ElectoralCampaignController extends Controller
 
         return Inertia::render('CampanasElectorales/Formulario', [
             'campana' => $this->detalle->formulario($c),
-            'opciones' => $this->detalle->opciones($c->political_organization_id),
+            'opciones' => $this->detalle->opciones($c->partidos()->pluck('id')->all()),
             'puedeBuscarCandidatos' => $this->campaign()->seesElectoralResults(),
             'createBlocked' => null,
         ]);
@@ -161,7 +164,7 @@ class ElectoralCampaignController extends Controller
     {
         $c = $request->campana;
         $this->access->ensureActive($c);
-        [$data, $territorio] = $request->datos($this->access, $c->campaign_id);
+        [$data, $territorio, $partidos] = $request->datos($this->access, $c->campaign_id);
 
         $filas = array_column($this->access->territorio()->filas($data['scope_level'], $territorio), 'id');
         $fuera = $c->goals()->whereNotIn('geographic_unit_id', $filas ?: [''])->exists();
@@ -170,13 +173,15 @@ class ElectoralCampaignController extends Controller
         }
 
         $antesTerritorio = $this->access->territoryIds($c);
+        $antesPartidos = $c->partidos();
         try {
-            DB::transaction(function () use ($c, $data, $territorio, $antesTerritorio, $request) {
+            DB::transaction(function () use ($c, $data, $territorio, $antesTerritorio, $partidos, $antesPartidos, $request) {
                 $original = $c->only(array_keys($data));
                 $c->fill($data)->forceFill(['updated_by' => $request->user()->id]);
                 $cambios = [];
                 foreach ($c->getDirty() as $campo => $valor) {
-                    if ($campo !== 'updated_by') {
+                    // The principal party is the first of «partidos», recorded below with the names.
+                    if ($campo !== 'updated_by' && $campo !== 'political_organization_id') {
                         $cambios[] = ['campo' => $campo, 'antes' => self::plano($original[$campo] ?? null), 'despues' => self::plano($c->{$campo})];
                     }
                 }
@@ -185,6 +190,10 @@ class ElectoralCampaignController extends Controller
                 if (array_diff($nuevo, $antesTerritorio) || array_diff($antesTerritorio, $nuevo)) {
                     $this->syncTerritorio($c, $nuevo);
                     $cambios[] = ['campo' => 'territorio', 'antes' => $antesTerritorio, 'despues' => $nuevo];
+                }
+                if ($antesPartidos->pluck('id')->all() !== $partidos) {
+                    $this->syncPartidos($c, $partidos);
+                    $cambios[] = ['campo' => 'partidos', 'antes' => self::nombres($antesPartidos), 'despues' => self::nombres($c->partidos())];
                 }
                 if ($cambios) {
                     $this->audit('electoral_campaign.updated', $c, ['cambios' => $cambios],
@@ -421,6 +430,21 @@ class ElectoralCampaignController extends Controller
             ElectoralCampaignTerritory::create(['electoral_campaign_id' => $c->id, 'geographic_unit_id' => $unit]);
         }
         $c->unsetRelation('territories');
+    }
+
+    private function syncPartidos(ElectoralCampaign $c, array $ids): void
+    {
+        DB::table('electoral_campaign_organizations')->where('electoral_campaign_id', $c->id)->delete();
+        $now = now();
+        DB::table('electoral_campaign_organizations')->insert(array_map(fn (string $id, int $orden) => [
+            'electoral_campaign_id' => $c->id, 'political_organization_id' => $id, 'orden' => $orden, 'created_at' => $now, 'updated_at' => $now,
+        ], $ids, array_keys($ids)));
+        $c->unsetRelation('organizations')->unsetRelation('politicalOrganization');
+    }
+
+    private static function nombres(Collection $partidos): ?string
+    {
+        return $partidos->isEmpty() ? null : $partidos->pluck('nombre')->implode(' · ');
     }
 
     private function audit(string $action, ElectoralCampaign $c, array $metadata, ?array $before = null, ?array $after = null): void

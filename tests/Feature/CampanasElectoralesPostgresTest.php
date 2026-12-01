@@ -144,6 +144,30 @@ class CampanasElectoralesPostgresTest extends TestCase
         DB::table('electoral_campaign_goals')->where('electoral_campaign_id', $c->id)->update(['votos_meta' => -1]);
     }
 
+    public function test_a_coalition_keeps_the_principal_party_for_the_suggestion_and_the_migration_copies_the_party(): void
+    {
+        $otro = (string) DB::table('political_organizations')->whereNull('merged_into_id')->where('id', '!=', $this->cd)->orderBy('canonical_name')->value('id');
+        $solo = $this->crear(['name' => 'PG Solo CD', 'cargo' => 'gobernacion', 'political_organization_ids' => [$this->cd]]);
+        $c = $this->crear(['name' => 'PG Coalición', 'cargo' => 'gobernacion', 'political_organization_ids' => [$this->cd, strtoupper($otro)]]);
+
+        $this->assertSame($this->cd, $c->political_organization_id);
+        $d = $this->detalle($c);
+        $this->assertSame([$this->cd, $otro], array_column($d['campana']['partidos'], 'id'));
+        $this->assertNotNull($d['totales']['sugerencia']);
+        $this->assertSame($this->detalle($solo)['totales']['sugerencia'], $d['totales']['sugerencia'], 'the suggestion uses only the principal party');
+        $this->actingAs($this->user)->postJson('/campanas-electorales', ['name' => 'PG Dup', 'cargo' => 'gobernacion', 'election_year' => 2027,
+            'political_organization_ids' => [$this->cd, strtoupper($this->cd)]])->assertStatus(422);
+
+        DB::table('electoral_campaign_organizations')->whereIn('electoral_campaign_id', [$c->id, $solo->id])->delete();
+        $migracion = require database_path('migrations/2026_12_01_000001_create_electoral_campaign_organizations_table.php');
+        $migracion->down();
+        $migracion->up();
+        foreach ([$c, $solo] as $x) {
+            $this->assertSame([$this->cd], DB::table('electoral_campaign_organizations')->where('electoral_campaign_id', $x->id)->pluck('political_organization_id')->all());
+        }
+        $this->assertSame(DB::table('electoral_campaigns')->whereNotNull('political_organization_id')->count(), DB::table('electoral_campaign_organizations')->count());
+    }
+
     public function test_the_active_name_is_unique_per_group_ignoring_case_in_the_database(): void
     {
         $c = $this->crear(['name' => 'PG Única', 'cargo' => 'gobernacion']);

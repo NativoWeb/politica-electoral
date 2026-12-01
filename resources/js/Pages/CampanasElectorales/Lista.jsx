@@ -1,36 +1,29 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Head } from '@inertiajs/react';
+import { Head, Link } from '@inertiajs/react';
 import AppLayout from '@/Layouts/AppLayout';
 import { AvisoError, Boton, Estado, IconoMas, LinkBoton, focoCls, tarjetaCls, tituloPaginaCls } from '@/Components/CampanasElectorales/ui';
-import { BASE, listarCampanas, mensajeDe, normalizarLista, numero, plural, urlTablero } from '@/lib/campanas';
+import { BASE, listarCampanas, mensajeDe, normalizarLista, numero, plural } from '@/lib/campanas';
 
+// The whole card is the link to the campaign; its Detalle opens the Tablero.
 function TarjetaCampana({ c }) {
     const quien = [c.candidatoNombre, c.partidoNombre].filter(Boolean).join(' · ');
     return (
-        <li className={`${tarjetaCls} p-4 flex flex-col sm:flex-row sm:items-center gap-3`}>
-            <div className="flex-1 min-w-0">
+        <li>
+            <Link href={`${BASE}/${c.id}`} className={`${tarjetaCls} block p-4 transition-colors duration-150 hover:border-primary ${focoCls}`}>
                 <div className="flex flex-wrap items-center gap-2">
                     <h2 className="font-heading text-[17px] font-bold text-ink text-balance break-words">{c.nombre}</h2>
                     <Estado archivada={c.archivada} />
                 </div>
-                <p className="mt-0.5 text-sm text-ink">
+                <span className="block mt-0.5 text-sm text-ink">
                     {c.cargoEtiqueta}{c.anio ? ` ${c.anio}` : ''}{quien ? <span className="text-ink-soft"> — {quien}</span> : null}
-                </p>
-                <p className="mt-0.5 text-[13px] text-ink-soft tabular-nums">
+                </span>
+                <span className="block mt-0.5 text-[13px] text-ink-soft tabular-nums">
                     {c.territorioResumen || plural(c.territorios, 'territorio', 'territorios')} · Metas cargadas: {numero(c.metasCargadas)} de {numero(c.territorios)}
-                </p>
+                </span>
                 {!c.grupoPropio && c.grupoNombre && (
-                    <p className="mt-0.5 text-[13px] font-semibold text-ink-soft">Grupo político: {c.grupoNombre} · Solo lectura</p>
+                    <span className="block mt-0.5 text-[13px] font-semibold text-ink-soft">Grupo político: {c.grupoNombre} · Solo lectura</span>
                 )}
-            </div>
-            <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
-                <LinkBoton href={urlTablero(c.id)} className="w-full sm:w-auto" aria-label={`Ver tablero de ${c.nombre}`}>
-                    Ver tablero
-                </LinkBoton>
-                <LinkBoton variante="secundario" href={`${BASE}/${c.id}`} className="w-full sm:w-auto" aria-label={`Ver campaña ${c.nombre}`}>
-                    Ver campaña
-                </LinkBoton>
-            </div>
+            </Link>
         </li>
     );
 }

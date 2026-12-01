@@ -100,8 +100,13 @@ class CampanasFeatureFlagTest extends TestCase
             $t->uuid('parent_id')->nullable();
             $t->timestamps();
         });
+        Schema::create('political_organizations', function (Blueprint $t) {
+            $t->uuid('id')->primary();
+            $t->string('canonical_name');
+        });
         // The list reads the module's own tables (docs/campanas-electorales.md).
         (require database_path('migrations/2026_11_23_000001_create_electoral_campaigns_tables.php'))->up();
+        (require database_path('migrations/2026_12_01_000001_create_electoral_campaign_organizations_table.php'))->up();
     }
 
     private function user(string $key, string $role, ?array $permissions): User

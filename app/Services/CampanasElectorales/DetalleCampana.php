@@ -47,8 +47,9 @@ class DetalleCampana
 
     public function tarjeta(ElectoralCampaign $c, ?array $metas = null): array
     {
-        $c->loadMissing(['grupo:id,name', 'candidate:id,full_name', 'politicalOrganization:id,canonical_name']);
+        $c->loadMissing(['grupo:id,name', 'candidate:id,full_name', 'politicalOrganization:id,canonical_name', 'organizations:id,canonical_name']);
         $ids = $this->access->territoryIds($c);
+        $partidos = $c->partidos()->all();
         $t = $this->access->territorio();
 
         return [
@@ -61,7 +62,8 @@ class DetalleCampana
             'status' => $c->status,
             'archived_at' => $c->archived_at?->toIso8601String(),
             'candidato' => ['person_id' => $c->candidate_person_id, 'nombre' => $c->candidate?->full_name ?? $c->candidate_name],
-            'partido' => $c->politicalOrganization ? ['id' => $c->politicalOrganization->id, 'nombre' => $c->politicalOrganization->canonical_name] : null,
+            'partido' => $partidos[0] ?? null,
+            'partidos' => $partidos,
             'scope_level' => $c->scope_level,
             'territorio' => ['resumen' => $t->resumen($c->scope_level, $ids), 'unidades' => $t->unidades($ids)],
             'metas' => $metas ?? $this->resumenMetas($this->filas($c), $this->conMeta($c)),
@@ -149,6 +151,7 @@ class DetalleCampana
             'candidate_name' => $c->candidate_name,
             'candidato_nombre' => $c->candidate?->full_name ?? $c->candidate_name,
             'political_organization_id' => $c->political_organization_id,
+            'political_organization_ids' => $c->partidos()->pluck('id')->all(),
             'scope_level' => $c->scope_level,
             'territorio_ids' => $c->scope_level === ElectoralCampaign::SCOPE_DEPARTMENT ? [] : $this->access->territoryIds($c),
             'factor_votos' => $c->factor_votos,
@@ -159,7 +162,7 @@ class DetalleCampana
     }
 
     // The choices of the form.
-    public function opciones(?string $partidoActual = null): array
+    public function opciones(array $partidosActuales = []): array
     {
         $t = $this->access->territorio();
         $dep = $t->departamento();
@@ -173,14 +176,14 @@ class DetalleCampana
             'municipios' => array_values(array_map(fn ($m) => ['id' => $m['id'], 'nombre' => $m['nombre'], 'provincia' => $m['provincia']], $t->municipios())),
             'comunas' => array_values(array_map(fn ($c) => ['id' => $c['id'], 'nombre' => $c['nombre'], 'tipo' => $c['tipo'],
                 'municipio_id' => $c['municipio_id'], 'municipio' => $c['municipio']], $t->comunas())),
-            'partidos' => $this->partidos($partidoActual),
+            'partidos' => $this->partidos($partidosActuales),
             'factores' => array_map(fn ($v) => ['defecto' => $v['defecto'], 'min' => $v['min'], 'max' => $v['max']], $f),
         ];
     }
 
     // Parties and movements that endorsed (primary) a candidacy of some contest, by name, one per name written the same
-    // way (case, accents and punctuation aside: the one with more endorsements stays). $actual is always offered.
-    public function partidos(?string $actual = null): array
+    // way (case, accents and punctuation aside: the one with more endorsements stays). $actuales are always offered.
+    public function partidos(array $actuales = []): array
     {
         $rows = DB::table('political_organizations as po')
             ->join('candidacy_endorsements as ce', 'ce.organization_id', '=', 'po.id')
@@ -190,9 +193,9 @@ class DetalleCampana
             ->groupBy('po.id', 'po.canonical_name')
             ->selectRaw('po.id, po.canonical_name, COUNT(*) AS avales')
             ->get();
-        if ($actual && ! $rows->contains('id', $actual)) {
-            $extra = DB::table('political_organizations')->where('id', $actual)->first(['id', 'canonical_name']);
-            if ($extra) {
+        $faltan = array_values(array_filter($actuales, fn ($id) => ! $rows->contains('id', $id)));
+        if ($faltan) {
+            foreach (DB::table('political_organizations')->whereIn('id', $faltan)->get(['id', 'canonical_name']) as $extra) {
                 $rows->push((object) ['id' => $extra->id, 'canonical_name' => $extra->canonical_name, 'avales' => PHP_INT_MAX]);
             }
         }

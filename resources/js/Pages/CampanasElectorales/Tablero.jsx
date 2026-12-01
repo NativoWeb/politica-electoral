@@ -152,7 +152,7 @@ export default function CampanaTablero(props) {
                             <Estado archivada={campana.archivada} />
                         </div>
                         <p className="mt-1 text-[13px] text-ink-soft">
-                            {[`${campana.cargoEtiqueta} ${campana.anio ?? ''}`.trim(), campana.territorioResumen].filter(Boolean).join(' · ')}
+                            {[`${campana.cargoEtiqueta} ${campana.anio ?? ''}`.trim(), campana.partidoNombre, campana.territorioResumen].filter(Boolean).join(' · ')}
                         </p>
                     </div>
                     <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2">

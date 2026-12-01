@@ -12,6 +12,7 @@ ni se guarda.
 | Tabla | Qué guarda |
 |-------|-----------|
 | `electoral_campaigns` | Una campaña por grupo dueño (`campaign_id`, lo pone el servidor). Cargo, año, candidato (ficha electoral o texto), partido, alcance (`department`, `municipality`, `comuna`), factores de sugerencia y estado `active`/`archived`. Nombre único (sin mayúsculas) entre las activas del grupo. No se borran. |
+| `electoral_campaign_organizations` | Los partidos de la campaña (coaliciones), en orden (`orden` 0 = principal). `electoral_campaigns.political_organization_id` guarda siempre el principal (el primero marcado), que es el que usan las sugerencias de metas. Ninguno = «Sin partido». Máximo `campanas_electorales.partidos_max` (20). |
 | `electoral_campaign_territories` | Las unidades del alcance: el departamento, los municipios o la comuna/corregimiento. |
 | `electoral_campaign_goals` | Meta por unidad (municipio, comuna o corregimiento): `votos_meta`, `lideres_meta`, `votantes_meta` (enteros ≥ 0 o null). Un municipio lleva meta propia **o** metas en sus comunas, nunca ambas. |
 | `lideres.es_lider` | Casilla manual «Es líder (cuenta para las metas)», para quien no tiene el cargo «Líder». Quién cuenta como líder: ver «Quién cuenta como líder». |
@@ -134,6 +135,7 @@ permiso de la ruta, una visita normal vuelve a `/`).
   "archived_at": null,
   "candidato": {"person_id": "uuid|null", "nombre": "Nombre del candidato|null"},
   "partido": {"id": "uuid", "nombre": "Centro Democrático"},
+  "partidos": [{"id": "uuid", "nombre": "Centro Democrático"}, {"id": "uuid", "nombre": "Alianza Verde"}],
   "scope_level": "department",
   "territorio": {"resumen": "87 municipios", "unidades": [{"id": "uuid", "nombre": "Santander", "tipo": "department"}]},
   "metas": {"cargadas": 12, "total": 87},
@@ -145,7 +147,7 @@ permiso de la ruta, una visita normal vuelve a `/`).
 }
 ```
 
-`partido` y `candidato.nombre` pueden ser null. `metas.total` = territorios de primer nivel (municipios, o 1 con
+`partido` (el principal, igual a `partidos[0]`) y `candidato.nombre` pueden ser null; `partidos` puede ser `[]`. `metas.total` = territorios de primer nivel (municipios, o 1 con
 alcance de comuna); `metas.cargadas` = cuántos tienen alguna meta (propia o en sus comunas).
 
 ### Lista — props de `CampanasElectorales/Lista`
@@ -186,7 +188,7 @@ hay campañas.»; subgrupo «Grupo político: X · Solo lectura» (`grupo.propio
 ```
 
 En edición `campana` trae además los campos del formulario: `{id, name, cargo, election_year, election_date,
-candidate_person_id, candidate_name, candidato_nombre, political_organization_id, scope_level, territorio_ids,
+candidate_person_id, candidate_name, candidato_nombre, political_organization_id, political_organization_ids, scope_level, territorio_ids,
 factor_votos, factor_registro, votos_por_lider, status}`.
 
 **Cuerpo de `POST` y `PUT /campanas-electorales/{id}`**
@@ -195,16 +197,21 @@ factor_votos, factor_registro, votos_por_lider, status}`.
 {
   "name": "Gobernación 2027", "cargo": "gobernacion", "election_year": 2027, "election_date": null,
   "candidate_person_id": null, "candidate_name": "Nombre escrito a mano",
-  "political_organization_id": "uuid|null", "scope_level": "department", "territorio_ids": [],
-  "factor_votos": 1.1, "factor_registro": 1.0, "votos_por_lider": 50
+  "political_organization_ids": ["uuid", "uuid"], "scope_level": "department", "territorio_ids": []
 }
 ```
+
+`political_organization_ids` (hasta 20, sin repetir, el primero es el principal) reemplaza al antiguo
+`political_organization_id`, que se sigue aceptando como un solo partido si no llega la lista. Los factores
+(`factor_votos`, `factor_registro`, `votos_por_lider`) son opcionales: el formulario ya no los muestra ni los envía; si
+no llegan se conservan los guardados (o los valores por defecto al crear).
 
 Respuesta: 201 (crear) / 200 `{success: true, message: "Campaña creada." | "Cambios guardados.", data: {campana}}`.
 Errores 422 bajo cada campo: `name` «Escribe el nombre» / «Ya tienes una campaña activa con ese nombre»; `cargo`
 «Elige el cargo»; `territorio_ids` «Elige un municipio» / «Para Alcaldía elige un solo municipio» / «Elige una comuna o
 corregimiento» (también si llega un municipio) / «Ese territorio no está en Santander»; `election_year`; `election_date` «La fecha debe ser del año de
-la elección»; `candidate_person_id`; `political_organization_id`; factores; `grupo` (selector del superadmin,
+la elección»; `candidate_person_id`; `political_organization_id`; `political_organization_ids` «Elige los partidos de la lista» /
+«Puedes marcar hasta 20 partidos» / `political_organization_ids.N` «Marcaste el mismo partido dos veces»; factores; `grupo` (selector del superadmin,
 `CurrentCampaign::CREAR_EN_OTRO_GRUPO`); `territorio` «Hay metas en territorios que quedarían fuera…» al reducir el
 territorio de una campaña con metas.
 

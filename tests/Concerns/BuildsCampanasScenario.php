@@ -60,6 +60,7 @@ trait BuildsCampanasScenario
         (require database_path('migrations/2026_11_14_000001_create_barrios_and_comunas.php'))->up();
         (require database_path('migrations/2026_11_14_000002_add_comuna_to_fichas.php'))->up();
         (require database_path('migrations/2026_11_23_000001_create_electoral_campaigns_tables.php'))->up();
+        (require database_path('migrations/2026_12_01_000001_create_electoral_campaign_organizations_table.php'))->up();
         (require database_path('migrations/2026_11_23_000002_add_es_lider_to_lideres.php'))->up();
 
         $this->cd = Campaign::DEFAULT_ID;

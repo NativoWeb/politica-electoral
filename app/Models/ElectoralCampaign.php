@@ -7,7 +7,9 @@ use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Collection;
 
 // A contest a grupo político prepares (docs/campanas-electorales.md). Not the grupo político itself (Campaign):
 // campaign_id is the owner group, set by the server together with status, archived_at and the authors.
@@ -77,6 +79,24 @@ class ElectoralCampaign extends Model
     public function politicalOrganization(): BelongsTo
     {
         return $this->belongsTo(PoliticalOrganization::class, 'political_organization_id');
+    }
+
+    // All the parties (coalition), the principal one first. political_organization_id is always the first of them.
+    public function organizations(): BelongsToMany
+    {
+        return $this->belongsToMany(PoliticalOrganization::class, 'electoral_campaign_organizations', 'electoral_campaign_id', 'political_organization_id')
+            ->withPivot('orden')->withTimestamps()->orderByPivot('orden');
+    }
+
+    // The parties to show: the pivot, or only the principal one for a campaign written without it.
+    public function partidos(): Collection
+    {
+        $this->loadMissing(['organizations:id,canonical_name', 'politicalOrganization:id,canonical_name']);
+        if ($this->organizations->isNotEmpty()) {
+            return $this->organizations->map(fn (PoliticalOrganization $p) => ['id' => $p->id, 'nombre' => $p->canonical_name])->values();
+        }
+
+        return collect($this->politicalOrganization ? [['id' => $this->politicalOrganization->id, 'nombre' => $this->politicalOrganization->canonical_name]] : []);
     }
 
     public function territories(): HasMany

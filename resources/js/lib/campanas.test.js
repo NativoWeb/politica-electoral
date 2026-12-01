@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
-    TEXTO_NUMERO, TEXTO_SIN_RESULTADOS, borradorDe, cambiosDe, cuerpoFormulario, erroresDe, erroresDeMetas, erroresServidor,
-    formularioInicial, modoMunicipio, muestraEsLider, normalizarDetalle, normalizarFilas, sugerenciaDe, totales, usarSugerido,
+    TEXTO_NUMERO, TEXTO_SIN_RESULTADOS, borradorDe, cambiosDe, cuerpoFormulario, erroresDe, erroresDeMetas, erroresServidor, filtrarPartidos,
+    formularioInicial, modoMunicipio, muestraEsLider, normalizarCampana, normalizarDetalle, normalizarFilas, sugerenciaDe, totales, usarSugerido,
     validarFormulario, validarMeta, valorMunicipio,
 } from './campanas';
 
@@ -125,8 +125,9 @@ describe('normalizarDetalle', () => {
 describe('the form', () => {
     const base = { ...formularioInicial(), nombre: 'Alcaldía Girón 2027' };
 
-    it('starts in 2027 with the default factors', () => {
-        expect(formularioInicial()).toMatchObject({ anio: '2027', factor_votos: '1,10', factor_registro: '1,00', votos_por_lider: '50', territorioIds: [] });
+    it('starts in 2027 without parties nor factors (the server keeps them)', () => {
+        expect(formularioInicial()).toMatchObject({ anio: '2027', territorioIds: [], partidoIds: [] });
+        expect(formularioInicial()).not.toHaveProperty('factor_votos');
     });
 
     it('asks for the name, the cargo and the territory the cargo needs', () => {
@@ -137,19 +138,35 @@ describe('the form', () => {
         expect(validarFormulario({ ...base, cargo: 'gobernacion' })).toEqual({});
     });
 
-    it('checks the year, the date and the factors', () => {
+    it('checks the year, the date and at most 20 parties', () => {
         expect(validarFormulario({ ...base, cargo: 'gobernacion', anio: '2050' }).anio).toBe('Escribe un año entre 2024 y 2040');
         expect(validarFormulario({ ...base, cargo: 'gobernacion', fecha: '2026-10-25' }).fecha).toBe('La fecha debe ser del año de la elección');
-        expect(validarFormulario({ ...base, cargo: 'gobernacion', factor_votos: '5' }).factor_votos).toBe('Escribe un número entre 0,50 y 3,00');
-        expect(validarFormulario({ ...base, cargo: 'gobernacion', votos_por_lider: '2,5' }).votos_por_lider).toBe('Escribe un número entre 5 y 1.000');
-        expect(validarFormulario({ ...base, cargo: 'gobernacion', factor_registro: '' }).factor_registro).toBeTruthy();
+        const ids = Array.from({ length: 21 }, (_, i) => `p${i}`);
+        expect(validarFormulario({ ...base, cargo: 'gobernacion', partidoIds: ids }).partido).toBe('Puedes marcar hasta 20 partidos');
+        expect(validarFormulario({ ...base, cargo: 'gobernacion', partidoIds: ids.slice(0, 20) })).toEqual({});
+    });
+
+    it('filters parties without accents or case', () => {
+        const ps = [{ id: 'a', nombre: 'Centro Democrático' }, { id: 'b', nombre: 'CENTRO DEMOCRATICO' }, { id: 'c', nombre: 'Alianza Verde' }];
+        expect(filtrarPartidos(ps, 'centro').map(p => p.id)).toEqual(['a', 'b']);
+        expect(filtrarPartidos(ps, '  DEMOCRÁTICO ').map(p => p.id)).toEqual(['a', 'b']);
+        expect(filtrarPartidos(ps, '')).toHaveLength(3);
+    });
+
+    it('reads the parties of a campaign (list, legacy single party or none)', () => {
+        expect(normalizarCampana({ partidos: [{ id: 'a', nombre: 'A' }, { id: 'b', nombre: 'B' }] })).toMatchObject({ partidoIds: ['a', 'b'], partidoNombre: 'A · B' });
+        expect(normalizarCampana({ partido: { id: 'a', nombre: 'A' } })).toMatchObject({ partidoIds: ['a'], partidoNombre: 'A' });
+        expect(normalizarCampana({ political_organization_ids: ['b', 'a'] }).partidoIds).toEqual(['b', 'a']);
+        expect(normalizarCampana({ partidos: [] })).toMatchObject({ partidoIds: [], partidoNombre: '' });
     });
 
     it('builds the body the server expects for each cargo', () => {
         expect(cuerpoFormulario({ ...base, cargo: 'gobernacion', candidatoNombre: ' Ana ' })).toMatchObject({
             name: 'Alcaldía Girón 2027', cargo: 'gobernacion', election_year: 2027, scope_level: 'department', territorio_ids: [],
-            candidate_person_id: null, candidate_name: 'Ana', factor_votos: 1.1, factor_registro: 1, votos_por_lider: 50,
+            candidate_person_id: null, candidate_name: 'Ana', political_organization_ids: [],
         });
+        expect(cuerpoFormulario({ ...base, cargo: 'gobernacion' })).not.toHaveProperty('factor_votos');
+        expect(cuerpoFormulario({ ...base, cargo: 'gobernacion', partidoIds: ['a', 'b', 'a'] }).political_organization_ids).toEqual(['a', 'b']);
         expect(cuerpoFormulario({ ...base, cargo: 'alcaldia', territorioIds: ['giron'] })).toMatchObject({ scope_level: 'municipality', territorio_ids: ['giron'] });
         expect(cuerpoFormulario({ ...base, cargo: 'jal', territorioIds: ['c1'] })).toMatchObject({ scope_level: 'comuna', territorio_ids: ['c1'] });
         expect(cuerpoFormulario({ ...base, cargo: 'senado', alcance: 'departamento', territorioIds: ['giron'] })).toMatchObject({ scope_level: 'department', territorio_ids: [] });
