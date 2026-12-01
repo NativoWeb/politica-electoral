@@ -72,6 +72,9 @@ class AdminController extends Controller
         ['key' => 'use.whatsapp', 'label' => 'Asistente de WhatsApp', 'group' => 'WhatsApp',
             'description' => 'Vincular su número en Mi perfil y consultar o registrar datos con el asistente por WhatsApp.',
             'requiresWhatsapp' => true],
+        ['key' => 'send.whatsapp', 'label' => 'Envíos de WhatsApp', 'group' => 'WhatsApp',
+            'description' => 'Abrir el menú WhatsApp: plantillas, envíos masivos, cumpleaños e historial. Requiere también Ver panel Admin.',
+            'requiresWhatsapp' => true],
     ];
 
     // Offered only while the Campañas electorales module is on (config/features.php).

@@ -95,6 +95,9 @@ class HandleInertiaRequests extends Middleware
                     && ($user->hasPermission('view.campanas') || $user->hasPermission('manage.campanas')),
                 // The "Es líder" box of the fichas: whoever edits fichas sees it while the module is on, no campaigns permission.
                 'esLider' => EsLider::activo($user),
+                // Bulk WhatsApp (/admin/whatsapp): the same checks as its routes (view.admin, send.whatsapp, WhatsApp in the group).
+                'whatsapp' => $user !== null && $user->hasPermission('view.admin') && $user->hasPermission('send.whatsapp')
+                    && $user->campaignHasWhatsapp() === true,
             ],
             // Lists of the forms and the public ajustes (Centro de configuración); both cached, a few KB.
             'opcionesListas' => fn () => $user ? Catalogo::paraFrontend() : [],

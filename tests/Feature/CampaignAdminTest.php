@@ -19,9 +19,9 @@ use Tests\TestCase;
 class CampaignAdminTest extends TestCase
 {
     private const ADMIN_PERMS = ['view.gobernador', 'view.mapa', 'view.votantes', 'view.admin', 'write.data',
-        'manage.users', 'manage.territory', 'manage.partidos', 'audit.view'];
+        'manage.users', 'manage.territory', 'manage.partidos', 'audit.view', 'send.whatsapp'];
 
-    private const CAMPAIGN_ADMIN_PERMS = ['view.mapa', 'view.votantes', 'view.admin', 'write.data', 'manage.users', 'audit.view'];
+    private const CAMPAIGN_ADMIN_PERMS = ['view.mapa', 'view.votantes', 'view.admin', 'write.data', 'manage.users', 'audit.view', 'send.whatsapp'];
 
     private string $campX;
 
@@ -701,7 +701,7 @@ class CampaignAdminTest extends TestCase
             ->assertInertia(function (AssertableInertia $page) use (&$keys) {
                 $props = $page->toArray()['props'];
                 $keys = collect($props['availablePermissions'])->pluck('key')->sort()->values()->all();
-                $this->assertCount(19, $props['permissionLabels'], 'Every permission keeps a label (9 base + 5 of Eventos + 2 of Empresarios + 2 of Reportes + WhatsApp)');
+                $this->assertCount(20, $props['permissionLabels'], 'Every permission keeps a label (9 base + 5 of Eventos + 2 of Empresarios + 2 of Reportes + 2 of WhatsApp)');
             });
 
         return $keys;

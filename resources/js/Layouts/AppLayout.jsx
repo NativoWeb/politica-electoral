@@ -250,7 +250,8 @@ const SIDEBAR_ITEMS = [
     { name: 'CAMPANAS_ELECTORALES', href: '/campanas-electorales', label: 'Campañas electorales', permission: ['view.campanas', 'manage.campanas'], feature: 'campanas', desktopOnly: true },
     // On a phone, Reportes lives in the Exportar sheet (the tab bar is full).
     { name: 'REPORTES', href: '/reportes', label: 'Reportes', permission: 'view.reportes', desktopOnly: true },
-    // { name: 'WHATSAPP', href: '/admin/whatsapp', label: 'WhatsApp', permission: 'view.admin' },
+    // Bulk WhatsApp of the own grupo político (features.whatsapp); desktop only, the tab bar is already full.
+    { name: 'WHATSAPP', href: '/admin/whatsapp', label: 'WhatsApp', permission: 'view.admin', feature: 'whatsapp', desktopOnly: true },
     { name: 'ADMIN', href: '/admin/territorio', label: 'Admin', permission: 'view.admin' },
     { name: 'AUDITORIA', href: '/admin/auditoria', label: 'Auditoria', permission: 'audit.view', desktopOnly: true },
 ];

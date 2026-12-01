@@ -47,7 +47,7 @@ class WhatsAppRecipientsPostgresTest extends TestCase
         $this->user = User::create([
             'name' => 'WhatsApp PG', 'email' => 'wa-pg-'.Str::random(8).'@test.local', 'password' => 'secret123',
             'role_id' => Role::where('code', 'R02_ADMIN_FUNCIONAL')->value('id'),
-            'permissions' => ['view.admin', 'view.mapa', 'view.votantes', 'write.data'],
+            'permissions' => ['view.admin', 'view.mapa', 'view.votantes', 'write.data', 'send.whatsapp'],
         ]);
         $this->user->forceFill(['campaign_id' => Campaign::DEFAULT_ID])->save();
 

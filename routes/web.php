@@ -508,8 +508,9 @@ Route::middleware(['auth', 'password.changed', 'audit'])->group(function () {
         Route::post('/personas/{id}/contacts', [PersonCrudController::class, 'storeContact'])->name('personas.contact.store')->middleware('electoral.platform');
         Route::delete('/personas/{id}/contacts/{contactId}', [PersonCrudController::class, 'destroyContact'])->name('personas.contact.destroy')->middleware('electoral.platform');
 
-        // WhatsApp: templates, recipients and sends of the user's own campaign, if it has WhatsApp enabled
-        Route::middleware('campaign.whatsapp')->group(function () {
+        // WhatsApp: templates, recipients and sends of the user's own campaign, if it has WhatsApp enabled and the user holds
+        // send.whatsapp (a superadmin holds it implicitly).
+        Route::middleware(['campaign.whatsapp', 'permission:send.whatsapp'])->group(function () {
             Route::get('/whatsapp', [WhatsAppController::class, 'index'])->name('whatsapp');
 
             Route::get('/whatsapp/analytics/weekly', [WhatsAppAnalyticsController::class, 'weekly'])->name('whatsapp.analytics.weekly');

@@ -175,7 +175,7 @@ class EsLiderTest extends TestCase
             return $value;
         };
 
-        $this->assertSame(['campanas' => false, 'esLider' => true], $prop());
+        $this->assertSame(['campanas' => false, 'esLider' => true, 'whatsapp' => false], $prop());
         $this->flag(true, ['otro-usuario']);
         $this->assertFalse($prop()['esLider'], 'Outside the beta list');
         $this->flag(false);
