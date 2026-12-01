@@ -504,3 +504,64 @@ otro caso). `comunas`: ids de sus comunas visibles (vacío si no tiene).
   el estado. Sin mapa.
 
 Reversa de la fase: revertir el commit (no hay migraciones ni datos nuevos; la caché vence sola en 5 min).
+
+# Fase 6: Elecciones de referencia (R1 datos y API, R2 digitación y Excel)
+
+Una campaña tiene hasta 10 elecciones de referencia (`config campanas_electorales.referencias.max`) con su
+participación por municipio, comuna/corregimiento y puesto de votación. El equipo las digita o las carga con Excel; no
+se importan de `electoral_results` ni de `turnout_metrics`. El comparativo con las metas (R3) y el «tenemos» por puesto
+(R4) vienen después.
+
+## ADR-F6 — decisiones
+
+- **Tablas:** `electoral_campaign_references` (`nombre` único por campaña sin importar mayúsculas, `anio` 2000–2040,
+  `fecha`, `fuente`, `es_principal` con índice único parcial: exactamente una principal mientras haya alguna) y
+  `electoral_campaign_reference_values` (una fila por territorio **o** por puesto, CHECK de exclusión; `puestos` solo
+  en territorio; cifras enteras ≥ 0 o NULL). Vacío = sin dato = NULL, nunca 0. Una fila con las 6 cifras vacías se borra.
+- **Reglas que bloquean (422):** `hombres + mujeres = habilitados` (si las tres tienen valor) y `votaron ≤ habilitados`
+  (si las dos), sobre los valores finales (lo guardado más lo que llega). **Solo avisan** (`avisos[]`): comunas que no
+  suman el municipio y puestos que no suman su comuna (o su municipio sin comunas), cuando todos los hijos tienen la
+  cifra o ya la pasan.
+- **Puestos nuevos:** van a la lista común `puestos_votacion` (la ven todos los grupos y ayuda a asignar comunas) con
+  `fuente = 'digitado campañas'` y `anio` de la referencia; quién lo creó queda en `audit_logs`
+  (`electoral_campaign.reference.puesto_created`, con `puesto_id`). En un municipio con comunas la comuna es
+  obligatoria y debe ser de la campaña (en una JAL, la suya). Un nombre igual (o alias) a uno existente es ese puesto, y
+  si se le da otra comuna → 422 (nunca se cambia desde Campañas). Un nombre parecido (trigrama ≥ 0,6 o el mismo núcleo
+  sin «IE/COL…») → 422 «¿Es «X»? Escribe ese nombre exacto».
+- **Acceso:** ver con `view.campanas|manage.campanas` y la campaña visible (territorio: solo sus filas). Escribir con
+  `manage.campanas`, grupo propio y sin territorio (403); campaña archivada → 422; `{refId}` de otra campaña → 404.
+- **Descartadas:** `turnout_metrics` (global, ligada a contest, sin puesto); referencias compartidas entre campañas;
+  persistir `lideres.puesto_votacion_id`.
+
+## Rutas de referencias (detrás de `feature:campanas` y `permission:manage.campanas`)
+
+| Método y ruta | Qué hace |
+|---|---|
+| `GET /{id}?referencia={refId}` | (ruta del Detalle, view o manage) suma `referencias[]` y `referencia` |
+| `POST /{id}/referencias` | Crear `{nombre, anio, fecha?, fuente?, es_principal?}` → 201. La primera queda principal |
+| `PUT /{id}/referencias/{refId}` | Editar la cabecera; `es_principal: true` desmarca la anterior; `false` en la principal → 422 |
+| `DELETE /{id}/referencias/{refId}` | Borra la referencia y sus cifras (todas en `before_state`); la más reciente pasa a principal |
+| `GET /{id}/referencias/{refId}/editar` | Inertia `CampanasElectorales/Referencia` (archivada → vuelve al Detalle) |
+| `PUT /{id}/referencias/{refId}/datos` | Lote todo o nada de hasta 300: `{datos: [{geographic_unit_id \| puesto_votacion_id \| puesto_nuevo: {nombre, municipio_id, comuna_id?}, puestos?, mesas?, habilitados?, hombres?, mujeres?, votaron?}]}`. Clave ausente = sin cambio; null = borrar. 422 en `errors["datos.N.campo"]` |
+| `GET /{id}/referencias/{refId}/plantilla` | `.xlsx` prellenado |
+| `POST /{id}/referencias/{refId}/importar` | `archivo` .xlsx ≤ 2 MB, ≤ 2000 filas, todo o nada; 422 `errors.archivo` = «Fila N: …» de todas las filas malas |
+
+## Contrato de referencias
+
+- **Detalle:** `referencias: [{id, nombre, anio, fecha, fuente, es_principal, updated_at}]` (principal primero) y
+  `referencia: {…cabecera, filas_por_unidad: {unitId: {puestos, mesas, habilitados, hombres, mujeres, votaron}}, avisos:
+  [{unidad, campo, mensaje}]}` o `null`. Solo filas visibles; sin puestos.
+- **Digitación** (props, y `data` del 200 de `/datos` e `/importar`): `campana`, `referencia`, `referencias`,
+  `filas: [{id, nombre, tipo, codigo, padre_id, municipio_id, con_comunas, valores|null}]`,
+  `puestos: [{id, nombre, municipio_id, comuna_id, digitado, valores|null}]`, `avisos`, `limites`; el 200 suma
+  `cambiadas` y `puestos_creados`.
+- **Excel** (hoja «Datos»): `NIVEL` (MUNICIPIO / COMUNA / PUESTO) · `CÓDIGO` (DANE del municipio, `68001-C05` de la
+  comuna; en un puesto, el de su comuna o su municipio) · `MUNICIPIO` · `TERRITORIO / PUESTO` · `PUESTOS` · `MESAS` ·
+  `HABILITADOS` · `HOMBRES` · `MUJERES` · `VOTARON`. Celda vacía = sin cambio. Un PUESTO que no está en la lista se crea
+  con las reglas de arriba.
+- **Historial:** «Referencia creada / editada / borrada», «Datos de referencia guardados / cargados desde Excel» y
+  «Puesto de votación agregado a la lista común», cada una con « · <referencia>».
+
+Reversa: `git revert` + `php artisan migrate:rollback --step=1` (con `pg_dump` de las 2 tablas antes). Los puestos
+creados se quedan; quitarlos es aparte y con aprobación: revertir antes las comunas que tomaron
+(`geo:revertir-comunas`, `docs/geografia.md`) y luego `DELETE FROM puestos_votacion WHERE fuente = 'digitado campañas'`.

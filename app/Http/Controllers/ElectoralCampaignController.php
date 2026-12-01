@@ -13,6 +13,7 @@ use App\Services\CampanasElectorales\ElectoralCampaignAccess;
 use App\Services\CampanasElectorales\MetasInvalidas;
 use App\Services\CampanasElectorales\MetasService;
 use App\Services\CampanasElectorales\PlantillaMetas;
+use App\Services\CampanasElectorales\ReferenciasService;
 use App\Services\Import\TextNormalizer;
 use App\Support\CurrentCampaign;
 use DateTimeInterface;
@@ -41,6 +42,12 @@ class ElectoralCampaignController extends Controller
         'electoral_campaign.reactivated' => 'Campaña reactivada',
         'electoral_campaign.goals.updated' => 'Metas guardadas',
         'electoral_campaign.goals.imported' => 'Metas cargadas desde Excel',
+        'electoral_campaign.reference.created' => 'Referencia creada',
+        'electoral_campaign.reference.updated' => 'Referencia editada',
+        'electoral_campaign.reference.deleted' => 'Referencia borrada',
+        'electoral_campaign.reference.data.updated' => 'Datos de referencia guardados',
+        'electoral_campaign.reference.data.imported' => 'Datos de referencia cargados desde Excel',
+        'electoral_campaign.reference.puesto_created' => 'Puesto de votación agregado a la lista común',
     ];
 
     private const CAMPOS = [
@@ -50,6 +57,9 @@ class ElectoralCampaignController extends Controller
         'scope_level' => 'Alcance', 'territorio' => 'Territorio', 'factor_votos' => 'Factor de votos',
         'factor_registro' => 'Factor de registro', 'votos_por_lider' => 'Votos por líder',
         'votos_meta' => 'Votos meta', 'lideres_meta' => 'Líderes meta', 'votantes_meta' => 'Votantes meta',
+        'nombre' => 'Nombre', 'anio' => 'Año', 'fecha' => 'Fecha', 'fuente' => 'Fuente', 'es_principal' => 'Principal',
+        'puestos' => 'Puestos', 'mesas' => 'Mesas', 'habilitados' => 'Habilitados', 'hombres' => 'Hombres', 'mujeres' => 'Mujeres',
+        'votaron' => 'Votaron', 'puesto_votacion' => 'Puesto de votación',
     ];
 
     public function __construct(
@@ -134,9 +144,10 @@ class ElectoralCampaignController extends Controller
     }
 
     // GET /campanas-electorales/{id}
-    public function show(Request $request, string $id): Response|JsonResponse
+    public function show(Request $request, ReferenciasService $referencias, string $id): Response|JsonResponse
     {
-        $data = $this->detalle->detalle($this->access->find($id));
+        $c = $this->access->find($id);
+        $data = $this->detalle->detalle($c) + $referencias->paraDetalle($c, $this->detalle->filas($c), $request->query('referencia'));
 
         return self::wantsData($request)
             ? response()->json(['success' => true, 'data' => $data])
@@ -343,7 +354,9 @@ class ElectoralCampaignController extends Controller
                         continue;
                     }
                     $cambios[] = [
-                        'territorio' => $unidad !== null ? ($nombres[$unidad] ?? $cambio['territorio'] ?? null) : null,
+                        'territorio' => isset($cambio['puesto'])
+                            ? 'Puesto '.$cambio['puesto']
+                            : ($unidad !== null ? ($nombres[$unidad] ?? $cambio['territorio'] ?? null) : null),
                         'campo' => $cambio['campo'] ?? null,
                         'campo_label' => self::CAMPOS[$cambio['campo'] ?? ''] ?? ($cambio['campo'] ?? null),
                         'antes' => $cambio['antes'] ?? null,
@@ -361,7 +374,8 @@ class ElectoralCampaignController extends Controller
                 'fecha' => $r->created_at ? Carbon::parse($r->created_at)->toIso8601String() : null,
                 'usuario' => $r->usuario,
                 'accion' => $r->action,
-                'accion_label' => self::ACCIONES[$r->action] ?? $r->action,
+                'accion_label' => (self::ACCIONES[$r->action] ?? $r->action)
+                    .(str_starts_with($r->action, 'electoral_campaign.reference.') && is_string($meta['referencia'] ?? null) ? ' · '.$meta['referencia'] : ''),
                 'cambios' => $cambios,
             ];
         })->filter()->values()->all();
