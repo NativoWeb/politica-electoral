@@ -220,7 +220,7 @@ class PlantillaMetas
         return true;
     }
 
-    private static function celdaTexto(mixed $v): string
+    public static function celdaTexto(mixed $v): string
     {
         return match (true) {
             $v === null => '',
@@ -231,7 +231,7 @@ class PlantillaMetas
         };
     }
 
-    private static function normalizar(string $h): string
+    public static function normalizar(string $h): string
     {
         $h = mb_strtoupper(trim(preg_replace('/\s+/u', ' ', $h)));
 
@@ -239,7 +239,7 @@ class PlantillaMetas
     }
 
     // Formula guard: a name starting with = + - @ is shown as text.
-    private static function texto(string $v): string
+    public static function texto(string $v): string
     {
         return $v !== '' && in_array($v[0], ['=', '+', '-', '@'], true) ? "'".$v : $v;
     }

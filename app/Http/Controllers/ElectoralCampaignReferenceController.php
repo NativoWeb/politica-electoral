@@ -1,0 +1,185 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Http\Requests\CampanasElectorales\ReferenciaDatosRequest;
+use App\Http\Requests\CampanasElectorales\ReferenciaRequest;
+use App\Models\AuditLog;
+use App\Models\ElectoralCampaign;
+use App\Services\CampanasElectorales\DetalleCampana;
+use App\Services\CampanasElectorales\ElectoralCampaignAccess;
+use App\Services\CampanasElectorales\MetasInvalidas;
+use App\Services\CampanasElectorales\PlantillaReferencia;
+use App\Services\CampanasElectorales\ReferenciasService;
+use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
+use Inertia\Inertia;
+use Inertia\Response;
+use Symfony\Component\HttpFoundation\StreamedResponse;
+
+// Elecciones de referencia of an electoral campaign (docs/campanas-electorales.md, ADR-F6). Every route here writes or
+// prepares a write: manage.campanas on the route, own group, no territory and an active campaign in
+// ElectoralCampaignAccess; a {refId} of another campaign is a 404.
+class ElectoralCampaignReferenceController extends Controller
+{
+    private const CONCURRENTE = 'Otra persona guardó un puesto con ese nombre al mismo tiempo. Intenta de nuevo.';
+
+    public function __construct(
+        private readonly ElectoralCampaignAccess $access,
+        private readonly ReferenciasService $referencias,
+        private readonly DetalleCampana $detalle,
+    ) {}
+
+    // POST /campanas-electorales/{id}/referencias
+    public function store(ReferenciaRequest $request): JsonResponse
+    {
+        $c = $request->campana;
+        $ref = $this->referencias->crear($c, $request->datos(), $request->user());
+
+        return response()->json(['success' => true, 'message' => 'Elección de referencia creada.',
+            'data' => $this->resumen($c, $ref->id)], 201);
+    }
+
+    // PUT /campanas-electorales/{id}/referencias/{refId}
+    public function update(ReferenciaRequest $request): JsonResponse
+    {
+        $c = $request->campana;
+        $ref = $this->referencias->actualizar($c, $request->referencia, $request->datos(), $request->user());
+
+        return response()->json(['success' => true, 'message' => 'Cambios guardados.', 'data' => $this->resumen($c, $ref->id)]);
+    }
+
+    // DELETE /campanas-electorales/{id}/referencias/{refId}
+    public function destroy(Request $request, string $id, string $refId): JsonResponse
+    {
+        $c = $this->access->find($id, true);
+        $ref = $this->referencias->find($c, $refId);
+        $this->access->ensureActive($c);
+        $this->referencias->borrar($c, $ref, $request->user());
+
+        return response()->json(['success' => true, 'message' => 'Elección de referencia borrada.', 'data' => $this->resumen($c)]);
+    }
+
+    // GET /campanas-electorales/{id}/referencias/{refId}/editar
+    public function edit(string $id, string $refId): Response|RedirectResponse
+    {
+        $c = $this->access->find($id, true);
+        $ref = $this->referencias->find($c, $refId);
+        if (! $c->isActive()) {
+            return redirect()->route('campanas-electorales.show', $c->id)->with('error', ElectoralCampaignAccess::ARCHIVADA);
+        }
+
+        return Inertia::render('CampanasElectorales/Referencia', [
+            'campana' => $this->detalle->tarjeta($c),
+            ...$this->referencias->pantalla($c, $ref, $this->detalle->filas($c)),
+            'referencias' => $this->referencias->lista($c)->map(fn ($r) => ReferenciasService::cabecera($r))->values()->all(),
+            'limites' => ['lote' => (int) config('campanas_electorales.lote_max'), 'maximo' => (int) config('campanas_electorales.meta_max')],
+        ]);
+    }
+
+    // PUT /campanas-electorales/{id}/referencias/{refId}/datos
+    public function updateData(ReferenciaDatosRequest $request): JsonResponse
+    {
+        $c = $request->campana;
+        $ref = $request->referencia;
+        try {
+            $r = $this->referencias->guardarDatos($c, $ref, $request->items(), $request->user(), 'electoral_campaign.reference.data.updated');
+        } catch (MetasInvalidas $e) {
+            $errores = [];
+            foreach ($e->errores as $err) {
+                $key = $err['indice'] === null ? 'datos' : ($err['campo'] ? "datos.{$err['indice']}.{$err['campo']}" : "datos.{$err['indice']}");
+                $errores[$key][] = $err['mensaje'];
+            }
+            throw ValidationException::withMessages($errores);
+        } catch (UniqueConstraintViolationException) {
+            throw ValidationException::withMessages(['datos' => self::CONCURRENTE]);
+        }
+
+        return response()->json(['success' => true, 'message' => self::mensaje($r['cambiadas'], $r['puestos_creados'], 'Cifras guardadas'),
+            'data' => $r + $this->referencias->pantalla($c, $ref->fresh(), $this->detalle->filas($c))]);
+    }
+
+    // GET /campanas-electorales/{id}/referencias/{refId}/plantilla
+    public function template(string $id, string $refId, PlantillaReferencia $plantilla): StreamedResponse
+    {
+        $c = $this->access->find($id, true);
+        $ref = $this->referencias->find($c, $refId);
+        AuditLog::create([
+            'user_id' => request()->user()?->id, 'action' => 'electoral_campaign.reference.template_downloaded',
+            'entity_type' => 'electoral_campaign', 'entity_id' => $c->id,
+            'metadata' => ['name' => $c->name, 'referencia_id' => $ref->id, 'referencia' => $ref->nombre],
+            'ip_address' => request()->ip(), 'user_agent' => request()->userAgent(),
+        ]);
+
+        return $plantilla->descargar($c, $ref, $this->referencias->pantalla($c, $ref, $this->detalle->filas($c)));
+    }
+
+    // POST /campanas-electorales/{id}/referencias/{refId}/importar
+    public function import(Request $request, string $id, string $refId, PlantillaReferencia $plantilla): JsonResponse
+    {
+        $c = $this->access->find($id, true);
+        $ref = $this->referencias->find($c, $refId);
+        $this->access->ensureActive($c);
+        $maxKb = (int) config('campanas_electorales.importacion.max_kb');
+        $request->validate(['archivo' => ['required', 'file', "max:{$maxKb}", 'extensions:xlsx']], [
+            'archivo.uploaded' => 'El archivo pesa más de '.intdiv($maxKb, 1024).' MB.',
+            'archivo.required' => 'Elige el archivo de Excel.',
+            'archivo.file' => 'Elige el archivo de Excel.',
+            'archivo.max' => 'El archivo pesa más de '.intdiv($maxKb, 1024).' MB.',
+            'archivo.extensions' => 'Sube el archivo .xlsx de la plantilla.',
+        ], ['archivo' => 'archivo de Excel']);
+        $filas = $this->detalle->filas($c);
+
+        try {
+            $leido = $plantilla->leer($request->file('archivo')->getRealPath(), $filas);
+            if ($leido['items'] === [] && $leido['errores'] === []) {
+                throw new MetasInvalidas([['indice' => null, 'campo' => null, 'mensaje' => 'El archivo no trae cifras para cargar: escríbelas en las columnas de cifras.']]);
+            }
+            $previos = array_map(fn ($m) => ['indice' => null, 'campo' => null, 'mensaje' => $m], $leido['errores']);
+            $r = $this->referencias->guardarDatos($c, $ref, $leido['items'], $request->user(), 'electoral_campaign.reference.data.imported',
+                ['filas_archivo' => count($leido['items'])], $previos);
+        } catch (MetasInvalidas $e) {
+            $filaDe = $leido['filas'] ?? [];
+            $mensajes = array_values(array_unique(array_map(
+                fn ($err) => $err['indice'] !== null && isset($filaDe[$err['indice']]) ? "Fila {$filaDe[$err['indice']]}: {$err['mensaje']}" : $err['mensaje'],
+                $e->errores)));
+            usort($mensajes, fn ($a, $b) => self::numeroFila($a) <=> self::numeroFila($b));
+
+            return response()->json(['success' => false, 'message' => 'No se cargó nada. Corrige estas filas:', 'errors' => ['archivo' => $mensajes]], 422);
+        } catch (UniqueConstraintViolationException) {
+            return response()->json(['success' => false, 'message' => self::CONCURRENTE, 'errors' => ['archivo' => [self::CONCURRENTE]]], 422);
+        }
+
+        return response()->json(['success' => true, 'message' => self::mensaje($r['cambiadas'], $r['puestos_creados'], 'El archivo no traía cifras nuevas', true),
+            'data' => $r + $this->referencias->pantalla($c, $ref->fresh(), $filas)]);
+    }
+
+    // The list and the chosen reference, as the Detalle shows them.
+    private function resumen(ElectoralCampaign $c, ?string $refId = null): array
+    {
+        return $this->referencias->paraDetalle($c, $this->detalle->filas($c), $refId);
+    }
+
+    // «Se cargaron 37 filas (3 puestos nuevos: A, B, C)».
+    private static function mensaje(int $cambiadas, array $creados, string $sinCambios, bool $carga = false): string
+    {
+        if ($cambiadas === 0) {
+            return $sinCambios.'.';
+        }
+        [$uno, $varios] = $carga ? ['cargó', 'cargaron'] : ['guardó', 'guardaron'];
+        $texto = $cambiadas === 1 ? "Se {$uno} 1 fila" : "Se {$varios} ".number_format($cambiadas, 0, ',', '.').' filas';
+        if ($creados) {
+            $texto .= ' ('.(count($creados) === 1 ? '1 puesto nuevo: ' : count($creados).' puestos nuevos: ').implode(', ', $creados).')';
+        }
+
+        return $texto.'.';
+    }
+
+    private static function numeroFila(string $mensaje): int
+    {
+        return preg_match('/^Fila (\d+):/', $mensaje, $m) ? (int) $m[1] : 0;
+    }
+}

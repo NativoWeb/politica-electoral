@@ -8,6 +8,7 @@ import FilaMeta, { COLUMNAS, FuentePuestos } from '@/Components/CampanasElectora
 import { usaPuestos } from '@/lib/comunas';
 import ExcelMetas from '@/Components/CampanasElectorales/ExcelMetas';
 import Historial from '@/Components/CampanasElectorales/Historial';
+import ReferenciasCampana from '@/Components/CampanasElectorales/ReferenciasCampana';
 import { showGlobalToast } from '@/lib/api';
 import {
     BASE, CAMPOS_META, LOTE_MAXIMO, TEXTO_SALIR, archivarCampana, borradorDe, cambiosDe, erroresDe, erroresDeMetas,
@@ -263,6 +264,8 @@ export default function CampanaDetalle(props) {
                         <Boton variante="secundario" onClick={() => setVerHistorial(true)}><IconoReloj />Historial</Boton>
                     </div>
                 </div>
+
+                <ReferenciasCampana campanaId={id} referencias={props.referencias} referencia={props.referencia} puedeEditar={can.editar} />
 
                 <section aria-labelledby="titulo-metas" className="mt-5">
                     <h2 id="titulo-metas" className={tituloSeccionCls}>Metas por territorio</h2>

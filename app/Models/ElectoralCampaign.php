@@ -108,4 +108,9 @@ class ElectoralCampaign extends Model
     {
         return $this->hasMany(ElectoralCampaignGoal::class);
     }
+
+    public function references(): HasMany
+    {
+        return $this->hasMany(ElectoralCampaignReference::class);
+    }
 }

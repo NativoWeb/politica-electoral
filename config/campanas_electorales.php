@@ -32,6 +32,15 @@ return [
     // Parties a campaign may mark (coalitions).
     'partidos_max' => 20,
 
+    // Elecciones de referencia (ADR-F6): how many per campaign, the years they may be of, and the fuente of the
+    // puestos de votación the team adds to the common list.
+    'referencias' => [
+        'max' => 10,
+        'anio' => ['min' => 2000, 'max' => 2040],
+        'fuente_puesto' => 'digitado campañas',
+        'avisos_max' => 200,
+    ],
+
     // Tablero (Fase 5): how progress is measured and shown.
     'tablero' => [
         'peso_votantes' => 0.6,

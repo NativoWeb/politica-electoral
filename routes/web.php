@@ -17,6 +17,7 @@ use App\Http\Controllers\ComparadorController;
 use App\Http\Controllers\ComunaController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\ElectoralCampaignController;
+use App\Http\Controllers\ElectoralCampaignReferenceController;
 use App\Http\Controllers\EventoActaController;
 use App\Http\Controllers\EventoCompromisoController;
 use App\Http\Controllers\EventoController;
@@ -189,6 +190,17 @@ Route::middleware(['auth', 'password.changed', 'audit'])->group(function () {
             Route::put('/{id}/metas', [ElectoralCampaignController::class, 'updateGoals'])->name('metas.update')->whereUuid('id');
             Route::get('/{id}/metas/plantilla', [ElectoralCampaignController::class, 'template'])->name('metas.plantilla')->whereUuid('id');
             Route::post('/{id}/metas/importar', [ElectoralCampaignController::class, 'import'])->name('metas.importar')->whereUuid('id');
+            // Elecciones de referencia (ADR-F6): header, typing screen, figures by batch and the Excel.
+            Route::controller(ElectoralCampaignReferenceController::class)->prefix('/{id}/referencias')->name('referencias.')
+                ->whereUuid('id')->group(function () {
+                    Route::post('/', 'store')->name('store');
+                    Route::put('/{refId}', 'update')->name('update')->whereUuid('refId');
+                    Route::delete('/{refId}', 'destroy')->name('destroy')->whereUuid('refId');
+                    Route::get('/{refId}/editar', 'edit')->name('edit')->whereUuid('refId');
+                    Route::put('/{refId}/datos', 'updateData')->name('datos')->whereUuid('refId');
+                    Route::get('/{refId}/plantilla', 'template')->name('plantilla')->whereUuid('refId');
+                    Route::post('/{refId}/importar', 'import')->name('importar')->whereUuid('refId');
+                });
         });
         Route::middleware('permission:view.campanas|manage.campanas')->group(function () {
             Route::get('/', [ElectoralCampaignController::class, 'index'])->name('index');
