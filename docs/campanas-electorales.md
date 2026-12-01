@@ -331,13 +331,13 @@ clave `tablero` (no en el Centro de configuración).
 | # | Decisión | Por qué |
 |---|----------|---------|
 | F5-1 | El tablero se calcula al vuelo (sin tablas nuevas) con caché de 5 min. | 122.848 fichas: la consulta agrupada tarda ~190 ms; no hace falta materializar. |
-| F5-2 | Clave de caché `campanas:tablero:v2:{id}:{huella}:{sha1(municipios permitidos o "todos")}`. La huella es sha1 de `updated_at`, estado, fecha, factores y alcance de la campaña **más el contenido de sus metas** (unidad y los tres valores). | Con solo `max(updated_at)`, borrar una meta o dos cambios en el mismo segundo reusarían cifras viejas; leer las metas es una consulta de pocas filas. El acceso (`ElectoralCampaignAccess::find`) se valida **antes** de leer la caché, y lo que depende de quién mira (`campana`, `soloLectura`, `can`) se arma fuera de ella. Las fichas nuevas aparecen a los 5 min o con `?actualizar=1`. `v2` desde 2026-11-26: cambió quién cuenta como líder y las cifras guardadas con `v1` no se reusan. |
+| F5-2 | Clave de caché `campanas:tablero:v2:{id}:{huella}:{sha1(municipios permitidos o "todos")}`. La huella es sha1 de `updated_at`, estado, fecha, factores y alcance de la campaña **más el contenido de sus metas** (unidad y los tres valores). | Con solo `max(updated_at)`, borrar una meta o dos cambios en el mismo segundo reusarían cifras viejas; leer las metas es una consulta de pocas filas. El acceso (`ElectoralCampaignAccess::find`) se valida **antes** de leer la caché, y lo que depende de quién mira (`campana`, `soloLectura`, `can`) se arma fuera de ella. Las fichas nuevas aparecen a los 5 min o con `?actualizar=1`. `v2` desde 2026-11-26: cambió quién cuenta como líder y las cifras guardadas con `v1` no se reusan. `v3` desde 2026-12-01 (Fase B): la huella suma `[COUNT(*), SUM(version)]` de las confirmaciones de la campaña, así que marcar o desmarcar a alguien se ve en la siguiente carga sin esperar los 5 min. |
 | F5-3 | Nunca se usan las sugerencias: la meta es la escrita o la calculada desde la meta de votos. Ninguna respuesta del tablero trae la clave `sugerencia`. | El tablero mide contra lo que la campaña se propuso. |
-| F5-4 | k = 5: las cifras de 1 a 4 salen `null` («menos de 5») en el desglose por origen de una comuna, en **todas** las semanas (de la campaña y de un territorio, también `antes`) y en esas celdas de los archivos. Los registrados y líderes contra la meta por territorio son exactos. | No señalar a pocas personas; los totales contra la meta son el dato de trabajo. La evolución de la campaña también lleva k para que el Excel sea igual al JSON, y porque una JAL es un solo territorio. |
+| F5-4 | (Limitada por ADR-F7: las personas solo se listan aparte, con `view.votantes`; los totales y archivos siguen sin personas.) k = 5: las cifras de 1 a 4 salen `null` («menos de 5») en el desglose por origen de una comuna, en **todas** las semanas (de la campaña y de un territorio, también `antes`) y en esas celdas de los archivos. Los registrados y líderes contra la meta por territorio son exactos. | No señalar a pocas personas; los totales contra la meta son el dato de trabajo. La evolución de la campaña también lleva k para que el Excel sea igual al JSON, y porque una JAL es un solo territorio. |
 | F5-5 | Totales: `registrados` cuenta todas las fichas de los territorios visibles; `pct` e `indice` del total se calculan solo con los territorios que tienen esa meta (`registrados_con_meta`), con totales (no promedio). `falta` es la **suma de lo que falta en cada territorio** (un territorio que pasó su meta no cubre a otro), y el ritmo usa esa suma (QA 2026-11-25, BUG-08). | Si no, las fichas de los territorios sin meta inflarían el avance (122.000 fichas contra 1.000 de meta), y los excedentes taparían lo que falta («Faltan 36» cuando por territorio faltan 68). |
 | F5-9 | Un municipio con metas en sus comunas mide contra esa meta **solo las fichas de las comunas que tienen esa meta**; las fichas sin comuna y las de comunas sin meta van aparte (`sin_comuna`, `otras_comunas`). La tarjeta total sigue la misma regla (QA 2026-11-25, BUG-02). | Con el total del municipio, la Alcaldía salía «Meta cumplida» con la Comuna 3 en 0 de 30. |
 | F5-10 | k = 5 también en el `avance_por_origen` del Detalle de F4 («incluye N por puesto de votación»), para que Detalle y Tablero digan lo mismo (BUG-06). | Mismo criterio de privacidad en las dos pantallas. |
-| F5-6 | Semanas de lunes a domingo en hora de Bogotá (UTC−5), desde el lunes 2025-09-22. Lo anterior va a `antes`. | La carga de Electo fue el 2025-09-18. |
+| F5-6 | (Reemplazada por la Fase C.) Semanas de lunes a domingo en hora de Bogotá (UTC−5). Antes contaban fichas nuevas desde el 2025-09-22; ahora cuentan confirmaciones vigentes desde el lunes de la primera confirmación. | La carga de Electo fue el 2025-09-18. |
 | F5-7 | El mapa usa los GeoJSON existentes; su permiso pasa a `view.mapa`, `view.campanas` o `manage.campanas`. Los colores se ponen en el cliente por `id`. | Ya tienen caché de 24 h + ETag, y nginx de producción comprime `application/geo+json` (`/etc/nginx/conf.d/gzip-electoral.conf`, revisado el 2026-11-25). |
 | F5-8 | Exportes por `DescargaGuard` (acciones `campanas.tablero.excel` / `campanas.tablero.pdf`): auditoría antes del primer byte, 5 por minuto, una a la vez. No llevan datos personales, así que no exigen `export.datos_personales`. | El mismo control que el resto de descargas. |
 
@@ -374,6 +374,9 @@ una visita normal vuelve a `/`.
 |---------------|----------|
 | `GET /campanas-electorales/{id}/tablero` (`?actualizar=1`) | Inertia `CampanasElectorales/Tablero` (props = `data`) o JSON `{success: true, data}`. `?actualizar=1` salta la caché: 6 por minuto por usuario, la 7.ª → 429 `{success: false, message}`. |
 | `GET /campanas-electorales/{id}/tablero/territorio/{unitId}` | JSON `{success: true, data}` con el detalle de un territorio (404 si no es de la campaña o el usuario no lo ve). |
+| `GET /campanas-electorales/{id}/tablero/territorio/{unitId}/personas` | Personas del territorio (Fase B, ver abajo): además `view.votantes`. |
+| `PUT /campanas-electorales/{id}/confirmaciones/{liderId}` | Marca Confirmado / Descripción (Fase B): además `can.write`, `write.data` y `view.votantes`. |
+| `GET /campanas-electorales/{id}/confirmaciones/{liderId}/historial` | Últimos 10 cambios de esa persona en la campaña (Fase B): además `view.votantes`. |
 | `GET /campanas-electorales/{id}/tablero/exportar.xlsx` | Excel (hojas Resumen, Territorios, Evolución). |
 | `GET /campanas-electorales/{id}/tablero/exportar.pdf` | PDF (encabezado, 3 tarjetas, ranking, tabla con estado; sin mapa). |
 | `GET /api/geo/municipios.geojson`, `GET /api/geo/comunas.geojson?municipio=68001` | Los de siempre; ahora con `view.mapa`, `view.campanas` o `manage.campanas`. |
@@ -387,7 +390,7 @@ descarga…» (dos a la vez, `motivo: en_curso`). Son GET para que funcionen en 
 {
   "campana": "objeto campana (igual que en Lista y Detalle)",
   "soloLectura": null,
-  "can": {"edit": true},
+  "can": {"edit": true, "ver_personas": true, "confirmar": true},
   "generado_at": "2026-11-25T10:00:00-05:00",
   "formula": {"texto": "El índice va de 0 a 100: el 60 % sale del avance en votantes registrados y el 40 % del avance en líderes. Pasar la meta no suma más.",
               "peso_votantes": 0.6, "peso_lideres": 0.4},
@@ -396,6 +399,7 @@ descarga…» (dos a la vez, `motivo: en_curso`). Son GET para que funcionen en 
     "votantes": {"registrados": 270, "registrados_con_meta": 270, "meta": 300, "meta_calculada": true, "pct": 0.9, "falta": 30},
     "lideres":  {"registrados": 5, "registrados_con_meta": 5, "meta": 14, "meta_calculada": true, "pct": 0.3571, "falta": 9},
     "indice": 68,
+    "confirmados": {"total": 1240, "fichas": 37055, "pct": 0.0335, "lideres": 85, "lideres_fichas": 410},
     "territorios": {"total": 87, "con_meta": 2, "sin_meta": 85, "insuficientes": 0}
   },
   "territorios": [
@@ -405,7 +409,8 @@ descarga…» (dos a la vez, `motivo: en_curso`). Son GET para que funcionen en 
       "lideres":  {"registrados": 5, "meta": 10, "meta_calculada": false, "pct": 0.5, "falta": 5},
       "indice": 50,
       "tramo": {"indice": 2, "votantes": 2, "lideres": 2},
-      "estado": "ok", "motivo": null
+      "estado": "ok", "motivo": null,
+      "confirmados": {"total": 12, "lideres": 1}
     },
     {
       "id": "uuid", "nombre": "Bucaramanga", "tipo": "municipality", "padre_id": null, "codigo": "68001",
@@ -429,14 +434,12 @@ descarga…» (dos a la vez, `motivo: en_curso`). Son GET para que funcionen en 
   "ranking": {"mejores": ["uuid"], "por_apoyar": ["uuid"], "una_lista": false,
               "nota": "Las metas muy pequeñas no entran al ranking"},
   "evolucion": {
-    "desde": "2025-09-22", "semanas_defecto": 26,
-    "antes": 90394,
-    "antes_texto": "90.394 ya estaban registrados antes del 22 sep 2025 (carga inicial del sistema anterior)",
-    "masiva_texto": "Incluye un día con más de 300 registros (posible carga de archivo)",
-    "semanas": [{"inicio": "2025-09-22", "nuevos": 812, "masiva": true}, {"inicio": "2025-09-29", "nuevos": null, "masiva": false}],
+    "tipo": "confirmados", "desde": "2026-12-07", "hay_confirmados": true, "semanas_defecto": 26,
+    "vigentes_texto": "Cuenta las confirmaciones vigentes: si alguien deja de estar confirmado, sale de su semana.",
+    "semanas": [{"inicio": "2026-12-07", "confirmados": 812}, {"inicio": "2026-12-14", "confirmados": null}],
     "promedio_4": 150,
-    "ritmo_necesario": {"semanas": 48, "por_semana": 20,
-                        "texto": "Faltan 48 semanas para el 31 oct 2027: hay que registrar 20 por semana. Las últimas 4 semanas: 150 por semana."}
+    "ritmo_necesario": {"semanas": 46, "por_semana": 20,
+                        "texto": "Faltan 46 semanas para el 31 oct 2027: hay que confirmar 20 por semana. Las últimas 4 semanas: 150 por semana."}
   },
   "avisos": [{"tipo": "archivada | territorio_usuario | sin_metas | sin_lideres | cobertura_comuna", "texto": "…"}],
   "mapa": {"capa": "municipios | comunas | null", "con_comunas": [{"id": "uuid", "codigo": "68001", "nombre": "Bucaramanga"}],
@@ -453,12 +456,18 @@ descarga…» (dos a la vez, `motivo: en_curso`). Son GET para que funcionen en 
   `totales.*.registrados` sí las suma (todas las fichas).
 - `totales.territorios`: `total`, `con_meta` y `sin_meta` cuentan los territorios de primer nivel (municipios, o la
   comuna sola en una JAL); `insuficientes` cuenta comunas y corregimientos.
-- `evolucion.semanas`: todas las semanas desde `desde` hasta la actual, también las de 0 (la pantalla muestra por
-  defecto las últimas `semanas_defecto`; «Desde el inicio» muestra todas). `nuevos` y `antes` con k. `masiva` = la
-  semana tiene un día (hora de Bogotá) con más de 300 fichas nuevas. `promedio_4` = promedio redondeado de las 4 semanas
-  completas anteriores a la actual, con las cifras exactas. `ritmo_necesario` es null sin `election_date`, sin meta de
-  votantes o con la elección ya pasada; `semanas = ceil(días hasta la elección / 7)`, `por_semana = ceil(falta / semanas)`.
-  Con `falta = 0`: `por_semana = 0` y `texto` = «La meta de votantes ya se cumplió.».
+- `confirmados` (Fase B) en cada territorio y en `totales`: personas del universo con `confirmado = true` en esta
+  campaña (un municipio cuenta todas sus fichas, una comuna las de su `comuna_id`). Cifras exactas, como los
+  registrados; nunca nombres. `totales.confirmados.fichas` = `totales.votantes.registrados`.
+- `evolucion` (Fase C): `semanas` cuenta las confirmaciones **vigentes** por la semana de `confirmado_at` en hora de
+  Bogotá (lunes a domingo), desde el lunes de la primera confirmación visible (o la semana actual si no hay ninguna,
+  con `hay_confirmados: false`) hasta la actual, también las de 0. `confirmados` con k. Ya no hay `antes`, `antes_texto`
+  ni `masiva`. `promedio_4` solo existe con 4 semanas completas y ninguna de 1 a 4 (si no, null: un promedio delataría las semanas
+  ocultas), y también pasa por k; el texto «Las últimas 4 semanas: N por semana» solo aparece entonces (QA 2026-12-01,
+  BUG-03). `ritmo_necesario` es null sin `election_date`, sin meta de votantes o con la elección ya pasada; `falta` = suma por
+  territorio con meta de votantes de `max(meta − confirmados, 0)`; `semanas = ceil(días hasta la elección / 7)`,
+  `por_semana = ceil(falta / semanas)`. Con `falta = 0`: `por_semana = 0` y `texto` = «Ya están confirmados tantos
+  votantes como pide la meta.».
 - `avisos` (en este orden, solo los que aplican):
   - `archivada`: «Campaña archivada: el tablero muestra los datos de hoy.»
   - `territorio_usuario`: «Ves solo tus municipios: Girón, Lebrija.»
@@ -481,8 +490,7 @@ descarga…» (dos a la vez, `motivo: en_curso`). Son GET para que funcionen en 
 ```json
 {"success": true, "data": {
   "territorio": "el mismo objeto de territorios[]",
-  "semanas": [{"inicio": "2026-11-09", "nuevos": 12, "masiva": false}],
-  "antes": null,
+  "semanas": [{"inicio": "2026-11-09", "confirmados": 12}],
   "pocos_registros": false,
   "pocos_registros_texto": "Muy pocos registros para ver la evolución",
   "por_puesto_texto": "Incluye 12 por puesto de votación",
@@ -490,17 +498,90 @@ descarga…» (dos a la vez, `motivo: en_curso`). Son GET para que funcionen en 
 }}
 ```
 
-`semanas` (desde 2025-09-22 hasta la actual) y `antes` con k; `pocos_registros` = el territorio tiene menos de 50
+`semanas`: confirmados vigentes del territorio desde el `desde` de la campaña hasta la actual, con k; `pocos_registros` = el territorio tiene menos de 50
 fichas (la pantalla no dibuja semanas). `por_puesto_texto` solo en comunas con `por_origen.puesto` mayor que 0 (null en
 otro caso). `comunas`: ids de sus comunas visibles (vacío si no tiene).
 
 ### Archivos
 
 - Excel `tablero-<campaña>.xlsx`: **Resumen** (campaña, fecha y hora de Bogotá, totales, índice, fórmula),
-  **Territorios** (Municipio, Comuna, Meta votantes, Registrados, %, Faltan, Meta líderes, Líderes, %, Faltan, Índice,
-  Estado, Meta calculada), **Evolución** (Semana, Fichas nuevas, Carga masiva). Las celdas de 1 a 4 dicen «menos de
+  **Territorios** (Municipio, Comuna, Meta votantes, Registrados, %, Faltan, Meta líderes, Líderes, %, Faltan,
+  Confirmados, Líderes confirmados, Índice, Estado, Meta calculada), **Evolución** (Semana, Confirmados). Resumen suma
+  Confirmados, Fichas y Líderes confirmados. Las celdas de 1 a 4 dicen «menos de
   5». Fuentes al pie. Las cifras son las del JSON.
-- PDF `tablero-<campaña>.pdf`: encabezado institucional, las 3 tarjetas, «Van mejor» / «Necesitan apoyo» y la tabla con
+- PDF `tablero-<campaña>.pdf`: encabezado institucional, las 4 tarjetas (con Confirmados), una columna Confirmados, «Van mejor» / «Necesitan apoyo» y la tabla con
   el estado. Sin mapa.
 
 Reversa de la fase: revertir el commit (no hay migraciones ni datos nuevos; la caché vence sola en 5 min).
+
+# Fase B + C: Personas y confirmaciones del tablero (2026-12-01)
+
+Los operadores llaman a las personas de cada territorio y marcan, **por campaña**, quién quedó confirmado. Detrás del
+mismo `feature:campanas`. Servicio `App\Services\CampanasElectorales\ConfirmacionesCampana`; tabla
+`electoral_campaign_confirmaciones` (migración `2026_12_01_100001`).
+
+## ADR-F7 — Personas y confirmaciones en el tablero (cambia F5-4)
+
+- **Contexto:** los operadores confirman por teléfono a las personas de cada territorio para una campaña concreta, y
+  hasta ahora no había dónde marcarlo.
+- **Decisión:**
+  - Tabla `electoral_campaign_confirmaciones`, única por (campaña electoral, ficha), con `version` que sube en cada
+    cambio real y auditoría por cambio (`audit_logs`, `electoral_campaign.confirmacion.updated`, antes/después de
+    `confirmado` y `descripcion`). No hay fila hasta que alguien la toca: sin fila = sin confirmar.
+  - **Ver personas:** `view.votantes` + (`view.campanas` o `manage.campanas`), campaña visible y solo fichas del
+    territorio del usuario. **Confirmar o escribir la descripción:** además `can.write` y `write.data`, campaña del
+    **grupo propio** y activa. No se usa `manage.campanas` (daría a la operadora el poder de cambiar metas). A
+    diferencia de las metas, un usuario con territorio **sí** confirma, dentro de su territorio.
+  - Universo de la lista: el de F4 (grupo dueño sin subgrupos, activas, no fallecidas) dentro del territorio de la
+    campaña y del usuario. Una ficha fuera de él → 404.
+  - Los eventos **nunca** confirman: aprobar asistentes no escribe en esta tabla.
+  - Dos operadoras sobre la misma fila: el `PUT` lleva la `version` que vio; si cambió → 409 sin cambios. Repetir el
+    mismo valor (doble clic) → 200 sin escribir ni auditar.
+  - Unificar fichas (`MergeLideres`, que usan «Unificar con otra persona» y el Mapa): las confirmaciones pasan a la
+    ficha que queda; si las dos tenían fila en la misma campaña, queda confirmada si cualquiera lo estaba (con la
+    confirmación más antigua) y las descripciones se unen con « · » hasta 280 caracteres. El `merge_history` guarda las
+    filas de antes. El «Historial» de la persona **no** se pasa: los cambios auditados de la ficha que desaparece
+    siguen en `audit_logs` con su `lider_id` (append-only) y ya no se ven desde la ficha que queda.
+  - Un `PUT` que solo pide los valores por defecto (no confirmado, sin descripción) sobre una persona sin fila
+    responde 200 sin crear la fila (no invalida la caché del tablero).
+  - En la pantalla, un cambio pedido mientras otro se guarda (clic en la casilla justo después de escribir la
+    descripción) espera y se envía después con la versión nueva: no se pierde ni da 409.
+  - La gráfica semanal pasa a **confirmados vigentes** por `confirmado_at` (Bogotá): desconfirmar saca a la persona
+    de su semana (Fase C).
+  - Totales, semanas y archivos (Excel/PDF) siguen agregados y **sin personas** (ni nombre, ni cédula, ni descripción).
+- **Descartadas:** una columna en `lideres` (no es por campaña); escribir con `manage.campanas`; confirmar a los
+  asistentes de eventos automáticamente (no es una confirmación real).
+- **Consecuencias:** la regla «nunca aparece una persona en el tablero» queda limitada a los totales y archivos; la
+  caché del tablero sube a `v3`; el historial general de la campaña **no** lista cada confirmación (serían miles y
+  taparían los cambios de metas): cada persona tiene su propio «Historial».
+
+## Rutas (todas con `auth` + `feature:campanas` + `view.campanas|manage.campanas` + `view.votantes`)
+
+| Método y ruta | Respuesta |
+|---|---|
+| `GET /{id}/tablero/territorio/{unitId}/personas?tipo=lideres\|votantes&estado=confirmados\|sin_confirmar&sin_comuna=1&q=&page=` | `{success, data: [{id, nombre, cedula, celular, barrio, puesto_votacion, es_lider, confirmado, descripcion, confirmado_por_nombre, confirmado_at, version}], meta: {total, page, per_page: 25}, can: {confirmar}}`. Orden por nombre. `q`: solo dígitos (sin puntos, espacios ni guiones) = cédula exacta o por prefijo desde 6 dígitos; con letras = nombre sin tildes ni mayúsculas (`public.f_unaccent(nombre) ILIKE public.f_unaccent(?)` con el índice trigram `lideres_nombre_unaccent_trgm`, migración `2026_12_01_200001`; sin esa función cae a ILIKE con tildes; también en el «Buscar» de Votantes). Una página pasada del final responde la última (`meta.page` dice cuál) y la pantalla corrige `p` en la URL. `unitId` fuera del tablero del usuario → 404. |
+| `PUT /{id}/confirmaciones/{liderId}` (+ `can.write`, `write.data`) | Cuerpo `{confirmado?: bool, descripcion?: string\|null, version?: int}`; clave ausente = sin cambio; ninguna → 422. Descripción: espacios colapsados, vacía → null, más de 280 → 422. 200 `{success, data: fila, cambio, conteos: {unidad: {total, lideres}}}` (municipio y comuna de la ficha). Campaña de otro grupo → 403; archivada → 422; ficha fuera del universo → 404; `version` vieja → 409 «Otra persona cambió esta fila hace un momento: revisa antes de guardar.» |
+| `GET /{id}/confirmaciones/{liderId}/historial` | Los últimos 10 cambios de esa persona en esa campaña: `[{id, fecha, usuario, antes: {confirmado, descripcion}, despues: {…}}]`. |
+
+## Pantalla
+
+- `TablaTerritorios`: columna «Confirmados» y, con `can.ver_personas`, «Ver personas» por fila, que despliega
+  `PersonasTerritorio` debajo: chips Todos/Líderes/Votantes, Todos/Confirmados/Sin confirmar (y «Sin comuna» en un
+  municipio con comunas), buscador «Nombre o cédula…», «N personas», lista de 25 con casilla «Confirmado», nombre
+  (abre la ficha), celular con `tel:`, barrio · puesto, descripción de una línea (se guarda al salir o con Enter),
+  «Confirmó Ana · 3 dic» e «Historial»; «Anterior / Siguiente». En el teléfono cada persona ocupa 2-3 líneas: casilla
+  de 44 px + nombre + cédula; celular · barrio · puesto en una línea truncada; quién confirmó y «Nota/Historial», que
+  despliega la descripción y el historial.
+- Tarjeta «Confirmados»: «1.240 de 37.055 fichas (3,3 %)» y «Líderes confirmados 85 de 410». Al marcar, la tarjeta y la
+  columna se actualizan sin recargar (conteos del `PUT`); la siguiente carga del tablero ya trae las cifras (huella v3).
+- Ficha: el nombre abre `VotanteDetail` (vía `FichaPersona`) en un panel sobre el tablero; guarda con las rutas de
+  siempre. Al cerrarla se vuelve a la misma fila, filtro y página.
+- Estado en la URL con `history.replaceState` (sin pedir el tablero otra vez): `?t={unitId}&tipo=&estado=&sin_comuna=1&q=&p=2&ficha={liderId}`.
+  Recargar reabre lo mismo; un `t` que el usuario ya no ve se ignora y una `ficha` que ya no puede abrir se quita.
+- «Fichas nuevas por semana» pasa a **«Confirmados por semana»** (tablero, detalle del territorio y hoja Evolución).
+
+## Cómo deshacer
+
+`git revert` del commit y `php artisan migrate:rollback --step=1`, con `pg_dump` previo. Perder la tabla borra el
+trabajo de los operadores: antes del rollback, `\copy electoral_campaign_confirmaciones TO '…csv' CSV HEADER`. La caché
+del tablero vence sola en 5 min.

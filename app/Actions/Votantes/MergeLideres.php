@@ -4,6 +4,7 @@ namespace App\Actions\Votantes;
 
 use App\Exceptions\BusinessRuleException;
 use App\Http\Controllers\Concerns\ScopesTerritory;
+use App\Services\CampanasElectorales\ConfirmacionesCampana;
 use App\Services\Geo\ComunaAssigner;
 use App\Support\Cedula;
 use Illuminate\Support\Facades\DB;
@@ -102,6 +103,7 @@ class MergeLideres
             foreach (self::references() as [$table, $column]) {
                 $this->moveReferences($table, $column, $drop->id, $keep->id);
             }
+            ConfirmacionesCampana::unificar($drop->id, $keep->id);
             // The cédula is unique: free it before the surviving record takes it.
             DB::table('lideres')->where('id', $drop->id)->delete();
             if ($upd) {

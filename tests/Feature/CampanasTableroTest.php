@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Campaign;
 use App\Models\ElectoralCampaign;
 use App\Models\ElectoralCampaignGoal;
+use App\Services\CampanasElectorales\TableroCampana;
 use App\Services\Geo\ComunasGeoJson;
 use App\Services\Geo\MunicipiosGeoJson;
 use App\Services\Reportes\DescargaGuard;
@@ -74,6 +75,24 @@ class CampanasTableroTest extends TestCase
         foreach (array_chunk($rows, 200) as $chunk) {
             DB::table('lideres')->insert($chunk);
         }
+    }
+
+    // Confirmations stored as the PUT would (confirmado_at in UTC with its offset).
+    private function confirmar(ElectoralCampaign $c, array $ids, string $at, bool $confirmado = true): void
+    {
+        foreach ($ids as $id) {
+            DB::table('electoral_campaign_confirmaciones')->insert(['id' => (string) Str::uuid(), 'electoral_campaign_id' => $c->id, 'lider_id' => $id,
+                'confirmado' => $confirmado, 'confirmado_at' => $confirmado ? $at : null, 'version' => 1, 'created_at' => $at, 'updated_at' => $at]);
+        }
+    }
+
+    // Ids of $n fichas of $geo (or of the comuna) not confirmed yet in $c.
+    private function sinConfirmar(ElectoralCampaign $c, string $geo, int $n, ?string $comuna = null): array
+    {
+        return DB::table('lideres')->where('geographic_unit_id', $geo)
+            ->when($comuna, fn ($q) => $q->where('comuna_id', $comuna), fn ($q) => $q->whereNull('comuna_id'))
+            ->whereNotIn('id', DB::table('electoral_campaign_confirmaciones')->where('electoral_campaign_id', $c->id)->select('lider_id'))
+            ->orderBy('id')->limit($n)->pluck('id')->all();
     }
 
     private function tablero($user = null, string $query = ''): array
@@ -202,7 +221,11 @@ class CampanasTableroTest extends TestCase
         $this->assertCount(1, $j['territorios']);
         $this->assertSame(30, $j['territorios'][0]['votantes']['registrados']);
         $this->assertSame('insuficiente', $j['territorios'][0]['estado'], 'The JAL of a comuna sees the coverage of its municipio');
-        $this->assertSame(30, array_sum(array_filter(array_column($j['evolucion']['semanas'], 'nuevos'))));
+        $this->confirmar($jal, $this->sinConfirmar($jal, $this->bucaramanga, 6, $this->comuna1), '2026-11-17 15:00:00+00:00');
+        $this->confirmar($jal, $this->sinConfirmar($jal, $this->bucaramanga, 5), '2026-11-17 15:00:00+00:00');
+        $j = $this->actingAs($this->manager())->getJson("/campanas-electorales/{$jal->id}/tablero")->assertOk()->json('data');
+        $this->assertSame(6, array_sum(array_filter(array_column($j['evolucion']['semanas'], 'confirmados'))), 'Only the confirmations of its comuna');
+        $this->assertSame(['total' => 6, 'lideres' => 0], $j['territorios'][0]['confirmados']);
     }
 
     public function test_ranking_with_more_than_10_territories_has_top_5_and_bottom_5_and_skips_tiny_goals(): void
@@ -230,37 +253,90 @@ class CampanasTableroTest extends TestCase
 
     // ---------------------------------------------------------------- evolution
 
-    public function test_weeks_are_monday_to_sunday_in_bogota_with_antes_masiva_and_k(): void
+    public function test_weeks_count_confirmations_monday_to_sunday_in_bogota_with_k(): void
     {
+        Carbon::setTestNow(Carbon::parse('2026-12-16 15:00:00', 'UTC'));
         $alc = $this->campana(['name' => 'Alc Vélez', 'cargo' => 'alcaldia', 'scope_level' => 'municipality', 'election_date' => '2027-10-31'], [$this->velez]);
         $this->meta($this->velez, ['votantes_meta' => 1000], $alc);
-        DB::table('lideres')->where('geographic_unit_id', $this->velez)->delete();
-        $this->fichas(6, $this->velez, ['created_at' => '2026-11-16 03:00:00']);   // Sunday 15 in Bogotá
-        $this->fichas(7, $this->velez, ['created_at' => '2026-11-17 03:00:00']);   // Monday 16 in Bogotá
-        $this->fichas(8, $this->velez, ['created_at' => '2025-09-18 12:00:00']);   // before the start
-        $this->fichas(301, $this->velez, ['created_at' => '2026-10-27 15:00:00']); // one massive day
-        $this->fichas(3, $this->velez, ['created_at' => '2026-10-13 15:00:00']);   // under k
+        $this->fichas(30, $this->velez, ['created_at' => '2026-12-01 15:00:00']);
+        $lunes = $this->sinConfirmar($alc, $this->velez, 7);
+        $this->confirmar($alc, $lunes, '2026-12-08 04:30:00+00:00');                                      // Monday 7 dic 23:30 in Bogotá
+        $this->confirmar($alc, $this->sinConfirmar($alc, $this->velez, 3), '2026-12-13 20:00:00+00:00');  // Sunday 13 dic
+        $this->confirmar($alc, $this->sinConfirmar($alc, $this->velez, 3), '2026-11-24 15:00:00+00:00');  // under k
+        $this->confirmar($alc, $this->sinConfirmar($alc, $this->velez, 2), '2026-12-09 15:00:00+00:00', false); // touched, not confirmed
         $e = $this->actingAs($this->manager())->getJson("/campanas-electorales/{$alc->id}/tablero")->assertOk()->json('data.evolucion');
-        $semanas = array_column($e['semanas'], null, 'inicio');
 
-        $this->assertSame('2025-09-22', $e['desde']);
-        $this->assertSame('2025-09-22', $e['semanas'][0]['inicio']);
-        $this->assertSame('2026-11-23', end($e['semanas'])['inicio'], 'Up to the current week');
-        $this->assertSame(26, $e['semanas_defecto']);
-        $this->assertSame(6, $semanas['2026-11-09']['nuevos']);
-        $this->assertSame(7, $semanas['2026-11-16']['nuevos']);
-        $this->assertSame(8, $e['antes']);
-        $this->assertSame('8 ya estaban registrados antes del 22 sep 2025 (carga inicial del sistema anterior)', $e['antes_texto']);
-        $this->assertSame(['inicio' => '2026-10-26', 'nuevos' => 301, 'masiva' => true], $semanas['2026-10-26']);
-        $this->assertFalse($semanas['2026-11-09']['masiva']);
-        $this->assertNull($semanas['2026-10-12']['nuevos'], '3 fichas: menos de 5');
-        $this->assertSame(0, $semanas['2026-10-05']['nuevos']);
-        $this->assertSame('Incluye un día con más de 300 registros (posible carga de archivo)', $e['masiva_texto']);
-        // Last 4 complete weeks (26 oct – 22 nov): 301 + 0 + 6 + 7 = 314 / 4.
-        $this->assertSame(79, $e['promedio_4']);
-        // 2026-11-25 → 2027-10-31: 340 days = 49 weeks; falta 1000 - 325 = 675 → 14 per week.
-        $this->assertSame(['semanas' => 49, 'por_semana' => 14,
-            'texto' => 'Faltan 49 semanas para el 31 oct 2027: hay que registrar 14 por semana. Las últimas 4 semanas: 79 por semana.'], $e['ritmo_necesario']);
+        $this->assertSame('confirmados', $e['tipo']);
+        $this->assertSame('2026-11-23', $e['desde'], 'The Monday of the first confirmation');
+        $this->assertTrue($e['hay_confirmados']);
+        $this->assertSame([
+            ['inicio' => '2026-11-23', 'confirmados' => null],
+            ['inicio' => '2026-11-30', 'confirmados' => 0],
+            ['inicio' => '2026-12-07', 'confirmados' => 10],
+            ['inicio' => '2026-12-14', 'confirmados' => 0],
+        ], $e['semanas']);
+        $this->assertArrayNotHasKey('antes', $e);
+        $this->assertArrayNotHasKey('masiva_texto', $e);
+        $this->assertSame(TableroCampana::VIGENTES, $e['vigentes_texto']);
+        // 2026-12-16 → 2027-10-31: 319 days = 46 weeks; falta 1000 - 13 = 987 → 22 per week. Only 3 complete weeks, one
+        // of them under k: no average (it would give the hidden 3 away).
+        $this->assertNull($e['promedio_4']);
+        $this->assertSame(['semanas' => 46, 'por_semana' => 22,
+            'texto' => 'Faltan 46 semanas para el 31 oct 2027: hay que confirmar 22 por semana.'], $e['ritmo_necesario']);
+
+        // Unconfirming one moves it out of its week (the chart shows the confirmations in force); the cache sees it.
+        DB::table('electoral_campaign_confirmaciones')->where('electoral_campaign_id', $alc->id)->where('lider_id', $lunes[0])
+            ->update(['confirmado' => false, 'confirmado_at' => null, 'version' => 2]);
+        $e = $this->actingAs($this->manager())->getJson("/campanas-electorales/{$alc->id}/tablero")->assertOk()->json('data.evolucion');
+        $this->assertSame(9, collect($e['semanas'])->firstWhere('inicio', '2026-12-07')['confirmados']);
+    }
+
+    public function test_one_complete_week_of_3_gives_no_average_and_the_3_is_nowhere_in_the_json(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-12-09 15:00:00', 'UTC'));
+        $this->confirmar($this->c, $this->sinConfirmar($this->c, $this->velez, 3), '2026-12-01 15:00:00+00:00');
+        $json = $this->actingAs($this->manager())->getJson("/campanas-electorales/{$this->c->id}/tablero")->assertOk()->json('data');
+        $e = $json['evolucion'];
+
+        $this->assertSame([['inicio' => '2026-11-30', 'confirmados' => null], ['inicio' => '2026-12-07', 'confirmados' => 0]], $e['semanas']);
+        $this->assertNull($e['promedio_4']);
+        $this->assertStringNotContainsString('Las últimas', $e['ritmo_necesario']['texto']);
+        $this->assertStringNotContainsString('"confirmados":3', json_encode($e));
+        $this->assertStringNotContainsString('"promedio_4":3', json_encode($json));
+    }
+
+    public function test_the_average_needs_4_complete_weeks_all_at_k_or_more(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-12-09 15:00:00', 'UTC'));
+        foreach (['2026-11-03' => 5, '2026-11-10' => 6, '2026-11-17' => 7, '2026-11-24' => 9, '2026-12-01' => 8] as $dia => $n) {
+            $this->confirmar($this->c, $this->sinConfirmar($this->c, $this->lebrija, $n), "{$dia} 15:00:00+00:00");
+        }
+        $e = $this->tablero()['evolucion'];
+
+        // Last 4 complete weeks: 6 + 7 + 9 + 8 = 30 / 4.
+        $this->assertSame(8, $e['promedio_4']);
+        $this->assertStringEndsWith('Las últimas 4 semanas: 8 por semana.', $e['ritmo_necesario']['texto']);
+    }
+
+    public function test_a_campaign_without_confirmations_has_an_empty_chart_from_this_week(): void
+    {
+        $e = $this->tablero()['evolucion'];
+
+        $this->assertFalse($e['hay_confirmados']);
+        $this->assertSame('2026-11-23', $e['desde']);
+        $this->assertSame([['inicio' => '2026-11-23', 'confirmados' => 0]], $e['semanas']);
+        $this->assertNull($e['promedio_4']);
+    }
+
+    public function test_the_weeks_of_a_territory_user_count_only_their_municipios(): void
+    {
+        $this->confirmar($this->c, $this->sinConfirmar($this->c, $this->giron, 6), '2026-11-24 15:00:00+00:00');
+        $this->confirmar($this->c, $this->sinConfirmar($this->c, $this->lebrija, 9), '2026-11-24 15:00:00+00:00');
+
+        $todos = $this->tablero()['evolucion']['semanas'];
+        $giron = $this->tablero($this->manager(Campaign::DEFAULT_ID, [$this->giron]))['evolucion']['semanas'];
+        $this->assertSame(15, $todos[0]['confirmados']);
+        $this->assertSame(6, $giron[0]['confirmados']);
     }
 
     public function test_no_rhythm_without_election_date_or_votantes_goal(): void
@@ -281,6 +357,8 @@ class CampanasTableroTest extends TestCase
     public function test_territory_detail_with_weeks_k_and_comunas(): void
     {
         $this->fichas(3, $this->bucaramanga, ['comuna_id' => $this->comuna1, 'comuna_source' => 'puesto']);
+        $this->confirmar($this->c, $this->sinConfirmar($this->c, $this->bucaramanga, 6, $this->comuna1), '2026-10-06 15:00:00+00:00');
+        $this->confirmar($this->c, $this->sinConfirmar($this->c, $this->bucaramanga, 2), '2026-10-06 15:00:00+00:00');
         $d = $this->actingAs($this->manager())->getJson("/campanas-electorales/{$this->c->id}/tablero/territorio/{$this->comuna1}")->assertOk()->json('data');
 
         $this->assertSame($this->comuna1, $d['territorio']['id']);
@@ -288,13 +366,15 @@ class CampanasTableroTest extends TestCase
         $this->assertSame(30, $d['territorio']['por_origen']['auto']);
         $this->assertNull($d['por_puesto_texto']);
         $this->assertTrue($d['pocos_registros']);
-        $this->assertSame(33, collect($d['semanas'])->firstWhere('inicio', '2026-10-05')['nuevos']);
+        $this->assertSame(6, collect($d['semanas'])->firstWhere('inicio', '2026-10-05')['confirmados']);
+        $this->assertSame('2026-10-05', $d['semanas'][0]['inicio'], 'From the campaign\'s first confirmation');
+        $this->assertSame(['total' => 6, 'lideres' => 0], $d['territorio']['confirmados']);
         $this->assertSame([], $d['comunas']);
 
         $bga = $this->actingAs($this->manager())->getJson("/campanas-electorales/{$this->c->id}/tablero/territorio/{$this->bucaramanga}")->assertOk()->json('data');
         $this->assertEqualsCanonicalizing([$this->comuna1, $this->comuna2, $this->corregimiento1], $bga['comunas']);
         $this->assertFalse($bga['pocos_registros']);
-        $this->assertSame(103, collect($bga['semanas'])->firstWhere('inicio', '2026-10-05')['nuevos']);
+        $this->assertSame(8, collect($bga['semanas'])->firstWhere('inicio', '2026-10-05')['confirmados']);
     }
 
     public function test_territory_detail_says_how_many_came_by_polling_station(): void
@@ -525,7 +605,8 @@ class CampanasTableroTest extends TestCase
     public function test_the_excel_has_three_sheets_equal_to_the_json_and_is_audited_first(): void
     {
         $u = $this->manager();
-        $this->fichas(3, $this->velez, ['created_at' => '2026-11-03 15:00:00']);
+        $this->confirmar($this->c, $this->sinConfirmar($this->c, $this->velez, 3), '2026-11-03 15:00:00+00:00');
+        $this->confirmar($this->c, $this->sinConfirmar($this->c, $this->lebrija, 7), '2026-11-10 15:00:00+00:00');
         $json = $this->tablero($u, '?actualizar=1');
         $res = $this->actingAs($u)->get("/campanas-electorales/{$this->c->id}/tablero/exportar.xlsx")->assertOk();
         $this->assertSame('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', $res->headers->get('Content-Type'));
@@ -541,23 +622,28 @@ class CampanasTableroTest extends TestCase
         $this->assertSame($json['totales']['votantes']['meta'], $resumen['Meta de votantes']);
         $this->assertSame($json['totales']['indice'], $resumen['Índice (0 a 100)']);
         $this->assertEqualsWithDelta($json['totales']['lideres']['pct'], $resumen['Avance líderes'], 0.0001);
+        $this->assertSame(10, $resumen['Confirmados']);
+        $this->assertSame($json['totales']['confirmados']['total'], $resumen['Confirmados']);
 
-        $this->assertSame(['Municipio', 'Comuna', 'Meta votantes', 'Registrados', '%', 'Faltan', 'Meta líderes', 'Líderes', '%', 'Faltan', 'Índice', 'Estado', 'Meta calculada'], $x['Territorios'][0]);
+        $this->assertSame(['Municipio', 'Comuna', 'Meta votantes', 'Registrados', '%', 'Faltan', 'Meta líderes', 'Líderes', '%', 'Faltan', 'Confirmados',
+            'Líderes confirmados', 'Índice', 'Estado', 'Meta calculada'], $x['Territorios'][0]);
         $filas = array_slice($x['Territorios'], 1, count($json['territorios']));
         foreach ($json['territorios'] as $i => $t) {
             $f = $filas[$i];
             $this->assertSame($t['padre_id'] ? $t['nombre'] : '', $f[1]);
             $this->assertSame([$t['votantes']['meta'] ?? '', $t['votantes']['registrados'], $t['votantes']['falta'] ?? '', $t['lideres']['meta'] ?? '',
-                $t['lideres']['registrados'], $t['indice'] ?? ''], [$f[2], $f[3], $f[5], $f[6], $f[7], $f[10]], $t['nombre']);
+                $t['lideres']['registrados'], $t['confirmados']['total'], $t['indice'] ?? ''], [$f[2], $f[3], $f[5], $f[6], $f[7], $f[10], $f[12]], $t['nombre']);
         }
         $giron = collect($filas)->first(fn ($f) => $f[0] === 'Girón');
-        $this->assertSame([100, 50, 0.5, 50, 10, 5, 0.5, 5, 50, 'Con meta', 'No'], array_slice($giron, 2));
-        $this->assertSame('Pocas fichas con comuna', collect($filas)->first(fn ($f) => $f[1] === 'Comuna 1 - Norte')[11]);
+        $this->assertSame([100, 50, 0.5, 50, 10, 5, 0.5, 5, 0, 0, 50, 'Con meta', 'No'], array_slice($giron, 2));
+        $this->assertSame('Pocas fichas con comuna', collect($filas)->first(fn ($f) => $f[1] === 'Comuna 1 - Norte')[13]);
 
         $semanas = array_column(array_filter($x['Evolución'], fn ($r) => preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) ($r[0] ?? ''))), 1, 0);
-        $this->assertSame('menos de 5', $semanas['2026-11-02'], '3 fichas that week');
-        $this->assertSame(377, $semanas['2026-10-05']);
+        $this->assertSame(['Semana (desde el lunes)', 'Confirmados'], $x['Evolución'][0]);
+        $this->assertSame('menos de 5', $semanas['2026-11-02'], '3 confirmations that week');
+        $this->assertSame(7, $semanas['2026-11-09']);
         $this->assertCount(count($json['evolucion']['semanas']), $semanas);
+        $this->assertSame(array_map(fn ($w) => $w['confirmados'] ?? 'menos de 5', $json['evolucion']['semanas']), array_values($semanas));
     }
 
     public function test_the_pdf_is_a_pdf_without_personal_permission_and_audited(): void
@@ -628,9 +714,10 @@ class CampanasTableroTest extends TestCase
     {
         $alc = $this->campana(['name' => 'Alc Lebrija', 'cargo' => 'alcaldia', 'scope_level' => 'municipality', 'election_date' => '2027-10-31'], [$this->lebrija]);
         $this->meta($this->lebrija, ['votantes_meta' => 100], $alc);
+        $this->confirmar($alc, $this->sinConfirmar($alc, $this->lebrija, 100), '2026-11-24 15:00:00+00:00');
 
         $this->actingAs($this->manager())->getJson("/campanas-electorales/{$alc->id}/tablero")->assertOk()
-            ->assertJsonPath('data.evolucion.ritmo_necesario.texto', 'La meta de votantes ya se cumplió.')
+            ->assertJsonPath('data.evolucion.ritmo_necesario.texto', TableroCampana::META_CUMPLIDA)
             ->assertJsonPath('data.evolucion.ritmo_necesario.por_semana', 0);
     }
 
@@ -638,11 +725,13 @@ class CampanasTableroTest extends TestCase
     {
         DB::table('electoral_campaigns')->where('id', $this->c->id)->update(['election_date' => '2026-12-31']);
         $this->c->refresh();
+        $this->confirmar($this->c, $this->sinConfirmar($this->c, $this->lebrija, 220), '2026-11-24 15:00:00+00:00');
+        $this->confirmar($this->c, $this->sinConfirmar($this->c, $this->giron, 20), '2026-11-24 15:00:00+00:00');
         $d = $this->tablero();
 
-        // 2026-11-25 → 2026-12-31: 36 days = 6 weeks. Falta 80 → 14 per week; netting Lebrija's excess (60) would say 10.
-        $this->assertSame(80, $d['totales']['votantes']['falta']);
-        $this->assertSame(['semanas' => 6, 'por_semana' => 14], array_intersect_key($d['evolucion']['ritmo_necesario'], ['semanas' => 1, 'por_semana' => 1]));
+        // 2026-11-25 → 2026-12-31: 36 days = 6 weeks. To confirm: Girón 80 + Lebrija 0 + Bucaramanga 60 = 140 → 24 per week;
+        // netting Lebrija's excess (20) would say 20.
+        $this->assertSame(['semanas' => 6, 'por_semana' => 24], array_intersect_key($d['evolucion']['ritmo_necesario'], ['semanas' => 1, 'por_semana' => 1]));
     }
 
     public function test_the_pdf_card_puts_the_fichas_of_territories_with_goal_against_the_goal(): void

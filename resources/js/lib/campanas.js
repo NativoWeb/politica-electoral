@@ -585,7 +585,8 @@ export const TEXTO_UN_TERRITORIO = 'Esta campaña es de un solo territorio: mira
 export const TEXTO_ERROR_MAPA = 'No pudimos cargar el mapa. La tabla de abajo tiene los mismos datos.';
 export const TEXTO_SIN_METAS = 'Esta campaña aún no tiene metas. Escríbelas en la campaña para ver el avance.';
 export const TEXTO_POCOS = 'Muy pocos registros para ver la evolución';
-export const TEXTO_MASIVA = 'Incluye un día con más de 300 registros (posible carga de archivo)';
+export const TEXTO_VIGENTES = 'Cuenta las confirmaciones vigentes: si alguien deja de estar confirmado, sale de su semana.';
+export const TEXTO_SIN_CONFIRMADOS = 'Aún no hay confirmados.';
 export const TEXTO_MENOS_DE_5 = 'menos de 5';
 // The tablero is read-only: nothing is left on screen to keep (TEXTO_SESION is for the goals grid).
 export const TEXTO_SESION_TABLERO = 'Tu sesión venció. Recarga la página para volver a entrar.';
@@ -694,6 +695,7 @@ function territorioDe(r) {
         // Municipios with goals in their comunas: fichas outside those goals (undefined = not sent, null = 1 to 4).
         sinComuna: cuentaFuera(r.sin_comuna),
         otrasComunas: cuentaFuera(r.otras_comunas),
+        confirmados: { total: num(r.confirmados?.total) ?? 0, lideres: num(r.confirmados?.lideres) ?? 0 },
         cobertura: r.cobertura_comuna ? { con: num(r.cobertura_comuna.con) ?? 0, total: num(r.cobertura_comuna.total) ?? 0 } : null,
         // Only comunas carry it; each count may be null (1 to 4, hidden).
         porOrigen: origen && typeof origen === 'object'
@@ -702,7 +704,8 @@ function territorioDe(r) {
     };
 }
 
-const semanaDe = (s) => ({ inicio: texto(s?.inicio).slice(0, 10), nuevos: num(s?.nuevos), masiva: !!s?.masiva });
+// Confirmations in force of one week (Monday to Sunday, Bogotá); null = 1 to 4 (hidden).
+const semanaDe = (s) => ({ inicio: texto(s?.inicio).slice(0, 10), confirmados: num(s?.confirmados) });
 
 const idsDe = (lista) => (Array.isArray(lista) ? lista.map(x => (x && typeof x === 'object' ? x.id : x)).filter(Boolean) : []);
 
@@ -740,10 +743,20 @@ export function normalizarTablero(raw = {}) {
         formula: texto(d.formula?.texto) || TEXTO_FORMULA,
         k: num(d.umbrales?.k) ?? 5,
         pocosRegistros: num(d.umbrales?.pocos_registros) ?? MINIMO_EVOLUCION,
+        // ADR-F7: the list of people of each territory (view.votantes) and its «Confirmado» box (write.data).
+        puedeVerPersonas: !!d.can?.ver_personas,
+        puedeConfirmar: !!d.can?.confirmar,
         totales: {
             votantes: medidaDe(t.votantes),
             lideres: medidaDe(t.lideres),
             indice: num(t.indice),
+            confirmados: {
+                total: num(t.confirmados?.total) ?? 0,
+                fichas: num(t.confirmados?.fichas) ?? 0,
+                pct: num(t.confirmados?.pct),
+                lideres: num(t.confirmados?.lideres) ?? 0,
+                lideresFichas: num(t.confirmados?.lideres_fichas) ?? 0,
+            },
             territorios: {
                 total: num(t.territorios?.total) ?? territorios.length,
                 conMeta: num(t.territorios?.con_meta) ?? territorios.length - cuenta('sin_meta'),
@@ -761,10 +774,9 @@ export function normalizarTablero(raw = {}) {
         },
         evolucion: {
             desde: ev.desde ?? null,
+            hayConfirmados: !!ev.hay_confirmados,
             semanasDefecto: num(ev.semanas_defecto) ?? SEMANAS_POR_DEFECTO,
-            antes: num(ev.antes),
-            antesTexto: texto(ev.antes_texto),
-            masivaTexto: texto(ev.masiva_texto) || TEXTO_MASIVA,
+            vigentesTexto: texto(ev.vigentes_texto) || TEXTO_VIGENTES,
             semanas: (Array.isArray(ev.semanas) ? ev.semanas : []).map(semanaDe),
             promedio4: num(ev.promedio_4),
             ritmo: ritmo && typeof ritmo === 'object' && num(ritmo.semanas) !== null
@@ -852,7 +864,7 @@ export function fechaCorta(iso, conAnio = false) {
     return `${Number(m[3])} ${MESES_CORTOS[Number(m[2]) - 1]}${conAnio ? ` ${m[1]}` : ''}`;
 }
 
-export const textoSemana = (s) => `Semana del ${fechaCorta(s.inicio)}: ${s.nuevos === null ? TEXTO_MENOS_DE_5 : numero(s.nuevos)} ${s.nuevos === 1 ? 'ficha nueva' : 'fichas nuevas'}`;
+export const textoSemana = (s) => `Semana del ${fechaCorta(s.inicio)}: ${s.confirmados === null ? TEXTO_MENOS_DE_5 : numero(s.confirmados)} ${s.confirmados === 1 ? 'confirmado' : 'confirmados'}`;
 
 export function horaDe(iso) {
     if (!iso) return '';
@@ -880,10 +892,148 @@ export async function verTerritorioTablero(id, unitId, { signal } = {}) {
         ...res,
         territorio: fila ? territorioDe(fila) : null,
         semanas: (Array.isArray(semanas) ? semanas : []).map(semanaDe),
-        antes: num(d.antes),
         pocosRegistros: typeof d.pocos_registros === 'boolean' ? d.pocos_registros : null,
         pocosTexto: texto(d.pocos_registros_texto) || TEXTO_POCOS,
         porPuestoTexto: texto(d.por_puesto_texto),
         comunas: idsDe(d.comunas),
+    };
+}
+
+// ---------------------------------------------------------------- personas y confirmaciones (ADR-F7)
+
+export const DESCRIPCION_MAX = 280;
+export const TEXTO_CONFLICTO = 'Otra persona cambió esta fila hace un momento: revisa antes de guardar.';
+export const TIPOS_PERSONA = [{ clave: '', etiqueta: 'Todos' }, { clave: 'lideres', etiqueta: 'Líderes' }, { clave: 'votantes', etiqueta: 'Votantes' }];
+export const ESTADOS_CONFIRMACION = [{ clave: '', etiqueta: 'Todos' }, { clave: 'confirmados', etiqueta: 'Confirmados' }, { clave: 'sin_confirmar', etiqueta: 'Sin confirmar' }];
+
+export function normalizarPersona(r = {}) {
+    return {
+        id: r.id,
+        nombre: texto(r.nombre),
+        cedula: texto(r.cedula),
+        celular: texto(r.celular),
+        barrio: texto(r.barrio),
+        puesto: texto(r.puesto_votacion),
+        esLider: !!r.es_lider,
+        confirmado: !!r.confirmado,
+        descripcion: texto(r.descripcion),
+        confirmadoPor: texto(r.confirmado_por_nombre),
+        confirmadoAt: r.confirmado_at ?? null,
+        version: num(r.version) ?? 0,
+    };
+}
+
+// The state of the people list kept in the URL: ?t=&tipo=&estado=&q=&p=&ficha=. Unknown values are dropped.
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export function estadoPersonasDe(search = '') {
+    const q = new URLSearchParams(search);
+    const uuid = (v) => (v && UUID.test(v) ? v : null);
+    const p = Number.parseInt(q.get('p') ?? '', 10);
+    return {
+        t: uuid(q.get('t')),
+        tipo: ['lideres', 'votantes'].includes(q.get('tipo')) ? q.get('tipo') : '',
+        estado: ['confirmados', 'sin_confirmar'].includes(q.get('estado')) ? q.get('estado') : '',
+        sinComuna: q.get('sin_comuna') === '1',
+        q: (q.get('q') ?? '').slice(0, 100),
+        p: Number.isFinite(p) && p > 1 ? p : 1,
+        ficha: uuid(q.get('ficha')),
+    };
+}
+
+// The query string of that state: empty values out, so a clean board has a clean URL.
+export function queryPersonas(e) {
+    const q = new URLSearchParams();
+    if (e.t) q.set('t', e.t);
+    if (e.t && e.tipo) q.set('tipo', e.tipo);
+    if (e.t && e.estado) q.set('estado', e.estado);
+    if (e.t && e.sinComuna) q.set('sin_comuna', '1');
+    if (e.t && e.q) q.set('q', e.q);
+    if (e.t && e.p > 1) q.set('p', String(e.p));
+    if (e.ficha) q.set('ficha', e.ficha);
+    const s = q.toString();
+    return s ? `?${s}` : '';
+}
+
+export async function verPersonas(id, unitId, { tipo = '', estado = '', sinComuna = false, q = '', p = 1 } = {}, { signal } = {}) {
+    const qs = new URLSearchParams();
+    if (tipo) qs.set('tipo', tipo);
+    if (estado) qs.set('estado', estado);
+    if (sinComuna) qs.set('sin_comuna', '1');
+    if (q.trim()) qs.set('q', q.trim());
+    if (p > 1) qs.set('page', String(p));
+    const res = await pedir(ruta(id, `/tablero/territorio/${encodeURIComponent(unitId)}/personas${qs.toString() ? `?${qs}` : ''}`), { signal });
+    if (!res.ok) return res;
+    const b = res.body ?? {};
+    return {
+        ...res,
+        personas: (Array.isArray(b.data) ? b.data : []).map(normalizarPersona),
+        total: num(b.meta?.total) ?? 0,
+        pagina: num(b.meta?.page) ?? 1,
+        porPagina: num(b.meta?.per_page) ?? 25,
+        puedeConfirmar: !!b.can?.confirmar,
+    };
+}
+
+// cambios: {confirmado?, descripcion?}; version: what the row had when it was shown (409 when it changed meanwhile).
+export async function guardarConfirmacion(id, liderId, cambios, version) {
+    const res = await pedir(ruta(id, `/confirmaciones/${encodeURIComponent(liderId)}`), {
+        method: 'PUT', body: JSON.stringify({ ...cambios, version }),
+    });
+    if (!res.ok) return res;
+    return { ...res, persona: normalizarPersona(res.body?.data), conteos: res.body?.conteos ?? {} };
+}
+
+export function mensajeConfirmacion(res) {
+    if (res.status === 409) return res.body?.message || TEXTO_CONFLICTO;
+    if (res.status === 404) return 'Esta persona ya no está en tu lista: recarga la lista.';
+    if (res.status === 422) return res.body?.errors?.descripcion?.[0] || res.body?.message || 'Revisa lo que escribiste.';
+    return mensajeTablero(res, 'No pudimos guardar. Intenta de nuevo.');
+}
+
+export async function verHistorialPersona(id, liderId) {
+    const res = await pedir(ruta(id, `/confirmaciones/${encodeURIComponent(liderId)}/historial`));
+    if (!res.ok) return res;
+    return {
+        ...res,
+        cambios: (Array.isArray(res.body?.data) ? res.body.data : []).map(c => ({
+            id: c.id, fecha: c.fecha ?? null, usuario: texto(c.usuario),
+            antes: { confirmado: !!c.antes?.confirmado, descripcion: texto(c.antes?.descripcion) },
+            despues: { confirmado: !!c.despues?.confirmado, descripcion: texto(c.despues?.descripcion) },
+        })),
+    };
+}
+
+// «Confirmó Ana · 3 dic» (Bogotá date).
+export function textoConfirmo(persona) {
+    if (!persona.confirmado) return '';
+    const d = persona.confirmadoAt ? new Date(persona.confirmadoAt) : null;
+    const dia = d && !Number.isNaN(d.getTime())
+        ? fechaCorta(d.toLocaleDateString('en-CA', { timeZone: 'America/Bogota' }))
+        : '';
+    return [persona.confirmadoPor ? `Confirmó ${persona.confirmadoPor}` : 'Confirmado', dia].filter(Boolean).join(' · ');
+}
+
+// The board after one change: the territories the PUT returned take their new counts, and the totals move by what the
+// row changed (a confirmed leader also moves the leaders' count).
+export function aplicarConfirmacion(tablero, antes, despues, conteos = {}) {
+    const delta = (despues.confirmado ? 1 : 0) - (antes.confirmado ? 1 : 0);
+    const territorios = tablero.territorios.map(t => (conteos[t.id]
+        ? { ...t, confirmados: { total: num(conteos[t.id].total) ?? 0, lideres: num(conteos[t.id].lideres) ?? 0 } }
+        : t));
+    const c = tablero.totales.confirmados;
+    const total = Math.max(c.total + delta, 0);
+    return {
+        ...tablero,
+        territorios,
+        porId: Object.fromEntries(territorios.map(t => [t.id, t])),
+        totales: {
+            ...tablero.totales,
+            confirmados: {
+                ...c,
+                total,
+                pct: c.fichas > 0 ? total / c.fichas : null,
+                lideres: Math.max(c.lideres + (antes.esLider ? delta : 0), 0),
+            },
+        },
     };
 }

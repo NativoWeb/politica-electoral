@@ -82,22 +82,24 @@ class CampanasTableroPostgresTest extends TestCase
             [Campaign::DEFAULT_ID, $geo, $comuna, $comuna ? 'manual' : null, $createdAt, $createdAt, $n]);
     }
 
-    public function test_weeks_use_bogota_time_on_the_real_timestamp_column(): void
+    public function test_weeks_use_bogota_time_on_the_confirmations(): void
     {
         Carbon::setTestNow(Carbon::parse('2026-11-25 15:00:00', 'UTC'));
         $c = $this->crear(['name' => 'PG Tablero semanas', 'cargo' => 'alcaldia', 'scope_level' => 'municipality', 'territorio_ids' => [$this->giron]]);
-        $antes = $this->actingAs($this->user)->getJson("/campanas-electorales/{$c->id}/tablero/territorio/{$this->giron}")->json('data.semanas');
-        $base = array_column($antes, 'nuevos', 'inicio');
-
-        $this->fichas(6, $this->giron, '2026-11-16 03:00:00');   // Sunday 15 in Bogotá
-        $this->fichas(7, $this->giron, '2026-11-17 03:00:00');   // Monday 16 in Bogotá
-        $this->fichas(301, $this->giron, '2026-10-27 15:00:00');
+        $this->fichas(13, $this->giron, '2026-10-05 15:00:00');
+        $ids = DB::table('lideres')->where('nombre', 'like', 'TABLERO PG %')->where('geographic_unit_id', $this->giron)->pluck('id')->all();
+        // Confirmations (Fase C): 6 on Sunday 15 nov and 7 on Monday 16 nov, in Bogotá time.
+        foreach ($ids as $i => $id) {
+            DB::table('electoral_campaign_confirmaciones')->insert(['id' => (string) Str::uuid(), 'electoral_campaign_id' => $c->id, 'lider_id' => $id,
+                'confirmado' => true, 'confirmado_at' => $i < 6 ? '2026-11-16 03:00:00+00' : '2026-11-17 03:00:00+00', 'version' => 1,
+                'created_at' => now(), 'updated_at' => now()]);
+        }
         $d = $this->actingAs($this->user)->getJson("/campanas-electorales/{$c->id}/tablero/territorio/{$this->giron}")->assertOk()->json('data');
         $semanas = array_column($d['semanas'], null, 'inicio');
 
-        $this->assertSame(($base['2026-11-09'] ?? 0) + 6, $semanas['2026-11-09']['nuevos']);
-        $this->assertSame(($base['2026-11-16'] ?? 0) + 7, $semanas['2026-11-16']['nuevos']);
-        $this->assertTrue($semanas['2026-10-26']['masiva']);
+        $this->assertSame(6, $semanas['2026-11-09']['confirmados']);
+        $this->assertSame(7, $semanas['2026-11-16']['confirmados']);
+        $this->assertSame('2026-11-09', $d['semanas'][0]['inicio'], 'From the Monday of the first confirmation');
         $this->assertSame('2026-11-23', end($d['semanas'])['inicio']);
     }
 
@@ -147,6 +149,13 @@ class CampanasTableroPostgresTest extends TestCase
             $metas[] = ['geographic_unit_id' => $m, 'votos_meta' => 1000 + $i, 'lideres_meta' => $i % 2 ? 30 : null];
         }
         $this->actingAs($this->user)->putJson("/campanas-electorales/{$c->id}/metas", ['metas' => $metas])->assertOk();
+        // A third of them confirmed over 60 days (Fase C), and the unconfirmed rows a busy campaign also has.
+        DB::statement("INSERT INTO electoral_campaign_confirmaciones (id, electoral_campaign_id, lider_id, confirmado, confirmado_at, version, created_at, updated_at)
+            SELECT uuid_generate_v4(), ?, id, abs(hashtext(id::text)) % 10 <> 0, CASE WHEN abs(hashtext(id::text)) % 10 <> 0
+                   THEN timestamptz '2026-09-26 12:00:00+00' + (abs(hashtext(id::text)) % 60) * interval '1 day' END, 1, now(), now()
+            FROM lideres WHERE nombre LIKE 'PERF TABLERO %' AND abs(hashtext(id::text)) % 3 = 0", [$c->id]);
+        DB::statement('ANALYZE electoral_campaign_confirmaciones');
+        $confirmados = DB::table('electoral_campaign_confirmaciones')->where('electoral_campaign_id', $c->id)->where('confirmado', true)->count();
 
         $this->tablero($c, '?actualizar=1'); // warm up the PHP side (autoload, config) once
         $start = microtime(true);
@@ -165,8 +174,10 @@ class CampanasTableroPostgresTest extends TestCase
         $this->assertGreaterThanOrEqual(6100 + 1220, $sin['totales']['lideres']['registrados']);
         $this->assertSame(40, $sin['totales']['territorios']['con_meta']);
         $this->assertSame('municipios', $sin['mapa']['capa']);
-        $semanas = array_sum(array_filter(array_column($sin['evolucion']['semanas'], 'nuevos')));
-        $this->assertGreaterThan(100000, $semanas + (int) $sin['evolucion']['antes']);
+        $semanas = array_sum(array_filter(array_column($sin['evolucion']['semanas'], 'confirmados')));
+        $this->assertGreaterThan(30000, $confirmados);
+        $this->assertSame($confirmados, $semanas);
+        $this->assertSame($confirmados, $sin['totales']['confirmados']['total']);
 
         $this->actingAs($this->user);
         DB::flushQueryLog();

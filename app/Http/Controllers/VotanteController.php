@@ -19,6 +19,7 @@ use App\Services\Geo\ComunaCatalog;
 use App\Support\EsLider;
 use App\Support\MigracionFlags;
 use App\Support\NombreFicha;
+use App\Support\NombreSinTildes;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -87,8 +88,11 @@ class VotanteController extends Controller
         if ($search = $request->input('search')) {
             $escaped = $this->escapeLike($search);
             $query->where(function ($q) use ($escaped) {
-                $q->where('nombre', 'ilike', "%{$escaped}%")
-                    ->orWhere('cedula', 'like', "%{$escaped}%");
+                // Without accents on PostgreSQL: «dario» finds «Darío».
+                DB::connection()->getDriverName() === 'pgsql'
+                    ? NombreSinTildes::where($q, 'lideres.nombre', "%{$escaped}%")
+                    : $q->where('nombre', 'ilike', "%{$escaped}%");
+                $q->orWhere('cedula', 'like', "%{$escaped}%");
             });
         }
 

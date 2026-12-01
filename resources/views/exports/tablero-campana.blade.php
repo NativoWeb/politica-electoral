@@ -71,6 +71,11 @@
             @endif
         </td>
         <td class="card">
+            <div class="l">Confirmados</div>
+            <div class="v">{{ $n($t['confirmados']['total']) }} de {{ $n($t['confirmados']['fichas']) }}</div>
+            <div class="s">Líderes confirmados: {{ $n($t['confirmados']['lideres']) }} de {{ $n($t['confirmados']['lideres_fichas']) }}</div>
+        </td>
+        <td class="card">
             <div class="l">Índice</div>
             <div class="v">@if($t['indice'] !== null){{ $t['indice'] }} de 100 @else — @endif</div>
             <div class="s">{{ $data['formula']['texto'] }}</div>
@@ -108,7 +113,7 @@
         <thead>
             <tr>
                 <th>Territorio</th><th>Votantes reg.</th><th>Meta</th><th>%</th><th>Líderes reg.</th><th>Meta</th><th>%</th>
-                <th>Faltan votantes</th><th>Índice</th><th>Estado</th>
+                <th>Faltan votantes</th><th>Confirmados</th><th>Índice</th><th>Estado</th>
             </tr>
         </thead>
         <tbody>
@@ -122,6 +127,7 @@
                     <td class="r">{{ $n($f['lideres']['meta']) }}</td>
                     <td class="r">{{ $p($f['lideres']['pct']) }}</td>
                     <td class="r">{{ $n($f['votantes']['falta']) }}</td>
+                    <td class="r">{{ $n($f['confirmados']['total']) }}</td>
                     <td class="r">{{ $f['indice'] ?? '—' }}</td>
                     <td>{{ $estados[$f['estado']] ?? $f['estado'] }}</td>
                 </tr>

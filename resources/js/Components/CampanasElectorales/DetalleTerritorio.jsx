@@ -115,9 +115,13 @@ export default function DetalleTerritorio({ campanaId, territorio, tieneComunas 
                     {textoFueraDeMeta(t) && <p className="text-sm text-ink text-pretty">{textoFueraDeMeta(t)}</p>}
                     <Avance titulo="Líderes" medida={t.lideres} unidad="lideres" />
                     <TextoPuesto porOrigen={t.porOrigen} texto={detalle.porPuestoTexto} />
+                    <p className="text-sm text-ink tabular-nums">
+                        <span className="font-semibold">Confirmados:</span> {numero(t.confirmados.total)}
+                        {t.confirmados.lideres > 0 && <span className="text-ink-soft"> · {numero(t.confirmados.lideres)} {t.confirmados.lideres === 1 ? 'líder' : 'líderes'}</span>}
+                    </p>
 
                     <div>
-                        <h3 className="text-sm font-semibold text-ink">Fichas nuevas por semana</h3>
+                        <h3 className="text-sm font-semibold text-ink">Confirmados por semana</h3>
                         <div className="mt-1"><Semanas estado={detalle} pocos={pocos} onReintentar={reintentar} /></div>
                     </div>
 

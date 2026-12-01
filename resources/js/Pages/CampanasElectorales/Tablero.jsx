@@ -6,19 +6,30 @@ import {
     Boton, Estado, Girando, IconoAlerta, IconoChevron, IconoDescarga, LinkBoton, botonDescargaCls, focoCls, tactilCls, tarjetaCls, tituloPaginaCls,
     tituloSeccionCls,
 } from '@/Components/CampanasElectorales/ui';
-import { TarjetaAvance, TarjetaIndice } from '@/Components/CampanasElectorales/TarjetaAvance';
+import { TarjetaAvance, TarjetaConfirmados, TarjetaIndice } from '@/Components/CampanasElectorales/TarjetaAvance';
 import MapaCalor, { PatronRayas } from '@/Components/CampanasElectorales/MapaCalor';
 import RankingTerritorios from '@/Components/CampanasElectorales/RankingTerritorios';
-import TablaTerritorios from '@/Components/CampanasElectorales/TablaTerritorios';
+import TablaTerritorios, { BotonPersonas } from '@/Components/CampanasElectorales/TablaTerritorios';
 import GraficoSemanal from '@/Components/CampanasElectorales/GraficoSemanal';
 import DetalleTerritorio from '@/Components/CampanasElectorales/DetalleTerritorio';
-import { showGlobalToast } from '@/lib/api';
+import PersonasTerritorio from '@/Components/CampanasElectorales/PersonasTerritorio';
+import FichaPersona from '@/Components/Reportes/FichaPersona';
+import { apiFetch, showGlobalToast } from '@/lib/api';
 import {
-    BASE, TEXTO_RANKING, TEXTO_SIN_METAS, etiquetaTramo, horaDe, mensajeTablero, normalizarTablero, sinMetas,
-    urlExportarTablero, verTablero,
+    BASE, TEXTO_RANKING, TEXTO_SIN_METAS, aplicarConfirmacion, estadoPersonasDe, etiquetaTramo, horaDe, mensajeTablero, normalizarTablero,
+    queryPersonas, sinMetas, urlExportarTablero, verTablero,
 } from '@/lib/campanas';
 
 const ES_COMUNA = (t) => t.tipo === 'comuna' || t.tipo === 'corregimiento';
+const SIN_FILTROS = { tipo: '', estado: '', sinComuna: false, q: '', p: 1 };
+
+// The open territory, its filters and the open ficha come from the URL (reload keeps them); what the user may not see
+// is dropped.
+function personasIniciales(tablero) {
+    const e = typeof window === 'undefined' ? { ...SIN_FILTROS, t: null, ficha: null } : estadoPersonasDe(window.location.search);
+    if (!tablero.puedeVerPersonas) return { ...SIN_FILTROS, t: null, ficha: null };
+    return e.t && tablero.porId[e.t] ? e : { ...SIN_FILTROS, t: null, ficha: e.ficha };
+}
 const AVISOS_INFORMATIVOS = ['territorio_usuario', 'archivada'];
 
 const IconoInfo = ({ className = 'w-5 h-5' }) => (
@@ -70,6 +81,8 @@ export default function CampanaTablero(props) {
     const [elegidoId, setElegidoId] = useState(null);
     const [actualizando, setActualizando] = useState(false);
     const [error, setError] = useState('');
+    const [personas, setPersonas] = useState(() => personasIniciales(tablero));
+    const [recargaPersonas, setRecargaPersonas] = useState(0);
     const mapaRef = useRef(null);
     const pidiendo = useRef(false);
 
@@ -128,9 +141,60 @@ export default function CampanaTablero(props) {
 
     const verComunas = useCallback((municipio) => {
         setElegidoId(null);
+        setPersonas(e => ({ ...e, ...SIN_FILTROS, t: null }));
         setMunicipioComunas({ id: municipio.id, nombre: municipio.nombre, codigo: municipio.codigo || mapa.conComunas.find(c => c.id === municipio.id)?.codigo });
         setTimeout(() => mapaRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }), 0);
     }, [mapa.conComunas]);
+
+    // The URL follows the people list without a request (reload and «Volver» from the ficha land in the same place).
+    useEffect(() => {
+        const url = `${window.location.pathname}${queryPersonas(personas)}`;
+        if (url !== `${window.location.pathname}${window.location.search}`) window.history.replaceState(window.history.state, '', url);
+    }, [personas]);
+
+    // Opened from the URL: a comuna shows the comunas of its municipio, and the row scrolls into view.
+    const abiertoAlCargar = useRef(personas.t);
+    useEffect(() => {
+        const t = abiertoAlCargar.current ? porId[abiertoAlCargar.current] : null;
+        if (!t) return;
+        if (t.padreId && porId[t.padreId] && mapa.capa === 'municipios') {
+            const padre = porId[t.padreId];
+            setMunicipioComunas({ id: padre.id, nombre: padre.nombre, codigo: padre.codigo });
+        }
+        setTimeout(() => document.getElementById(`personas-${t.id}`)?.scrollIntoView?.({ block: 'start' }), 0);
+    }, []);
+
+    // A ficha in the URL that the user may no longer open is dropped instead of showing an error.
+    useEffect(() => {
+        const ficha = personas.ficha;
+        if (!ficha) return undefined;
+        let vivo = true;
+        apiFetch(`/votantes/${ficha}`).then(res => {
+            if (vivo && !res.ok) setPersonas(e => (e.ficha === ficha ? { ...e, ficha: null } : e));
+        }).catch(() => {});
+        return () => { vivo = false; };
+    }, []);
+
+    const abrirPersonas = useCallback((unitId) => setPersonas(e => ({ ...e, ...SIN_FILTROS, t: unitId })), []);
+    const cambiarFiltros = useCallback((cambio) => setPersonas(e => ({ ...e, ...cambio })), []);
+    const alConfirmar = useCallback((antes, despues, conteos) => setTablero(tb => aplicarConfirmacion(tb, antes, despues, conteos)), []);
+    const abrirFicha = useCallback((liderId) => setPersonas(e => ({ ...e, ficha: liderId })), []);
+
+    // The comunas layer lists comunas only: the municipio itself (with its fichas without comuna) gets its own row.
+    const municipioDeCapa = mapa.capa === 'comunas' ? porId[mapa.conComunas[0]?.id] ?? null : null;
+    const renderPersonas = (t) => (
+        <PersonasTerritorio
+            campanaId={id}
+            territorio={t}
+            conComunas={t.tipo === 'municipality' && !!t.cobertura}
+            filtros={personas}
+            onFiltros={cambiarFiltros}
+            puedeConfirmar={tablero.puedeConfirmar}
+            recarga={recargaPersonas}
+            onCambio={alConfirmar}
+            onAbrirFicha={abrirFicha}
+        />
+    );
 
     const elegido = elegidoId ? porId[elegidoId] : null;
     const vacio = sinMetas(tablero);
@@ -181,9 +245,12 @@ export default function CampanaTablero(props) {
                     </section>
                 ) : (
                     <div className="mt-4 grid grid-cols-1 lg:grid-cols-12 gap-4">
-                        <div className="lg:col-span-4"><TarjetaAvance titulo="Votantes registrados" medida={totales.votantes} unidad="votantes" /></div>
-                        <div className="lg:col-span-4"><TarjetaAvance titulo="Líderes" medida={totales.lideres} unidad="lideres" /></div>
-                        <div className="lg:col-span-4"><TarjetaIndice indice={totales.indice} totales={totales} /></div>
+                        <div className="sm:grid sm:grid-cols-2 lg:grid-cols-4 gap-4 space-y-4 sm:space-y-0 lg:col-span-12">
+                            <TarjetaAvance titulo="Votantes registrados" medida={totales.votantes} unidad="votantes" />
+                            <TarjetaAvance titulo="Líderes" medida={totales.lideres} unidad="lideres" />
+                            <TarjetaConfirmados confirmados={totales.confirmados} />
+                            <TarjetaIndice indice={totales.indice} totales={totales} />
+                        </div>
 
                         <div ref={mapaRef} className="lg:col-span-8 scroll-mt-4">
                             <MapaCalor
@@ -192,19 +259,36 @@ export default function CampanaTablero(props) {
                                 onMedida={setMedida}
                                 municipioComunas={municipioComunas}
                                 onVerComunas={verComunas}
-                                onVolverMunicipios={() => setMunicipioComunas(null)}
+                                onVolverMunicipios={() => { setMunicipioComunas(null); setPersonas(e => ({ ...e, ...SIN_FILTROS, t: null })); }}
                                 onElegir={setElegidoId}
                                 usaPuestos={usaPuestos}
                             />
                         </div>
                         <div className="lg:col-span-4"><RankingTerritorios tablero={tablero} onElegir={setElegidoId} apilado /></div>
 
+                        {tablero.puedeVerPersonas && municipioDeCapa && (
+                            <section aria-label={`Personas de todo ${municipioDeCapa.nombre}`} className="lg:col-span-12 bg-panel border border-line rounded-lg p-4">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <p className="text-sm text-ink">
+                                        <span className="font-semibold">Todo {municipioDeCapa.nombre}</span>
+                                        <span className="text-ink-soft tabular-nums"> · {municipioDeCapa.confirmados.total.toLocaleString('es-CO')} confirmados · también las fichas sin comuna</span>
+                                    </p>
+                                    <BotonPersonas t={municipioDeCapa} abierto={personas.t === municipioDeCapa.id} onAbrir={abrirPersonas} />
+                                </div>
+                                {personas.t === municipioDeCapa.id && <div className="mt-2">{renderPersonas(municipioDeCapa)}</div>}
+                            </section>
+                        )}
+
                         <div className="lg:col-span-12">
                             <TablaTerritorios
                                 territorios={enTabla}
                                 titulo={municipioComunas ? `Comunas de ${municipioComunas.nombre}` : 'Todos los territorios'}
                                 onElegir={setElegidoId}
-                                accion={municipioComunas ? <Boton variante="secundario" onClick={() => setMunicipioComunas(null)}>← Volver a los municipios</Boton> : null}
+                                accion={municipioComunas ? <Boton variante="secundario" onClick={() => { setMunicipioComunas(null); setPersonas(e => ({ ...e, ...SIN_FILTROS, t: null })); }}>← Volver a los municipios</Boton> : null}
+                                puedeVerPersonas={tablero.puedeVerPersonas}
+                                abierto={personas.t}
+                                onAbrir={abrirPersonas}
+                                renderPersonas={renderPersonas}
                             />
                         </div>
 
@@ -224,6 +308,16 @@ export default function CampanaTablero(props) {
                     pocosRegistros={tablero.pocosRegistros}
                     onVerComunas={verComunas}
                     onCerrar={() => setElegidoId(null)}
+                />
+            )}
+
+            {personas.ficha && tablero.puedeVerPersonas && (
+                <FichaPersona
+                    key={personas.ficha}
+                    personId={personas.ficha}
+                    puedeMapa={false}
+                    onClose={() => setPersonas(e => ({ ...e, ficha: null }))}
+                    onSaved={() => setRecargaPersonas(n => n + 1)}
                 />
             )}
         </AppLayout>

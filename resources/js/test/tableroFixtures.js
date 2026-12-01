@@ -82,16 +82,15 @@ export function tableroData(over = {}) {
         territorios: [GIRON, LEBRIJA, BGA, C01, C02, PIEDE, BOGOTA],
         ranking: { mejores: [IDS.lebrija, IDS.giron], por_apoyar: [], una_lista: true, nota: 'Las metas muy pequeñas no entran al ranking' },
         evolucion: {
-            desde: '2025-09-22', semanas_defecto: 26, antes: 90394,
-            antes_texto: '90.394 ya estaban registrados antes del 22 sep 2025 (carga inicial del sistema anterior)',
-            masiva_texto: 'Incluye un día con más de 300 registros (posible carga de archivo)',
+            tipo: 'confirmados', desde: '2026-11-02', hay_confirmados: true, semanas_defecto: 26,
+            vigentes_texto: 'Cuenta las confirmaciones vigentes: si alguien deja de estar confirmado, sale de su semana.',
             semanas: [
-                { inicio: '2026-11-02', nuevos: 812, masiva: true },
-                { inicio: '2026-11-09', nuevos: 120, masiva: false },
-                { inicio: '2026-11-16', nuevos: 1, masiva: false },
+                { inicio: '2026-11-02', confirmados: 812 },
+                { inicio: '2026-11-09', confirmados: 120 },
+                { inicio: '2026-11-16', confirmados: null },
             ],
             promedio_4: 150,
-            ritmo_necesario: { semanas: 49, por_semana: 1, texto: 'Faltan 49 semanas para el 31 oct 2027: hay que registrar 1 por semana. Las últimas 4 semanas: 150 por semana.' },
+            ritmo_necesario: { semanas: 49, por_semana: 1, texto: 'Faltan 49 semanas para el 31 oct 2027: hay que confirmar 1 por semana. Las últimas 4 semanas: 150 por semana.' },
         },
         avisos: [
             { tipo: 'sin_metas', texto: '3 de 5 territorios no tienen meta: aparecen en gris.' },
@@ -129,8 +128,7 @@ export const GEO_COMUNAS_BGA = {
 export function detalleTerritorio(fila, over = {}) {
     return {
         territorio: fila,
-        semanas: [{ inicio: '2026-11-09', nuevos: 12, masiva: false }, { inicio: '2026-11-16', nuevos: null, masiva: false }],
-        antes: null,
+        semanas: [{ inicio: '2026-11-09', confirmados: 12 }, { inicio: '2026-11-16', confirmados: null }],
         pocos_registros: fila.votantes.registrados < 50,
         pocos_registros_texto: 'Muy pocos registros para ver la evolución',
         por_puesto_texto: null,

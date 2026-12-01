@@ -2,7 +2,9 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Requests\CampanasElectorales\ConfirmacionRequest;
 use App\Models\ElectoralCampaign;
+use App\Services\CampanasElectorales\ConfirmacionesCampana;
 use App\Services\CampanasElectorales\DetalleCampana;
 use App\Services\CampanasElectorales\ElectoralCampaignAccess;
 use App\Services\CampanasElectorales\TableroCampana;
@@ -29,12 +31,13 @@ class CampanaTableroController extends Controller
 
     private const ESTADOS = ['ok' => 'Con meta', 'sin_meta' => 'Sin meta', 'insuficiente' => 'Pocas fichas con comuna'];
 
-    private const FUENTE = 'Fuente: fichas activas del grupo político registradas en la plataforma y metas de la campaña. Cifras de 1 a 4 se muestran como «menos de 5».';
+    private const FUENTE = 'Fuente: fichas activas del grupo político registradas en la plataforma, metas y confirmaciones de la campaña. Cifras de 1 a 4 se muestran como «menos de 5».';
 
     public function __construct(
         private readonly TableroCampana $tablero,
         private readonly DetalleCampana $detalle,
         private readonly ElectoralCampaignAccess $access,
+        private readonly ConfirmacionesCampana $confirmaciones,
     ) {}
 
     // GET /campanas-electorales/{id}/tablero[?actualizar=1]
@@ -67,6 +70,47 @@ class CampanaTableroController extends Controller
         abort_if($data === null, 404);
 
         return response()->json(['success' => true, 'data' => $data]);
+    }
+
+    // GET /campanas-electorales/{id}/tablero/territorio/{unitId}/personas?tipo=&estado=&sin_comuna=1&q=&page=
+    // The people of one territory with their confirmation (view.votantes, ADR-F7). The board's totals stay anonymous.
+    public function personas(Request $request, string $id, string $unitId): JsonResponse
+    {
+        $c = $this->access->find($id);
+        $fila = Str::isUuid($unitId) ? $this->confirmaciones->fila($c, $unitId) : null;
+        abort_if($fila === null, 404);
+        $f = $request->validate([
+            'tipo' => ['nullable', 'in:lideres,votantes'],
+            'estado' => ['nullable', 'in:confirmados,sin_confirmar'],
+            'sin_comuna' => ['nullable', 'boolean'],
+            'q' => ['nullable', 'string', 'max:100'],
+            'page' => ['nullable', 'integer', 'min:1', 'max:100000'],
+        ]);
+
+        return response()->json(['success' => true] + $this->confirmaciones->personas($c, $fila, $f)
+            + ['can' => ['confirmar' => $this->confirmaciones->puedeConfirmar($c, $request->user())]]);
+    }
+
+    // PUT /campanas-electorales/{id}/confirmaciones/{liderId}: one operator marks one person while calling.
+    public function confirmar(ConfirmacionRequest $request, string $id, string $liderId): JsonResponse
+    {
+        $c = $request->campana;
+        $ficha = $this->confirmaciones->ficha($c, $liderId);
+        $r = $this->confirmaciones->guardar($c, $ficha, $request->cambios(), $request->version(), $request->user());
+        $unidades = array_values(array_filter([$ficha->geographic_unit_id, $ficha->comuna_id]));
+        $filas = array_values(array_filter(array_map(fn ($u) => $this->confirmaciones->fila($c, $u), $unidades)));
+
+        return response()->json(['success' => true, 'data' => $r['fila'], 'cambio' => $r['cambio'],
+            'conteos' => $this->confirmaciones->conteos($c, $filas)]);
+    }
+
+    // GET /campanas-electorales/{id}/confirmaciones/{liderId}/historial: the last changes of one person.
+    public function historialPersona(string $id, string $liderId): JsonResponse
+    {
+        $c = $this->access->find($id);
+        $ficha = $this->confirmaciones->ficha($c, $liderId);
+
+        return response()->json(['success' => true, 'data' => $this->confirmaciones->historial($c, $ficha->id)]);
     }
 
     // GET /campanas-electorales/{id}/tablero/exportar.xlsx
@@ -117,7 +161,12 @@ class CampanaTableroController extends Controller
         return [
             'campana' => $this->detalle->tarjeta($c),
             'soloLectura' => $readOnly,
-            'can' => ['edit' => $readOnly === null],
+            'can' => [
+                'edit' => $readOnly === null,
+                // ADR-F7: the people of each territory, for who already sees them in Votantes; marking them, for who edits them.
+                'ver_personas' => (bool) request()->user()?->hasPermission('view.votantes'),
+                'confirmar' => $this->confirmaciones->puedeConfirmar($c, request()->user()),
+            ],
         ] + $this->tablero->datos($c, $fresh);
     }
 
@@ -170,6 +219,9 @@ class CampanaTableroController extends Controller
                 ['Meta de líderes', $t['lideres']['meta']],
                 ['Avance líderes', $t['lideres']['pct']],
                 ['Faltan líderes', $t['lideres']['falta']],
+                ['Confirmados', $t['confirmados']['total']],
+                ['Fichas', $t['confirmados']['fichas']],
+                ['Líderes confirmados', $t['confirmados']['lideres']],
                 ['Índice (0 a 100)', $t['indice']],
                 ['Territorios', $t['territorios']['total']],
                 ['Territorios con meta', $t['territorios']['con_meta']],
@@ -184,7 +236,7 @@ class CampanaTableroController extends Controller
 
             $writer->addNewSheetAndMakeItCurrent()->setName('Territorios');
             $writer->addRow(Row::fromValues(['Municipio', 'Comuna', 'Meta votantes', 'Registrados', '%', 'Faltan', 'Meta líderes', 'Líderes', '%',
-                'Faltan', 'Índice', 'Estado', 'Meta calculada'], $header));
+                'Faltan', 'Confirmados', 'Líderes confirmados', 'Índice', 'Estado', 'Meta calculada'], $header));
             $nombres = array_column($data['territorios'], 'nombre', 'id');
             $comunas = $this->access->territorio()->comunas();
             foreach ($data['territorios'] as $f) {
@@ -196,6 +248,7 @@ class CampanaTableroController extends Controller
                     self::texto($municipio), $esComuna ? self::texto($f['nombre']) : '',
                     $v['meta'], $v['registrados'], $v['pct'], $v['falta'],
                     $l['meta'], $l['registrados'], $l['pct'], $l['falta'],
+                    $f['confirmados']['total'], $f['confirmados']['lideres'],
                     $f['indice'], self::ESTADOS[$f['estado']] ?? $f['estado'],
                     $v['meta_calculada'] || $l['meta_calculada'] ? 'Sí' : 'No',
                 ], null, [4 => $pct, 8 => $pct]));
@@ -204,16 +257,13 @@ class CampanaTableroController extends Controller
             $writer->addRow(Row::fromValues([self::FUENTE]));
 
             $writer->addNewSheetAndMakeItCurrent()->setName('Evolución');
-            $writer->addRow(Row::fromValues(['Semana (desde el lunes)', 'Fichas nuevas', 'Carga masiva'], $header));
+            $writer->addRow(Row::fromValues(['Semana (desde el lunes)', 'Confirmados'], $header));
             $e = $data['evolucion'];
-            if ($e['antes_texto']) {
-                $writer->addRow(Row::fromValues(['Antes del '.$e['desde'], $e['antes'] ?? 'menos de 5', '']));
-            }
             foreach ($e['semanas'] as $s) {
-                $writer->addRow(Row::fromValues([$s['inicio'], $s['nuevos'] ?? 'menos de 5', $s['masiva'] ? 'Sí' : '']));
+                $writer->addRow(Row::fromValues([$s['inicio'], $s['confirmados'] ?? 'menos de 5']));
             }
             $writer->addRow(Row::fromValues([]));
-            $writer->addRow(Row::fromValues([$e['masiva_texto']]));
+            $writer->addRow(Row::fromValues([$e['vigentes_texto']]));
             $writer->addRow(Row::fromValues([self::FUENTE]));
             $writer->close();
         }, 200, [

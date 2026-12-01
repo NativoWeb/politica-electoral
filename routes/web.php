@@ -197,6 +197,16 @@ Route::middleware(['auth', 'password.changed', 'audit'])->group(function () {
             Route::get('/{id}/tablero', [CampanaTableroController::class, 'show'])->name('tablero')->whereUuid('id');
             Route::get('/{id}/tablero/territorio/{unitId}', [CampanaTableroController::class, 'territorio'])->name('tablero.territorio')
                 ->whereUuid('id')->whereUuid('unitId');
+            // People and confirmations (ADR-F7): seen with view.votantes, marked with write.data; group, territory and
+            // status of the campaign and the ficha are checked by ConfirmacionesCampana.
+            Route::middleware('permission:view.votantes')->group(function () {
+                Route::get('/{id}/tablero/territorio/{unitId}/personas', [CampanaTableroController::class, 'personas'])->name('tablero.personas')
+                    ->whereUuid('id')->whereUuid('unitId');
+                Route::get('/{id}/confirmaciones/{liderId}/historial', [CampanaTableroController::class, 'historialPersona'])->name('confirmaciones.historial')
+                    ->whereUuid('id')->whereUuid('liderId');
+                Route::put('/{id}/confirmaciones/{liderId}', [CampanaTableroController::class, 'confirmar'])->name('confirmaciones.update')
+                    ->whereUuid('id')->whereUuid('liderId')->middleware(['can.write', 'permission:write.data']);
+            });
             Route::get('/{id}/tablero/exportar.xlsx', [CampanaTableroController::class, 'excel'])->name('tablero.excel')->whereUuid('id');
             Route::get('/{id}/tablero/exportar.pdf', [CampanaTableroController::class, 'pdf'])->name('tablero.pdf')->whereUuid('id');
         });

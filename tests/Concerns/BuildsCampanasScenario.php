@@ -62,6 +62,7 @@ trait BuildsCampanasScenario
         (require database_path('migrations/2026_11_23_000001_create_electoral_campaigns_tables.php'))->up();
         (require database_path('migrations/2026_12_01_000001_create_electoral_campaign_organizations_table.php'))->up();
         (require database_path('migrations/2026_11_23_000002_add_es_lider_to_lideres.php'))->up();
+        (require database_path('migrations/2026_12_01_100001_create_electoral_campaign_confirmaciones_table.php'))->up();
 
         $this->cd = Campaign::DEFAULT_ID;
         $this->superRole = Role::create(['code' => 'R01_SUPERADMIN', 'name' => 'Superadmin', 'level' => 10])->id;

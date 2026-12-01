@@ -41,7 +41,8 @@ return [
         // Share of a municipio's fichas with a comuna below which its comunas are "insuficiente".
         'cobertura_comuna_min' => 0.30,
         'ranking' => ['top' => 5, 'min_votantes_meta' => 20, 'min_lideres_meta' => 3, 'una_lista_max' => 10],
-        'evolucion' => ['desde' => '2025-09-22', 'semanas_defecto' => 26, 'dia_masivo' => 300, 'zona' => 'America/Bogota'],
+        // Confirmados por semana (Fase C): from the Monday of the first confirmation, in this zone.
+        'evolucion' => ['semanas_defecto' => 26, 'zona' => 'America/Bogota'],
         // A territory with fewer fichas has no weekly chart.
         'pocos_registros' => 50,
         'cache_minutos' => 5,

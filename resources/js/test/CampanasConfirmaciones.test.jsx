@@ -1,0 +1,317 @@
+// Lives outside Pages/: app.jsx bundles every Pages/**/*.jsx file into the app.
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen, fireEvent, waitFor, within, cleanup } from '@testing-library/react';
+
+vi.mock('@/Layouts/AppLayout', () => ({ default: ({ children }) => <div>{children}</div> }));
+vi.mock('@inertiajs/react', () => ({
+    Head: () => null,
+    Link: ({ children, href, prefetch: _p, ...rest }) => <a href={href} {...rest}>{children}</a>,
+    usePage: () => ({ props: {}, url: '/' }),
+    router: { on: vi.fn(() => () => {}), visit: vi.fn() },
+}));
+vi.mock('react-leaflet', () => ({ MapContainer: () => <div data-testid="mapa" />, useMap: () => ({ fitBounds: () => {} }), GeoJSON: () => null }));
+vi.mock('recharts', () => {
+    const Nada = () => null;
+    return { ResponsiveContainer: ({ children }) => <div>{children}</div>, BarChart: () => <div />, Bar: Nada, CartesianGrid: Nada, Tooltip: Nada, XAxis: Nada, YAxis: Nada };
+});
+// The ficha itself is VotanteDetail (its own tests): here only who opens it and how it closes.
+vi.mock('@/Components/Reportes/FichaPersona', () => ({
+    default: ({ personId, puedeMapa, onClose, onSaved }) => (
+        <div role="dialog" aria-label="Ficha de la persona" data-persona={personId} data-mapa={String(puedeMapa)}>
+            <button type="button" onClick={onSaved}>Guardar ficha</button>
+            <button type="button" onClick={onClose}>Cerrar ficha</button>
+        </div>
+    ),
+}));
+
+import Tablero from '@/Pages/CampanasElectorales/Tablero';
+import { limpiarCacheMapa } from '@/Components/CampanasElectorales/MapaCalor';
+import { aplicarConfirmacion, estadoPersonasDe, normalizarTablero, queryPersonas, textoConfirmo } from '@/lib/campanas';
+import { GIRON, IDS, tableroData } from './tableroFixtures';
+
+const json = (body, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } }));
+const original = globalThis.fetch;
+const originalMatchMedia = window.matchMedia;
+const ANA = 'a0000000-0000-4000-8000-000000000001';
+const LUIS = 'a0000000-0000-4000-8000-000000000002';
+
+const persona = (id, nombre, over = {}) => ({
+    id, nombre, cedula: '1098000001', celular: '310 555 0001', barrio: 'Centro', puesto_votacion: 'Colegio 1', es_lider: false,
+    confirmado: false, descripcion: null, confirmado_por_nombre: null, confirmado_at: null, version: 0, ...over,
+});
+
+let rutas;
+let personas;
+function servidor() {
+    globalThis.fetch = vi.fn((url, opciones = {}) => {
+        const u = String(url);
+        const r = Object.keys(rutas).find(k => u.includes(k));
+        if (!r) return json({ success: false }, 404);
+        return rutas[r](u, opciones);
+    });
+}
+const llamadas = (parte, metodo = 'GET') => globalThis.fetch.mock.calls.filter(([u, o]) => String(u).includes(parte) && (o?.method ?? 'GET') === metodo);
+
+function conPersonas(over = {}) {
+    const data = tableroData(over);
+    data.can = { edit: true, ver_personas: true, confirmar: true, ...(over.can ?? {}) };
+    data.totales.confirmados = { total: 3, fichas: 375, pct: 0.008, lideres: 1, lideres_fichas: 5 };
+    data.territorios = data.territorios.map(t => ({ ...t, confirmados: { total: t.id === IDS.giron ? 3 : 0, lideres: t.id === IDS.giron ? 1 : 0 } }));
+    return data;
+}
+
+beforeEach(() => {
+    limpiarCacheMapa();
+    window.history.replaceState(null, '', '/campanas-electorales/x/tablero');
+    personas = [persona(ANA, 'Ana Pérez', { es_lider: true }), persona(LUIS, 'Luis Gómez', { confirmado: true, confirmado_por_nombre: 'Marta', confirmado_at: '2026-12-03T15:00:00+00:00', version: 2 })];
+    rutas = {
+        '.geojson': () => json({ type: 'FeatureCollection', features: [] }),
+        [`/tablero/territorio/${IDS.giron}/personas`]: (u) => json({ success: true, data: personas, meta: { total: 60, page: Number(new URL(u, "http://x").searchParams.get("page") ?? 1), per_page: 25 }, can: { confirmar: true } }),
+        [`/confirmaciones/${ANA}`]: (u, o) => json({
+            success: true, cambio: true,
+            data: { id: ANA, ...JSON.parse(o.body), confirmado: true, descripcion: null, confirmado_por_nombre: 'Yo', confirmado_at: '2026-12-09T15:00:00+00:00', version: 1 },
+            conteos: { [IDS.giron]: { total: 4, lideres: 2 } },
+        }),
+        [`/votantes/${ANA}`]: () => json({ success: true, data: { id: ANA } }),
+    };
+    servidor();
+});
+
+afterEach(() => {
+    cleanup();
+    globalThis.fetch = original;
+    window.matchMedia = originalMatchMedia;
+    window.history.replaceState(null, '', '/');
+    vi.restoreAllMocks();
+});
+
+const filaDe = (nombre) => screen.getByRole('button', { name: nombre }).closest('li');
+
+describe('Personas del tablero (ADR-F7)', () => {
+    it('without view.votantes there is no «Ver personas» and the list is never asked', () => {
+        const data = conPersonas({ can: { ver_personas: false, confirmar: false } });
+        render(<Tablero {...data} />);
+        expect(screen.queryByRole('button', { name: /Ver personas/ })).toBeNull();
+        expect(llamadas('/personas')).toHaveLength(0);
+        expect(screen.getByRole('region', { name: 'Confirmados' })).toHaveTextContent('3 de 375 fichas');
+    });
+
+    it('opens the people of a territory, keeps it in the URL and marks one: card and column move without reloading', async () => {
+        render(<Tablero {...conPersonas()} />);
+        expect(screen.getByRole('region', { name: 'Confirmados' })).toHaveTextContent('Líderes confirmados 1 de 5');
+        fireEvent.click(screen.getByRole('button', { name: 'Ver personas de Girón' }));
+        await screen.findByRole('button', { name: 'Ana Pérez' });
+        expect(window.location.search).toBe(`?t=${IDS.giron}`);
+        expect(screen.getByText('60 personas')).toBeInTheDocument();
+        expect(within(filaDe('Luis Gómez')).getByText('Confirmó Marta · 3 dic')).toBeInTheDocument();
+        expect(within(filaDe('Ana Pérez')).getByRole('link', { name: '310 555 0001' })).toHaveAttribute('href', 'tel:3105550001');
+
+        fireEvent.click(within(filaDe('Ana Pérez')).getByRole('checkbox', { name: 'Confirmado: Ana Pérez' }));
+        await waitFor(() => expect(screen.getByRole('region', { name: 'Confirmados' })).toHaveTextContent('4 de 375 fichas'));
+        const put = llamadas(`/confirmaciones/${ANA}`, 'PUT');
+        expect(put).toHaveLength(1);
+        expect(JSON.parse(put[0][1].body)).toEqual({ confirmado: true, version: 0 });
+        expect(screen.getByRole('region', { name: 'Confirmados' })).toHaveTextContent('Líderes confirmados 2 de 5');
+        const fila = screen.getByRole('rowheader', { name: /Girón/ }).closest('tr');
+        expect(within(fila).getAllByRole('cell')[5]).toHaveTextContent('4');
+        expect(within(filaDe('Ana Pérez')).getByRole('checkbox')).toBeChecked();
+        expect(within(filaDe('Ana Pérez')).getByText('Confirmó Yo · 9 dic')).toBeInTheDocument();
+        expect(within(filaDe('Ana Pérez')).getByText('C.C. 1098000001')).toBeInTheDocument();
+    });
+
+    it('a double click sends one PUT and a 409 says another operator changed it and reloads the list', async () => {
+        let soltar;
+        rutas[`/confirmaciones/${ANA}`] = () => new Promise(r => { soltar = () => r(new Response(JSON.stringify({ success: false, message: 'Otra persona cambió esta fila hace un momento: revisa antes de guardar.' }), { status: 409, headers: { 'Content-Type': 'application/json' } })); });
+        render(<Tablero {...conPersonas()} />);
+        fireEvent.click(screen.getByRole('button', { name: 'Ver personas de Girón' }));
+        await screen.findByRole('button', { name: 'Ana Pérez' });
+        const casilla = within(filaDe('Ana Pérez')).getByRole('checkbox');
+        fireEvent.click(casilla);
+        fireEvent.click(casilla);
+        expect(llamadas(`/confirmaciones/${ANA}`, 'PUT')).toHaveLength(1);
+        const antes = llamadas('/personas').length;
+        soltar();
+        expect(await within(filaDe('Ana Pérez')).findByRole('alert')).toHaveTextContent('Otra persona cambió esta fila');
+        await waitFor(() => expect(llamadas('/personas').length).toBe(antes + 1));
+        expect(screen.getByRole('region', { name: 'Confirmados' })).toHaveTextContent('3 de 375 fichas');
+    });
+
+    it('without write.data the boxes and descriptions are disabled and it says so', async () => {
+        rutas[`/tablero/territorio/${IDS.giron}/personas`] = () => json({ success: true, data: personas, meta: { total: 2, page: 1, per_page: 25 }, can: { confirmar: false } });
+        render(<Tablero {...conPersonas({ can: { confirmar: false } })} />);
+        fireEvent.click(screen.getByRole('button', { name: 'Ver personas de Girón' }));
+        await screen.findByRole('button', { name: 'Ana Pérez' });
+        expect(within(filaDe('Ana Pérez')).getByRole('checkbox')).toBeDisabled();
+        expect(within(filaDe('Ana Pérez')).getByRole('textbox')).toBeDisabled();
+        expect(screen.getByText(/Solo consulta/)).toBeInTheDocument();
+    });
+
+    it('the description is saved on Enter, only when it changed', async () => {
+        render(<Tablero {...conPersonas()} />);
+        fireEvent.click(screen.getByRole('button', { name: 'Ver personas de Girón' }));
+        await screen.findByRole('button', { name: 'Ana Pérez' });
+        const campo = within(filaDe('Ana Pérez')).getByRole('textbox', { name: 'Descripción de Ana Pérez' });
+        fireEvent.blur(campo);
+        expect(llamadas(`/confirmaciones/${ANA}`, 'PUT')).toHaveLength(0);
+        fireEvent.change(campo, { target: { value: '  Llamar   mañana ' } });
+        fireEvent.keyDown(campo, { key: 'Enter' });
+        await waitFor(() => expect(llamadas(`/confirmaciones/${ANA}`, 'PUT')).toHaveLength(1));
+        expect(JSON.parse(llamadas(`/confirmaciones/${ANA}`, 'PUT')[0][1].body)).toEqual({ descripcion: 'Llamar mañana', version: 0 });
+    });
+
+    it('writing the description and then clicking the box saves both, one after the other, without a 409', async () => {
+        let fila = { confirmado: false, descripcion: null, version: 0 };
+        const soltar = [];
+        rutas[`/confirmaciones/${ANA}`] = (u, o) => new Promise(r => soltar.push(() => {
+            const b = JSON.parse(o.body);
+            if (b.version !== fila.version) {
+                r(new Response(JSON.stringify({ success: false, message: 'Otra persona cambió esta fila hace un momento: revisa antes de guardar.' }), { status: 409, headers: { 'Content-Type': 'application/json' } }));
+                return;
+            }
+            fila = { ...fila, ...('confirmado' in b ? { confirmado: b.confirmado } : {}), ...('descripcion' in b ? { descripcion: b.descripcion } : {}), version: fila.version + 1 };
+            r(new Response(JSON.stringify({ success: true, cambio: true, data: { id: ANA, ...fila, confirmado_por_nombre: fila.confirmado ? 'Yo' : null, confirmado_at: fila.confirmado ? '2026-12-09T15:00:00+00:00' : null }, conteos: {} }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+        }));
+        render(<Tablero {...conPersonas()} />);
+        fireEvent.click(screen.getByRole('button', { name: 'Ver personas de Girón' }));
+        await screen.findByRole('button', { name: 'Ana Pérez' });
+        const campo = within(filaDe('Ana Pérez')).getByRole('textbox', { name: 'Descripción de Ana Pérez' });
+        const casilla = within(filaDe('Ana Pérez')).getByRole('checkbox');
+        fireEvent.change(campo, { target: { value: 'Va con la familia' } });
+        // Clicking the box blurs the field first: the description goes out, and the box must not be lost meanwhile.
+        fireEvent.blur(campo);
+        expect(casilla).toBeEnabled();
+        fireEvent.click(casilla);
+        expect(casilla).toBeChecked();
+        expect(llamadas(`/confirmaciones/${ANA}`, 'PUT')).toHaveLength(1);
+        soltar.shift()();
+        await waitFor(() => expect(llamadas(`/confirmaciones/${ANA}`, 'PUT')).toHaveLength(2));
+        soltar.shift()();
+        await waitFor(() => expect(within(filaDe('Ana Pérez')).getByText('Confirmó Yo · 9 dic')).toBeInTheDocument());
+        const cuerpos = llamadas(`/confirmaciones/${ANA}`, 'PUT').map(([, o]) => JSON.parse(o.body));
+        expect(cuerpos).toEqual([{ descripcion: 'Va con la familia', version: 0 }, { confirmado: true, version: 1 }]);
+        expect(fila).toEqual({ confirmado: true, descripcion: 'Va con la familia', version: 2 });
+        expect(casilla).toBeChecked();
+        expect(campo).toHaveValue('Va con la familia');
+        expect(within(filaDe('Ana Pérez')).queryByRole('alert')).toBeNull();
+    });
+
+    it('filters and pages go to the server and to the URL; the name opens the ficha and closing it keeps the place', async () => {
+        render(<Tablero {...conPersonas()} />);
+        fireEvent.click(screen.getByRole('button', { name: 'Ver personas de Girón' }));
+        await screen.findByRole('button', { name: 'Ana Pérez' });
+        fireEvent.click(within(document.getElementById(`personas-${IDS.giron}`)).getByRole('button', { name: 'Líderes' }));
+        await waitFor(() => expect(screen.getByRole('button', { name: 'Siguiente' })).toBeEnabled());
+        fireEvent.click(screen.getByRole('button', { name: 'Siguiente' }));
+        await waitFor(() => expect(llamadas('/personas').some(([u]) => String(u).includes('tipo=lideres') && String(u).includes('page=2'))).toBe(true));
+        expect(window.location.search).toBe(`?t=${IDS.giron}&tipo=lideres&p=2`);
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Ana Pérez' }));
+        const ficha = screen.getByRole('dialog', { name: 'Ficha de la persona' });
+        expect(ficha).toHaveAttribute('data-persona', ANA);
+        expect(ficha).toHaveAttribute('data-mapa', 'false');
+        expect(window.location.search).toBe(`?t=${IDS.giron}&tipo=lideres&p=2&ficha=${ANA}`);
+        const antes = llamadas('/personas').length;
+        fireEvent.click(screen.getByRole('button', { name: 'Guardar ficha' }));
+        await waitFor(() => expect(llamadas('/personas').length).toBe(antes + 1));
+        fireEvent.click(screen.getByRole('button', { name: 'Cerrar ficha' }));
+        expect(screen.queryByRole('dialog', { name: 'Ficha de la persona' })).toBeNull();
+        expect(window.location.search).toBe(`?t=${IDS.giron}&tipo=lideres&p=2`);
+        expect(screen.getByText('Página 2 de 3')).toBeInTheDocument();
+    });
+
+    it('a reload with the URL opens the same territory, filters, page and ficha; a ficha it cannot open is dropped', async () => {
+        window.history.replaceState(null, '', `/campanas-electorales/x/tablero?t=${IDS.giron}&estado=sin_confirmar&p=2&ficha=${ANA}`);
+        const { unmount } = render(<Tablero {...conPersonas()} />);
+        await screen.findByRole('button', { name: 'Ana Pérez' });
+        expect(llamadas('/personas')[0][0]).toContain('estado=sin_confirmar');
+        expect(llamadas('/personas')[0][0]).toContain('page=2');
+        expect(screen.getByRole('dialog', { name: 'Ficha de la persona' })).toBeInTheDocument();
+        unmount();
+
+        rutas[`/votantes/${ANA}`] = () => json({ success: false }, 404);
+        window.history.replaceState(null, '', `/campanas-electorales/x/tablero?t=${IDS.giron}&ficha=${ANA}`);
+        render(<Tablero {...conPersonas()} />);
+        await waitFor(() => expect(window.location.search).toBe(`?t=${IDS.giron}`));
+        expect(screen.queryByRole('dialog', { name: 'Ficha de la persona' })).toBeNull();
+    });
+
+    it('the comunas layer also lists the whole municipio, with its fichas without comuna', async () => {
+        rutas[`/tablero/territorio/${IDS.bga}/personas`] = () => json({ success: true, data: personas, meta: { total: 2, page: 1, per_page: 25 }, can: { confirmar: true } });
+        const data = conPersonas();
+        data.mapa = { ...data.mapa, capa: 'comunas', con_comunas: [{ id: IDS.bga, codigo: '68001', nombre: 'Bucaramanga' }] };
+        render(<Tablero {...data} />);
+        const seccion = screen.getByRole('region', { name: 'Personas de todo Bucaramanga' });
+        fireEvent.click(within(seccion).getByRole('button', { name: 'Ver personas de Bucaramanga' }));
+        await within(seccion).findByRole('button', { name: 'Ana Pérez' });
+        fireEvent.click(within(seccion).getByRole('button', { name: 'Sin comuna' }));
+        await waitFor(() => expect(llamadas(`/tablero/territorio/${IDS.bga}/personas`).some(([u]) => String(u).includes('sin_comuna=1'))).toBe(true));
+        expect(window.location.search).toBe(`?t=${IDS.bga}&sin_comuna=1`);
+    });
+
+    it('on a phone a person takes 2-3 lines: box, name and cédula; contact in one line; the note folded behind «Nota/Historial»', async () => {
+        window.matchMedia = vi.fn((q) => ({ matches: /max-width: 1023px/.test(q), media: q, addEventListener: () => {}, removeEventListener: () => {} }));
+        personas[0] = { ...personas[0], descripcion: 'Va con la familia' };
+        rutas = { [`/confirmaciones/${ANA}/historial`]: () => json({ success: true, data: [] }), ...rutas };
+        render(<Tablero {...conPersonas()} />);
+        const tarjeta = within(screen.getByRole('list', { name: 'Todos los territorios' })).getAllByRole('listitem').find(li => li.textContent.includes('Girón'));
+        fireEvent.click(within(tarjeta).getByRole('button', { name: 'Ver personas de Girón' }));
+        await screen.findByRole('button', { name: 'Ana Pérez' });
+        const fila = filaDe('Ana Pérez');
+        expect(fila.querySelector('[data-linea="contacto"]')).toHaveTextContent('310 555 0001 · Centro · Colegio 1');
+        expect(fila.querySelector('[data-linea="contacto"]').className).toMatch(/\btruncate\b/);
+        expect(within(fila).queryByRole('textbox')).toBeNull();
+        expect(within(fila).getByText('«Va con la familia»')).toBeInTheDocument();
+        fireEvent.click(within(fila).getByRole('button', { name: 'Nota/Historial' }));
+        expect(within(fila).getByRole('textbox', { name: 'Descripción de Ana Pérez' })).toHaveValue('Va con la familia');
+        expect(within(fila).getByRole('button', { name: 'Ocultar nota' })).toHaveAttribute('aria-expanded', 'true');
+        await waitFor(() => expect(llamadas(`/confirmaciones/${ANA}/historial`)).toHaveLength(1));
+    });
+
+    it('a page past the end from the URL lands on the last page the server answers', async () => {
+        rutas[`/tablero/territorio/${IDS.giron}/personas`] = (u) => json({ success: true, data: personas, meta: { total: 30, page: 2, per_page: 25 }, can: { confirmar: true } });
+        window.history.replaceState(null, '', `/campanas-electorales/x/tablero?t=${IDS.giron}&p=99`);
+        render(<Tablero {...conPersonas()} />);
+        await screen.findByRole('button', { name: 'Ana Pérez' });
+        expect(llamadas('/personas')[0][0]).toContain('page=99');
+        await waitFor(() => expect(window.location.search).toBe(`?t=${IDS.giron}&p=2`));
+        expect(screen.getByText('Página 2 de 2')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Siguiente' })).toBeDisabled();
+    });
+
+    it('on a phone each person is a card with a 44 px box', async () => {
+        window.matchMedia = vi.fn((q) => ({ matches: /max-width: 1023px/.test(q), media: q, addEventListener: () => {}, removeEventListener: () => {} }));
+        render(<Tablero {...conPersonas()} />);
+        const tarjeta = within(screen.getByRole('list', { name: 'Todos los territorios' })).getAllByRole('listitem').find(li => li.textContent.includes('Girón'));
+        fireEvent.click(within(tarjeta).getByRole('button', { name: 'Ver personas de Girón' }));
+        await screen.findByRole('button', { name: 'Ana Pérez' });
+        const caja = within(filaDe('Ana Pérez')).getByRole('checkbox').closest('label');
+        expect(caja.className).toMatch(/\bw-11\b/);
+        expect(caja.className).toMatch(/\bh-11\b/);
+    });
+});
+
+describe('Contrato de personas (lib)', () => {
+    it('reads and writes the URL state, dropping what is not valid', () => {
+        expect(estadoPersonasDe(`?t=${IDS.giron}&tipo=x&estado=confirmados&p=-3&q=ana&ficha=nope`))
+            .toEqual({ t: IDS.giron, tipo: '', estado: 'confirmados', sinComuna: false, q: 'ana', p: 1, ficha: null });
+        expect(queryPersonas({ t: IDS.giron, tipo: 'lideres', estado: '', sinComuna: true, q: '', p: 3, ficha: null }))
+            .toBe(`?t=${IDS.giron}&tipo=lideres&sin_comuna=1&p=3`);
+        expect(queryPersonas({ t: null, tipo: 'lideres', estado: '', sinComuna: false, q: 'x', p: 4, ficha: null })).toBe('');
+    });
+
+    it('applies one change to the board: the territory counts from the server and the totals by the delta', () => {
+        const data = conPersonas();
+        const t = normalizarTablero(data);
+        const despues = aplicarConfirmacion(t, { confirmado: true, esLider: true }, { confirmado: false }, { [IDS.giron]: { total: 2, lideres: 0 } });
+        expect(despues.porId[IDS.giron].confirmados).toEqual({ total: 2, lideres: 0 });
+        expect(despues.totales.confirmados.total).toBe(2);
+        expect(despues.totales.confirmados.lideres).toBe(0);
+        expect(t.totales.confirmados.total).toBe(3);
+        expect(GIRON.confirmados).toBeUndefined();
+    });
+
+    it('«Confirmó Ana · 3 dic» in Bogotá time, nothing when not confirmed', () => {
+        expect(textoConfirmo({ confirmado: true, confirmadoPor: 'Ana', confirmadoAt: '2026-12-04T03:00:00+00:00' })).toBe('Confirmó Ana · 3 dic');
+        expect(textoConfirmo({ confirmado: false, confirmadoPor: 'Ana', confirmadoAt: null })).toBe('');
+    });
+});

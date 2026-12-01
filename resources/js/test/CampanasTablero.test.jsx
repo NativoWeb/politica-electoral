@@ -145,8 +145,9 @@ describe('normalizarTablero (the contract in one place)', () => {
     });
 
     it('a week reads «Semana del 16 nov: 812 fichas nuevas»; a hidden count reads «menos de 5»', () => {
-        expect(textoSemana({ inicio: '2026-11-16', nuevos: 812 })).toBe('Semana del 16 nov: 812 fichas nuevas');
-        expect(textoSemana({ inicio: '2026-11-16', nuevos: null })).toBe('Semana del 16 nov: menos de 5 fichas nuevas');
+        expect(textoSemana({ inicio: '2026-11-16', confirmados: 812 })).toBe('Semana del 16 nov: 812 confirmados');
+        expect(textoSemana({ inicio: '2026-11-16', confirmados: 1 })).toBe('Semana del 16 nov: 1 confirmado');
+        expect(textoSemana({ inicio: '2026-11-16', confirmados: null })).toBe('Semana del 16 nov: menos de 5 confirmados');
         expect(fechaCorta('2025-09-22', true)).toBe('22 sep 2025');
     });
 });
@@ -319,14 +320,23 @@ describe('Tablero de la campaña', () => {
         expect(screen.queryByRole('button', { name: /Ver los 25/ })).toBeNull();
     });
 
-    it('the weekly chart has its numbers as text: weeks, bulk-load mark, before the system, and the pace', () => {
+    it('the weekly chart counts confirmations in force: weeks as text, «menos de 5» and the pace', () => {
         render(<Tablero {...tableroData()} />);
-        const s = screen.getByRole('region', { name: 'Fichas nuevas por semana' });
-        expect(s).toHaveTextContent('Faltan 49 semanas para el 31 oct 2027: hay que registrar 1 por semana. Las últimas 4 semanas: 150 por semana.');
-        expect(s).toHaveTextContent('Incluye un día con más de 300 registros (posible carga de archivo)');
-        expect(s).toHaveTextContent('90.394 ya estaban registrados antes del 22 sep 2025');
+        const s = screen.getByRole('region', { name: 'Confirmados por semana' });
+        expect(s).toHaveTextContent('Faltan 49 semanas para el 31 oct 2027: hay que confirmar 1 por semana. Las últimas 4 semanas: 150 por semana.');
+        expect(s).toHaveTextContent('si alguien deja de estar confirmado, sale de su semana');
+        expect(s).not.toHaveTextContent('carga inicial');
         const filas = within(within(s).getByRole('table')).getAllByRole('row').slice(1).map(r => r.textContent);
-        expect(filas).toEqual(['2 nov 2026Incluye un día con más de 300 registros (posible carga de archivo)812', '9 nov 2026120', '16 nov 20261']);
+        expect(filas).toEqual(['2 nov 2026812', '9 nov 2026120', '16 nov 2026menos de 5']);
+    });
+
+    it('a campaign without confirmations says so instead of an empty chart', () => {
+        const data = tableroData();
+        data.evolucion = { ...data.evolucion, hay_confirmados: false, semanas: [{ inicio: '2026-11-23', confirmados: 0 }], ritmo_necesario: null };
+        render(<Tablero {...data} />);
+        const s = screen.getByRole('region', { name: 'Confirmados por semana' });
+        expect(s).toHaveTextContent('Aún no hay confirmados.');
+        expect(within(s).queryByRole('table')).toBeNull();
     });
 
     it('without goals: the empty state, and «Ir a las metas» only for who can edit', () => {
@@ -463,10 +473,10 @@ describe('Contrato F5-9 / F5-10', () => {
 
     it('with the goal met the pace shows the server text', () => {
         const data = tableroData();
-        data.evolucion.ritmo_necesario = { semanas: 49, por_semana: 0, texto: 'La meta de votantes ya se cumplió.' };
+        data.evolucion.ritmo_necesario = { semanas: 49, por_semana: 0, texto: 'Ya están confirmados tantos votantes como pide la meta.' };
         render(<Tablero {...data} />);
-        expect(screen.getByRole('region', { name: 'Fichas nuevas por semana' })).toHaveTextContent('La meta de votantes ya se cumplió.');
-        expect(screen.queryByText(/hay que registrar 0/)).toBeNull();
+        expect(screen.getByRole('region', { name: 'Confirmados por semana' })).toHaveTextContent('Ya están confirmados tantos votantes como pide la meta.');
+        expect(screen.queryByText(/hay que confirmar 0/)).toBeNull();
     });
 
     it('Detalle F4: a hidden puesto count (null) reads «incluye menos de 5»; an absent one says nothing', () => {

@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { Boton, Chip, Muestra, focoCls, tituloSeccionCls } from '@/Components/CampanasElectorales/ui';
+import { Fragment, useEffect, useMemo, useState } from 'react';
+import { Boton, Chip, IconoChevron, Muestra, focoCls, tituloSeccionCls } from '@/Components/CampanasElectorales/ui';
 import { ORDENES, colorDe, cuantos, numero, ordenarTerritorios, pinturaDe, porcentaje, textoEstado } from '@/lib/campanas';
 import { useEsMovil } from '@/lib/useMediaQuery';
 
@@ -26,7 +26,24 @@ function NombreBoton({ t, onElegir, className = '' }) {
     );
 }
 
-function Tarjeta({ t, onElegir }) {
+// «Ver personas ▸»: opens the list of people of the territory under its row (view.votantes, ADR-F7).
+export function BotonPersonas({ t, abierto, onAbrir, className = '' }) {
+    return (
+        <button
+            type="button"
+            onClick={() => onAbrir(abierto ? null : t.id)}
+            aria-expanded={abierto}
+            aria-controls={`personas-${t.id}`}
+            aria-label={`${abierto ? 'Ocultar' : 'Ver'} personas de ${t.nombre}`}
+            className={`min-h-11 sm:min-h-8 inline-flex items-center gap-1 text-sm font-semibold text-primary rounded-sm ${focoCls} ${className}`}
+        >
+            {abierto ? 'Ocultar personas' : 'Ver personas'}
+            <IconoChevron className={`w-4 h-4 transition-transform duration-200 ${abierto ? 'rotate-180' : '-rotate-90'}`} />
+        </button>
+    );
+}
+
+function Tarjeta({ t, onElegir, personas }) {
     return (
         <li className="bg-panel border border-line rounded-lg p-3">
             <NombreBoton t={t} onElegir={onElegir} />
@@ -34,19 +51,34 @@ function Tarjeta({ t, onElegir }) {
                 <dt className="text-ink-soft">Votantes</dt><dd className="text-right">{regMeta(t.votantes)}{t.votantes.meta !== null && ` · ${porcentaje(t.votantes.pct)}`}</dd>
                 <dt className="text-ink-soft">Líderes</dt><dd className="text-right">{regMeta(t.lideres)}{t.lideres.meta !== null && ` · ${porcentaje(t.lideres.pct)}`}</dd>
                 <dt className="text-ink-soft">Faltan</dt><dd className="text-right">{textoFalta(t)}</dd>
+                <dt className="text-ink-soft">Confirmados</dt><dd className="text-right">{numero(t.confirmados.total)}</dd>
                 <dt className="text-ink-soft">Índice</dt><dd className="text-right font-semibold">{t.indice === null ? '—' : `${numero(t.indice)} de 100`}</dd>
                 <dt className="text-ink-soft">Estado</dt><dd className="text-right">{textoEstado(t)}</dd>
             </dl>
+            {personas}
         </li>
     );
 }
 
-export default function TablaTerritorios({ territorios, titulo = 'Todos los territorios', onElegir, accion = null }) {
+// abierto / onAbrir / renderPersonas: the row whose people are shown below it (only with puedeVerPersonas).
+export default function TablaTerritorios({ territorios, titulo = 'Todos los territorios', onElegir, accion = null, puedeVerPersonas = false, abierto = null, onAbrir, renderPersonas }) {
     const [orden, setOrden] = useState('falta');
     const [verTodos, setVerTodos] = useState(false);
     const movil = useEsMovil();
     const ordenadas = useMemo(() => ordenarTerritorios(territorios, orden), [territorios, orden]);
     const filas = verTodos ? ordenadas : ordenadas.slice(0, FILAS_INICIALES);
+    const indiceAbierto = abierto ? ordenadas.findIndex(t => t.id === abierto) : -1;
+
+    // A row opened from the URL beyond the first ones: the whole list shows so it is there.
+    useEffect(() => {
+        if (indiceAbierto >= FILAS_INICIALES) setVerTodos(true);
+    }, [indiceAbierto]);
+    const personasDe = (t) => (puedeVerPersonas ? (
+        <div className="mt-2">
+            <BotonPersonas t={t} abierto={abierto === t.id} onAbrir={onAbrir} />
+            {abierto === t.id && <div className="mt-2">{renderPersonas(t)}</div>}
+        </div>
+    ) : null);
 
     return (
         <section aria-labelledby="titulo-tabla" className="lg:bg-panel lg:border lg:border-line lg:rounded-lg lg:p-4">
@@ -62,7 +94,7 @@ export default function TablaTerritorios({ territorios, titulo = 'Todos los terr
             {filas.length === 0 && <p className="mt-3 text-sm text-ink-soft">No hay territorios para mostrar.</p>}
 
             {filas.length > 0 && movil && (
-                <ul aria-label={titulo} className="mt-3 space-y-2">{filas.map(t => <Tarjeta key={t.id} t={t} onElegir={onElegir} />)}</ul>
+                <ul aria-label={titulo} className="mt-3 space-y-2">{filas.map(t => <Tarjeta key={t.id} t={t} onElegir={onElegir} personas={personasDe(t)} />)}</ul>
             )}
 
             {filas.length > 0 && !movil && (
@@ -77,22 +109,31 @@ export default function TablaTerritorios({ territorios, titulo = 'Todos los terr
                                 <th scope="col" className="py-3 pr-4 text-right">Líderes reg. / meta</th>
                                 <th scope="col" className="py-3 pr-4 text-right">%</th>
                                 <th scope="col" className="py-3 pr-4 text-right">Faltan</th>
+                                <th scope="col" className="py-3 pr-4 text-right">Confirmados</th>
                                 <th scope="col" className="py-3 pr-4 text-right">Índice</th>
                                 <th scope="col" className="py-3">Estado</th>
+                                {puedeVerPersonas && <th scope="col" className="py-3"><span className="sr-only">Personas</span></th>}
                             </tr>
                         </thead>
                         <tbody>
                             {filas.map(t => (
-                                <tr key={t.id} className="border-b border-line last:border-0">
+                                <Fragment key={t.id}>
+                                <tr className={`border-b border-line ${abierto === t.id ? 'bg-bg/60' : ''}`}>
                                     <th scope="row" className="py-0.5 pr-4 text-left font-normal"><NombreBoton t={t} onElegir={onElegir} /></th>
                                     <td className="py-2 pr-4 text-right">{regMeta(t.votantes)}</td>
                                     <td className="py-2 pr-4 text-right">{porcentaje(t.votantes.pct) || '—'}</td>
                                     <td className="py-2 pr-4 text-right">{regMeta(t.lideres)}</td>
                                     <td className="py-2 pr-4 text-right">{porcentaje(t.lideres.pct) || '—'}</td>
                                     <td className="py-2 pr-4 text-right">{textoFalta(t)}</td>
+                                    <td className="py-2 pr-4 text-right">{numero(t.confirmados.total)}</td>
                                     <td className="py-2 pr-4 text-right font-semibold">{t.indice === null ? '—' : numero(t.indice)}</td>
-                                    <td className="py-2 text-ink-soft">{textoEstado(t)}</td>
+                                    <td className="py-2 pr-4 text-ink-soft">{textoEstado(t)}</td>
+                                    {puedeVerPersonas && <td className="py-0.5 text-right whitespace-nowrap"><BotonPersonas t={t} abierto={abierto === t.id} onAbrir={onAbrir} /></td>}
                                 </tr>
+                                {puedeVerPersonas && abierto === t.id && (
+                                    <tr className="border-b border-line"><td colSpan={10} className="pb-3">{renderPersonas(t)}</td></tr>
+                                )}
+                                </Fragment>
                             ))}
                         </tbody>
                     </table>

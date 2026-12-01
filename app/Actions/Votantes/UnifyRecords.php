@@ -7,10 +7,12 @@ use App\Exceptions\BusinessRuleException;
 use App\Http\Controllers\Concerns\ScopesTerritory;
 use App\Models\AuditLog;
 use App\Services\CachedQueries;
+use App\Services\CampanasElectorales\ConfirmacionesCampana;
 use App\Services\Import\TextNormalizer;
 use App\Support\Cedula;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
@@ -229,7 +231,8 @@ class UnifyRecords
     private function mergeLideres(object $a, object $b, ?string $cedula): array
     {
         $snapshot = ['lideres' => [(array) $a, (array) $b], 'referencias' => []];
-        foreach (MergeLideres::references() as [$table, $column]) {
+        $confirmaciones = Schema::hasTable(ConfirmacionesCampana::TABLA) ? [[ConfirmacionesCampana::TABLA, 'lider_id']] : [];
+        foreach ([...MergeLideres::references(), ...$confirmaciones] as [$table, $column]) {
             $rows = DB::table($table)->whereIn($column, [$a->id, $b->id])->get();
             if ($rows->isNotEmpty()) {
                 $snapshot['referencias']["{$table}.{$column}"] = $rows->map(fn ($r) => (array) $r)->all();

@@ -76,3 +76,24 @@ export function TarjetaIndice({ indice, totales }) {
         </section>
     );
 }
+
+// «1.240 de 37.055 fichas (3,3 %)» and, below, the leaders confirmed (ADR-F7: totals only, never names).
+export function TarjetaConfirmados({ confirmados }) {
+    const { total, fichas, pct, lideres, lideresFichas } = confirmados;
+    const pctTexto = pct === null ? '' : `${(Number(pct) * 100).toLocaleString('es-CO', { maximumFractionDigits: 1 })} %`;
+    return (
+        <section aria-label="Confirmados" className="h-full bg-panel border border-line rounded-lg p-4">
+            <p className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                <span className="text-sm font-semibold text-ink-soft">Confirmados</span>
+                {pctTexto && <span className="text-sm font-semibold text-ink tabular-nums">{pctTexto}</span>}
+            </p>
+            <p className="mt-0.5 font-heading text-2xl font-bold tabular-nums text-ink">
+                {numero(total)}<span className="text-base font-normal text-ink-soft"> de {numero(fichas)} {fichas === 1 ? 'ficha' : 'fichas'}</span>
+            </p>
+            <div className="mt-2"><BarraAvance pct={fichas > 0 ? pct : null} etiqueta="Confirmados: avance" grande /></div>
+            <p className="mt-1.5 text-[13px] text-ink-soft tabular-nums">
+                Líderes confirmados <strong className="font-semibold text-ink">{numero(lideres)}</strong> de {numero(lideresFichas)}
+            </p>
+        </section>
+    );
+}

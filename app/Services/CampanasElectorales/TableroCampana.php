@@ -25,15 +25,18 @@ class TableroCampana
 
     public const UN_TERRITORIO = 'Esta campaña es de un solo territorio: mira el avance arriba.';
 
-    public const META_CUMPLIDA = 'La meta de votantes ya se cumplió.';
+    public const META_CUMPLIDA = 'Ya están confirmados tantos votantes como pide la meta.';
 
     public const POCOS_REGISTROS = 'Muy pocos registros para ver la evolución';
+
+    public const VIGENTES = 'Cuenta las confirmaciones vigentes: si alguien deja de estar confirmado, sale de su semana.';
 
     private const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
 
     public function __construct(
         private readonly ElectoralCampaignAccess $access,
         private readonly AvanceCampana $avance,
+        private readonly ConfirmacionesCampana $confirmaciones,
     ) {}
 
     public function access(): ElectoralCampaignAccess
@@ -65,13 +68,12 @@ class TableroCampana
         }
         $esComuna = $t['padre_id'] !== null || in_array($t['tipo'], ['comuna', 'corregimiento'], true);
         $dias = $this->porDia($c, $esComuna ? [] : [$unitId], $esComuna ? [$unitId] : []);
-        $semanas = $this->semanas($dias);
+        $semanas = $this->semanas($dias, CarbonImmutable::parse($data['evolucion']['desde'], $this->zona()));
         $puesto = $t['por_origen']['puesto'] ?? null;
 
         return [
             'territorio' => $t,
-            'semanas' => array_map(fn ($s) => ['inicio' => $s['inicio'], 'nuevos' => $this->k($s['nuevos']), 'masiva' => $s['masiva']], $semanas['semanas']),
-            'antes' => $this->k($semanas['antes']),
+            'semanas' => array_map(fn ($s) => ['inicio' => $s['inicio'], 'confirmados' => $this->k($s['confirmados'])], $semanas),
             'pocos_registros' => $t['votantes']['registrados'] + ($t['sin_comuna']['votantes'] ?? 0) + ($t['otras_comunas']['votantes'] ?? 0)
                 < (int) $this->cfg('pocos_registros'),
             'pocos_registros_texto' => self::POCOS_REGISTROS,
@@ -88,14 +90,14 @@ class TableroCampana
             ->map(fn ($g) => [$g->geographic_unit_id, $g->votos_meta, $g->lideres_meta, $g->votantes_meta])->all();
         $huella = sha1(json_encode([
             $c->updated_at?->toIso8601String(), $c->status, $c->election_date?->format('Y-m-d'), $c->factor_registro,
-            $c->votos_por_lider, $c->scope_level, $this->access->territoryIds($c), $goals,
+            $c->votos_por_lider, $c->scope_level, $this->access->territoryIds($c), $goals, $this->confirmaciones->huella($c),
         ]));
         $allowed = $this->access->allowedMunicipios();
         if ($allowed !== null) {
             sort($allowed);
         }
 
-        return "campanas:tablero:v2:{$c->id}:{$huella}:".sha1($allowed === null ? 'todos' : implode('|', $allowed));
+        return "campanas:tablero:v3:{$c->id}:{$huella}:".sha1($allowed === null ? 'todos' : implode('|', $allowed));
     }
 
     private function ttl(): int
@@ -125,6 +127,7 @@ class TableroCampana
         $filas = $this->access->visibleFilas($this->access->territorio()->filas($c->scope_level, $this->access->territoryIds($c)));
         $goals = $c->goals()->get()->keyBy('geographic_unit_id');
         $avance = $this->avance->calcular($c, $filas);
+        $confirmados = $this->confirmaciones->conteos($c, $filas);
 
         $hijas = [];
         foreach ($filas as $f) {
@@ -210,6 +213,7 @@ class TableroCampana
                 'votantes' => $v, 'lideres' => $l, 'indice' => $indice,
                 'tramo' => ['indice' => self::tramo($indice), 'votantes' => self::tramo(self::pctEntero($v['pct'])), 'lideres' => self::tramo(self::pctEntero($l['pct']))],
                 'estado' => $estado, 'motivo' => $motivo,
+                'confirmados' => $confirmados[$f['id']] ?? ['total' => 0, 'lideres' => 0],
             ];
             if (isset($hijas[$f['id']])) {
                 $row['cobertura_comuna'] = $cobertura[$f['id']] ?? ['con' => 0, 'total' => 0];
@@ -227,11 +231,10 @@ class TableroCampana
         $totales = $this->totales($top, $territorios);
         $municipiosVisibles = array_values(array_filter($filas, fn ($f) => $f['tipo'] === 'municipality'));
         $capa = $this->capa($c, $municipiosVisibles, $hijas);
-        $municipioIds = array_column($municipiosVisibles, 'id');
         $dias = $c->scope_level === ElectoralCampaign::SCOPE_COMUNA
             ? $this->porDia($c, [], array_column($filas, 'id'))
-            : $this->porDia($c, $municipioIds, []);
-        $evolucion = $this->evolucion($c, $dias, $totales['votantes']['falta']);
+            : $this->porDia($c, array_column($municipiosVisibles, 'id'), []);
+        $evolucion = $this->evolucion($c, $dias, $this->faltaConfirmar($top));
 
         return [
             'generado_at' => now('America/Bogota')->toIso8601String(),
@@ -402,6 +405,14 @@ class TableroCampana
             ];
         }
         $out['indice'] = $this->indice($out['votantes'], $out['lideres']);
+        $confirmados = array_sum(array_map(fn ($t) => $t['confirmados']['total'], $top));
+        $out['confirmados'] = [
+            'total' => $confirmados,
+            'fichas' => $out['votantes']['registrados'],
+            'pct' => $out['votantes']['registrados'] > 0 ? round($confirmados / $out['votantes']['registrados'], 4) : null,
+            'lideres' => array_sum(array_map(fn ($t) => $t['confirmados']['lideres'], $top)),
+            'lideres_fichas' => $out['lideres']['registrados'],
+        ];
         $conMeta = count(array_filter($top, fn ($t) => $t['estado'] !== 'sin_meta'));
         $out['territorios'] = [
             'total' => count($top),
@@ -437,20 +448,18 @@ class TableroCampana
         ];
     }
 
-    // New fichas per Bogotá day: 'Y-m-d' => n, for the municipios given or the comunas given.
+    // Confirmations in force per Bogotá day, for the municipios given or the comunas given.
     private function porDia(ElectoralCampaign $c, array $municipios, array $comunas): array
     {
-        if (! $municipios && ! $comunas) {
-            return [];
-        }
-        $dia = DB::connection()->getDriverName() === 'pgsql'
-            ? "((created_at AT TIME ZONE 'UTC') AT TIME ZONE '".$this->zona()."')::date"
-            : "date(created_at, '-5 hours')";
-        $q = $this->universo($c)->whereNotNull('created_at');
-        $municipios ? $q->whereIn('geographic_unit_id', $municipios) : $q->whereIn('comuna_id', $comunas);
+        return $this->confirmaciones->porDia($c, $municipios, $comunas, $this->zona());
+    }
 
-        return $q->groupByRaw($dia)->selectRaw("{$dia} AS dia, COUNT(*) AS n")->get()
-            ->mapWithKeys(fn ($r) => [substr((string) $r->dia, 0, 10) => (int) $r->n])->all();
+    // Votantes still to confirm: what each territory with a votantes goal lacks, added up.
+    private function faltaConfirmar(array $top): ?int
+    {
+        $conMeta = array_filter($top, fn ($t) => $t['votantes']['meta'] !== null);
+
+        return $conMeta ? array_sum(array_map(fn ($t) => max($t['votantes']['meta'] - $t['confirmados']['total'], 0), $conMeta)) : null;
     }
 
     private function zona(): string
@@ -460,57 +469,67 @@ class TableroCampana
         return preg_match('#^[A-Za-z_]+/[A-Za-z_]+$#', $zona) ? $zona : 'America/Bogota';
     }
 
-    // Exact weekly counts (Monday to Sunday) from 'desde' to the current week, and what came before.
-    private function semanas(array $dias): array
+    // Monday of the first confirmation, or of the current week when there is none.
+    private function desde(array $dias): CarbonImmutable
     {
         $zona = $this->zona();
-        $desde = CarbonImmutable::parse((string) $this->cfg('evolucion.desde'), $zona)->startOfWeek();
+        $primero = $dias ? min(array_keys($dias)) : null;
+
+        return ($primero ? CarbonImmutable::parse($primero, $zona) : CarbonImmutable::now($zona))->startOfWeek()->startOfDay();
+    }
+
+    // Exact weekly counts (Monday to Sunday) from $desde to the current week.
+    private function semanas(array $dias, CarbonImmutable $desde): array
+    {
+        $zona = $this->zona();
         $hoy = CarbonImmutable::now($zona)->startOfDay();
-        $masivo = (int) $this->cfg('evolucion.dia_masivo');
         $semanas = [];
         for ($s = $desde; $s->lte($hoy); $s = $s->addWeek()) {
-            $semanas[$s->format('Y-m-d')] = ['inicio' => $s->format('Y-m-d'), 'nuevos' => 0, 'masiva' => false];
+            $semanas[$s->format('Y-m-d')] = ['inicio' => $s->format('Y-m-d'), 'confirmados' => 0];
         }
-        $antes = 0;
         foreach ($dias as $dia => $n) {
-            $d = CarbonImmutable::parse($dia, $zona);
-            if ($d->lt($desde)) {
-                $antes += $n;
-
-                continue;
+            $inicio = CarbonImmutable::parse($dia, $zona)->startOfWeek()->format('Y-m-d');
+            if (isset($semanas[$inicio])) {
+                $semanas[$inicio]['confirmados'] += $n;
             }
-            $inicio = $d->startOfWeek()->format('Y-m-d');
-            if (! isset($semanas[$inicio])) {
-                continue;
-            }
-            $semanas[$inicio]['nuevos'] += $n;
-            $semanas[$inicio]['masiva'] = $semanas[$inicio]['masiva'] || $n > $masivo;
         }
 
-        return ['semanas' => array_values($semanas), 'antes' => $antes];
+        return array_values($semanas);
     }
 
     private function evolucion(ElectoralCampaign $c, array $dias, ?int $falta): array
     {
-        $s = $this->semanas($dias);
-        $completas = array_slice($s['semanas'], 0, -1);
-        $ultimas = array_slice($completas, -4);
-        $promedio = $ultimas ? (int) round(array_sum(array_column($ultimas, 'nuevos')) / count($ultimas)) : null;
-        $antes = $this->k($s['antes']);
-        $fecha = CarbonImmutable::parse((string) $this->cfg('evolucion.desde'));
+        $desde = $this->desde($dias);
+        $semanas = $this->semanas($dias, $desde);
+        $promedio = $this->promedio4(array_slice($semanas, 0, -1));
 
         return [
-            'desde' => (string) $this->cfg('evolucion.desde'),
+            'tipo' => 'confirmados',
+            'desde' => $desde->format('Y-m-d'),
+            'hay_confirmados' => $dias !== [],
             'semanas_defecto' => (int) $this->cfg('evolucion.semanas_defecto'),
-            'antes' => $antes,
-            'antes_texto' => $s['antes'] > 0
-                ? ($antes === null ? 'Menos de 5' : TerritorioCampana::miles($antes)).' ya estaban registrados antes del '.self::fecha($fecha).' (carga inicial del sistema anterior)'
-                : null,
-            'masiva_texto' => 'Incluye un día con más de '.TerritorioCampana::miles((int) $this->cfg('evolucion.dia_masivo')).' registros (posible carga de archivo)',
-            'semanas' => array_map(fn ($w) => ['inicio' => $w['inicio'], 'nuevos' => $this->k($w['nuevos']), 'masiva' => $w['masiva']], $s['semanas']),
+            'vigentes_texto' => self::VIGENTES,
+            'semanas' => array_map(fn ($w) => ['inicio' => $w['inicio'], 'confirmados' => $this->k($w['confirmados'])], $semanas),
             'promedio_4' => $promedio,
             'ritmo_necesario' => $this->ritmo($c, $falta, $promedio),
         ];
+    }
+
+    // Average of the last 4 complete weeks, only when there are 4 and none of them is hidden by k (1 to k-1): an
+    // average over hidden weeks would give them away. The average itself also goes through k. Never the raw figure.
+    private function promedio4(array $completas): ?int
+    {
+        $ultimas = array_slice($completas, -4);
+        if (count($ultimas) < 4) {
+            return null;
+        }
+        foreach ($ultimas as $w) {
+            if ($this->k($w['confirmados']) === null) {
+                return null;
+            }
+        }
+
+        return $this->k((int) round(array_sum(array_column($ultimas, 'confirmados')) / 4));
     }
 
     private function ritmo(ElectoralCampaign $c, ?int $falta, ?int $promedio): ?array
@@ -529,7 +548,7 @@ class TableroCampana
             return ['semanas' => $semanas, 'por_semana' => 0, 'texto' => self::META_CUMPLIDA];
         }
         $texto = 'Faltan '.TerritorioCampana::miles($semanas).($semanas === 1 ? ' semana' : ' semanas').' para el '.self::fecha($eleccion)
-            .': hay que registrar '.TerritorioCampana::miles($porSemana).' por semana.';
+            .': hay que confirmar '.TerritorioCampana::miles($porSemana).' por semana.';
         if ($promedio !== null) {
             $texto .= ' Las últimas 4 semanas: '.TerritorioCampana::miles($promedio).' por semana.';
         }
