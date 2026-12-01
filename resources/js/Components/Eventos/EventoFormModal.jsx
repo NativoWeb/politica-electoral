@@ -12,7 +12,7 @@ const labelCls = 'block text-[14px] font-bold text-[var(--color-ink-soft)] mb-1'
 const sectionCls = 'border border-[var(--color-line)] rounded-xl p-3 space-y-3';
 const smallBtnCls = 'min-h-[44px] px-4 py-2 rounded-lg text-[15px] font-bold';
 
-const SHOWN_FIELDS = ['nombre', 'event_type_id', 'starts_at', 'ends_at', 'sitio_encuentro', 'municipio_id', 'barrios', 'descripcion', 'organizadores', 'figuras'];
+const SHOWN_FIELDS = ['nombre', 'event_type_id', 'starts_at', 'ends_at', 'sitio_encuentro', 'municipio_id', 'barrios', 'descripcion', 'organizadores', 'figuras', 'electoral_campaign_ids'];
 
 function Err({ children }) {
     return children ? <p className="text-[13px] text-red-600 mt-1">{children}</p> : null;
@@ -314,6 +314,41 @@ function FiguresField({ value, onChange, errors }) {
     );
 }
 
+// The electoral campaigns the event is for (optional). Only the active campaigns of the group can be added; an archived
+// one already linked stays listed so it is kept or removed. Associating never confirms the attendees.
+function CampanasField({ opciones, actuales, value, onChange, error }) {
+    const lista = [...opciones, ...actuales.filter(a => !opciones.some(o => o.id === a.id))];
+
+    function toggle(id) {
+        onChange(value.includes(id) ? value.filter(v => v !== id) : [...value, id]);
+    }
+
+    return (
+        <fieldset className={sectionCls}>
+            <legend className="px-1 text-[15px] font-extrabold text-[var(--color-ink)]">Campañas electorales (opcional)</legend>
+            <p className="text-[13px] text-[var(--color-ink-faint)]">Marque las campañas para las que se hace este evento. Los asistentes no quedan confirmados por esto.</p>
+            {lista.length === 0 ? (
+                <p className="text-[14px] text-[var(--color-ink-soft)]">Su grupo político no tiene campañas electorales activas.</p>
+            ) : (
+                <ul className="space-y-1">
+                    {lista.map(c => (
+                        <li key={c.id}>
+                            <label className="flex items-center gap-3 min-h-[44px] px-2 rounded-lg hover:bg-gray-50 cursor-pointer">
+                                <input type="checkbox" className="w-5 h-5 flex-shrink-0" checked={value.includes(c.id)} onChange={() => toggle(c.id)} />
+                                <span className="text-[15px] text-[var(--color-ink)]">
+                                    <span className="font-semibold">{c.nombre}</span>
+                                    <span className="text-[13px] text-[var(--color-ink-faint)]">{[c.cargo, c.anio, c.activa === false && 'archivada'].filter(Boolean).map(v => ` · ${v}`).join('')}</span>
+                                </span>
+                            </label>
+                        </li>
+                    ))}
+                </ul>
+            )}
+            <Err>{error}</Err>
+        </fieldset>
+    );
+}
+
 const NEW_TYPE = '__nuevo__';
 
 function typeFailure(status, body) {
@@ -420,9 +455,11 @@ function TipoField({ tipos, current, value, onChange, error }) {
     );
 }
 
-export default function EventoFormModal({ evento, tipos, provincias, knownBarrios = [], onClose }) {
+export default function EventoFormModal({ evento, tipos, provincias, knownBarrios = [], campanasElectorales = null, onClose }) {
     const isEdit = !!evento?.id;
-    const form = useForm(eventFormData(evento));
+    const conCampanas = Array.isArray(campanasElectorales);
+    const actuales = evento?.campanas_electorales ?? [];
+    const form = useForm({ ...eventFormData(evento), electoral_campaign_ids: actuales.map(c => c.id) });
     const [saveError, setSaveError] = useState('');
     const [clientErrors, setClientErrors] = useState({});
     const errors = { ...form.errors, ...clientErrors };
@@ -434,7 +471,8 @@ export default function EventoFormModal({ evento, tipos, provincias, knownBarrio
         () => provincias.find(p => p.id === form.data.provincia_id)?.municipios ?? [],
         [provincias, form.data.provincia_id],
     );
-    const inlineNested = Object.keys(errors).filter(k => /^(organizadores|figuras)\.\d+\./.test(k));
+    const inlineNested = Object.keys(errors).filter(k => /^(organizadores|figuras)\.\d+\./.test(k) || /^electoral_campaign_ids\.\d+$/.test(k));
+    const campanasError = errors.electoral_campaign_ids || Object.entries(errors).find(([k]) => /^electoral_campaign_ids\.\d+$/.test(k))?.[1];
     const extraErrors = unshownErrors(errors, [...SHOWN_FIELDS, ...inlineNested]);
 
     function submit(e) {
@@ -443,7 +481,7 @@ export default function EventoFormModal({ evento, tipos, provincias, knownBarrio
         const missing = eventFormErrors(form.data);
         setClientErrors(missing);
         if (Object.keys(missing).length) return;
-        form.transform(eventPayload);
+        form.transform(d => (conCampanas ? { ...eventPayload(d), electoral_campaign_ids: d.electoral_campaign_ids } : eventPayload(d)));
         const options = {
             preserveScroll: true,
             onSuccess: () => { if (isEdit) onClose(); },
@@ -524,6 +562,9 @@ export default function EventoFormModal({ evento, tipos, provincias, knownBarrio
 
                             <OrganizersField value={form.data.organizadores} onChange={v => form.setData('organizadores', v)} errors={errors} />
                             <FiguresField value={form.data.figuras} onChange={v => form.setData('figuras', v)} errors={errors} />
+                            {conCampanas && (
+                                <CampanasField opciones={campanasElectorales} actuales={actuales} value={form.data.electoral_campaign_ids} onChange={v => form.setData('electoral_campaign_ids', v)} error={campanasError} />
+                            )}
 
                             {(saveError || extraErrors.length > 0) && (
                                 <div role="alert" className="px-4 py-3 rounded-xl bg-red-50 border border-red-200 text-[15px] font-semibold text-red-700 space-y-1">

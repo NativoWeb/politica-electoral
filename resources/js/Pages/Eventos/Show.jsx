@@ -127,7 +127,7 @@ function AttendeeRow({ a, selectable, checked, onToggle, fichaVisible, busy, onA
     );
 }
 
-export default function Show({ evento, asistentes, kpis, filters, tipos, provincias, can, cargas }) {
+export default function Show({ evento, asistentes, kpis, filters, tipos, provincias, can, cargas, campanasElectorales = null }) {
     const { props } = usePage();
     const errors = props.errors || {};
     const success = props.flash?.success;
@@ -320,6 +320,18 @@ export default function Show({ evento, asistentes, kpis, filters, tipos, provinc
                             </div>
                         )}
                         {evento.descripcion && <p className="text-[14px] text-[var(--color-ink-soft)] whitespace-pre-line">{evento.descripcion}</p>}
+                        {evento.campanas_electorales?.length > 0 && (
+                            <div>
+                                <h3 className="text-[14px] font-bold text-[var(--color-ink-soft)] mb-1">Campañas electorales</h3>
+                                <ul className="flex flex-wrap gap-1.5" aria-label="Campañas electorales del evento">
+                                    {evento.campanas_electorales.map(c => (
+                                        <li key={c.id} className="px-2.5 py-1 rounded-full bg-[var(--color-bg)] border border-[var(--color-line)] text-[13px] font-semibold text-[var(--color-ink)]">
+                                            {c.nombre}{c.activa ? '' : ' (archivada)'}
+                                        </li>
+                                    ))}
+                                </ul>
+                            </div>
+                        )}
                         <PeopleList
                             title="Organizadores"
                             items={evento.organizadores}
@@ -448,7 +460,7 @@ export default function Show({ evento, asistentes, kpis, filters, tipos, provinc
             )}
 
             {editing && (
-                <EventoFormModal evento={evento} tipos={tipos} provincias={provincias} onClose={() => setEditing(false)} />
+                <EventoFormModal evento={evento} tipos={tipos} provincias={provincias} campanasElectorales={campanasElectorales} onClose={() => setEditing(false)} />
             )}
         </AppLayout>
     );

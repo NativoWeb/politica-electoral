@@ -11,6 +11,7 @@ use App\Http\Controllers\Admin\WhatsAppController;
 use App\Http\Controllers\Admin\WhatsAppTemplateController;
 use App\Http\Controllers\AdminController;
 use App\Http\Controllers\Auth\LoginController;
+use App\Http\Controllers\CampanaEventosController;
 use App\Http\Controllers\CampanaTableroController;
 use App\Http\Controllers\CargoCategoryController;
 use App\Http\Controllers\ComparadorController;
@@ -191,6 +192,7 @@ Route::middleware(['auth', 'password.changed', 'audit'])->group(function () {
             Route::post('/{id}/metas/importar', [ElectoralCampaignController::class, 'import'])->name('metas.importar')->whereUuid('id');
         });
         Route::middleware('permission:view.campanas|manage.campanas')->group(function () {
+            Route::get('/{id}/tablero/eventos', [CampanaEventosController::class, 'show'])->name('tablero.eventos')->whereUuid('id');
             Route::get('/', [ElectoralCampaignController::class, 'index'])->name('index');
             Route::get('/{id}', [ElectoralCampaignController::class, 'show'])->name('show')->whereUuid('id');
             Route::get('/{id}/historial', [ElectoralCampaignController::class, 'history'])->name('historial')->whereUuid('id');

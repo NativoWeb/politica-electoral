@@ -67,7 +67,7 @@ function EventCard({ e, canView, canOperate }) {
     );
 }
 
-export default function Index({ eventos, filters = {}, provincias = [], tipos = [], statuses = [], can = {} }) {
+export default function Index({ eventos, filters = {}, provincias = [], tipos = [], statuses = [], can = {}, campanasElectorales = null }) {
     const { props } = usePage();
     const success = props.flash?.success;
     const createBlocked = useCreateBlocked();
@@ -244,7 +244,7 @@ export default function Index({ eventos, filters = {}, provincias = [], tipos = 
             </div>
 
             {creating && (
-                <EventoFormModal tipos={tipos} provincias={provincias} knownBarrios={knownBarrios} onClose={() => setCreating(false)} />
+                <EventoFormModal tipos={tipos} provincias={provincias} knownBarrios={knownBarrios} campanasElectorales={campanasElectorales} onClose={() => setCreating(false)} />
             )}
         </AppLayout>
     );

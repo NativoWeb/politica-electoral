@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Eventos;
 
+use App\Actions\Eventos\SyncElectoralCampaigns;
 use App\Support\CurrentCampaign;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Facades\DB;
@@ -45,7 +46,13 @@ class EventRequest extends FormRequest
         // Without starts_at in a PUT the controller compares against the stored one.
         $afterStart = array_filter(['sometimes', 'nullable', 'date', $this->has('starts_at') ? 'after_or_equal:starts_at' : null]);
 
-        return [
+        // The electoral campaigns (fase D): absent = no change, [] = none. Without the module the key is ignored.
+        $campanas = app(SyncElectoralCampaigns::class)->enabled() ? [
+            SyncElectoralCampaigns::FIELD => ['sometimes', 'array', 'max:20'],
+            SyncElectoralCampaigns::FIELD.'.*' => ['required', 'uuid', 'distinct'],
+        ] : [];
+
+        return $campanas + [
             'nombre' => [...$required, 'string', 'max:200'],
             'descripcion' => ['sometimes', 'nullable', 'string', 'max:5000'],
             'event_type_id' => $this->keepsCurrentType() ? [...$required, 'uuid'] : [...$required, 'uuid', Rule::exists('event_types', 'id')->where('is_active', true)
@@ -96,6 +103,9 @@ class EventRequest extends FormRequest
             'figuras.max' => 'Puede indicar como máximo 20 figuras.',
             'figuras.*.nombre.required' => 'Cada figura necesita un nombre.',
             'figuras.*.person_id.exists' => 'La persona elegida no existe.',
+            'electoral_campaign_ids.max' => 'Puede asociar como máximo 20 campañas electorales.',
+            'electoral_campaign_ids.*.uuid' => SyncElectoralCampaigns::NO_EXISTE,
+            'electoral_campaign_ids.*.distinct' => 'Una campaña electoral está repetida.',
             '*.uuid' => 'El valor elegido en :attribute no es válido.',
             '*.string' => 'El campo :attribute debe ser un texto.',
             '*.array' => 'El campo :attribute debe ser una lista.',
@@ -125,6 +135,8 @@ class EventRequest extends FormRequest
             'figuras.*.person_id' => 'persona',
             'figuras.*.nombre' => 'nombre de la figura',
             'figuras.*.cargo' => 'cargo de la figura',
+            'electoral_campaign_ids' => 'campañas electorales',
+            'electoral_campaign_ids.*' => 'campaña electoral',
         ];
     }
 }
