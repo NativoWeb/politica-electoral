@@ -19,8 +19,26 @@ class Trigram
         return $shared / (count($ta) + count($tb) - $shared);
     }
 
+    // Trigrams already worked out (a pure function): the same ~90 names are compared with thousands of texts. Bounded.
+    private const MEMO_MAX = 20000;
+
+    private static array $memo = [];
+
     /** @return array<string, true> */
     public static function trigrams(string $text): array
+    {
+        if (isset(self::$memo[$text])) {
+            return self::$memo[$text];
+        }
+        if (count(self::$memo) >= self::MEMO_MAX) {
+            self::$memo = [];
+        }
+
+        return self::$memo[$text] = self::calcular($text);
+    }
+
+    /** @return array<string, true> */
+    private static function calcular(string $text): array
     {
         $out = [];
         preg_match_all('/[a-z0-9]+/', strtolower($text), $words);

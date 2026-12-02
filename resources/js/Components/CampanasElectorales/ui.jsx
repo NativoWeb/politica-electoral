@@ -101,13 +101,15 @@ export function Estado({ archivada }) {
     );
 }
 
-// The swatch of a territory in the tablero (same paint as the map): solid, striped or white with a dotted border.
-export function Muestra({ clase, color, className = 'w-4 h-4' }) {
-    if (clase === 'insuficiente') {
-        return <span aria-hidden="true" className={`inline-block flex-shrink-0 rounded-sm border border-line-strong ${className}`} style={{ background: 'repeating-linear-gradient(45deg, #e5e7eb 0 4px, #9ca3af 4px 6px)' }} />;
-    }
+// The border of a swatch, as on the map (lib/campanas BORDES): dotted = painted by density (no goal or no «votaron»),
+// dashed amber = few fichas with comuna.
+const BORDE_MUESTRA = { sin_dato: 'border-2 border-dotted border-[#4b5563]', cobertura: 'border-2 border-dashed border-[#b45309]' };
+
+// The swatch of a territory in the tablero (same paint as the map): solid with its border, or white dashed outside.
+export function Muestra({ clase, color, borde = null, className = 'w-4 h-4' }) {
     if (clase === 'fuera') return <span aria-hidden="true" className={`inline-block flex-shrink-0 rounded-sm border-2 border-dashed border-line-strong bg-white ${className}`} />;
-    return <span aria-hidden="true" className={`inline-block flex-shrink-0 rounded-sm ${className}`} style={{ background: color }} />;
+    if (clase === 'borde') return <span aria-hidden="true" className={`inline-block flex-shrink-0 rounded-sm bg-white ${BORDE_MUESTRA[borde] ?? ''} ${className}`} />;
+    return <span aria-hidden="true" className={`inline-block flex-shrink-0 rounded-sm ${BORDE_MUESTRA[borde] ?? ''} ${className}`} style={{ background: color }} />;
 }
 
 export function FranjaSoloLectura({ children }) {

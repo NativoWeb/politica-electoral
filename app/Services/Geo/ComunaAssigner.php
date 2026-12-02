@@ -73,7 +73,7 @@ class ComunaAssigner
         if ($puesto === '' || PuestoNormalizer::normalize($puesto) === '') {
             return ['puesto_motivo' => 'sin_puesto'] + $out;
         }
-        if (! $this->votesHere($municipioId, $signals['municipio_votacion'] ?? null)) {
+        if (! $this->votaEn($municipioId, $signals['municipio_votacion'] ?? null)) {
             return ['puesto_motivo' => 'vota_en_otro_municipio'] + $out;
         }
         $p = $this->puestos->match($municipioId, $puesto);
@@ -176,8 +176,9 @@ class ComunaAssigner
     }
 
     // The ficha votes where it lives: municipio_votacion is the municipio's name (or one of its usual spellings) or its
-    // DANE code. Empty = unknown, and then the polling station is not used.
-    private function votesHere(string $municipioId, ?string $municipioVotacion): bool
+    // DANE code. Empty = unknown, and then the polling station is not used. Public so the puestos of a reference
+    // (Campañas, R4) apply the same rule as the comuna.
+    public function votaEn(string $municipioId, ?string $municipioVotacion): bool
     {
         $norm = BarrioNormalizer::normalize($municipioVotacion);
         if ($norm === '') {

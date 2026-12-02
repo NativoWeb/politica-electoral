@@ -9,6 +9,7 @@ import { usaPuestos } from '@/lib/comunas';
 import ExcelMetas from '@/Components/CampanasElectorales/ExcelMetas';
 import Historial from '@/Components/CampanasElectorales/Historial';
 import ReferenciasCampana from '@/Components/CampanasElectorales/ReferenciasCampana';
+import { normalizarReferencia } from '@/lib/referencias';
 import { showGlobalToast } from '@/lib/api';
 import {
     BASE, CAMPOS_META, LOTE_MAXIMO, TEXTO_SALIR, archivarCampana, borradorDe, cambiosDe, erroresDe, erroresDeMetas,
@@ -55,6 +56,8 @@ export default function CampanaDetalle(props) {
     const [confirmar, setConfirmar] = useState(null);
     const [accionEnCurso, setAccionEnCurso] = useState(false);
     const [verHistorial, setVerHistorial] = useState(false);
+    // The reference chosen above the goals (R3): each row can open its figures, its sentence and its puestos.
+    const [referencia, setReferencia] = useState(() => normalizarReferencia(props.referencia));
     const enviando = useRef(false);
 
     // An error is said where the eye is (inside the fixed save bar, or under the header when read-only) and as a toast.
@@ -265,7 +268,7 @@ export default function CampanaDetalle(props) {
                     </div>
                 </div>
 
-                <ReferenciasCampana campanaId={id} referencias={props.referencias} referencia={props.referencia} puedeEditar={can.editar} />
+                <ReferenciasCampana campanaId={id} referencias={props.referencias} referencia={props.referencia} puedeEditar={can.editar} onElegida={setReferencia} />
 
                 <section aria-labelledby="titulo-metas" className="mt-5">
                     <h2 id="titulo-metas" className={tituloSeccionCls}>Metas por territorio</h2>
@@ -289,6 +292,8 @@ export default function CampanaDetalle(props) {
                                         soloLectura={soloLectura}
                                         abierto={abiertos.has(f.id)}
                                         onAbrir={alAbrir}
+                                        campanaId={id}
+                                        referencia={referencia}
                                         onCambio={alCambiar}
                                         onUsar={alUsar}
                                     />

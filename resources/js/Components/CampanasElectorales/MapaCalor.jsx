@@ -3,8 +3,8 @@ import { MapContainer, GeoJSON, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import { Boton, Chip, Muestra, tarjetaCls, tituloSeccionCls } from '@/Components/CampanasElectorales/ui';
 import {
-    COLOR_RAYAS, COLOR_SIN_META, MEDIDAS, PATRON_RAYAS, TEXTO_ERROR_MAPA, TEXTO_INSUFICIENTE, TEXTO_SESION_TABLERO, TEXTO_UN_TERRITORIO, colorDe, cuantos, leyendaDe, numero,
-    pinturaDe, porcentaje,
+    BORDES, TEXTO_ERROR_MAPA, TEXTO_INSUFICIENTE, TEXTO_SESION_TABLERO, TEXTO_UN_TERRITORIO, colorDe, cuantos, leyendaDe, medidasDe, numero,
+    pinturaDe, porcentaje, porcentaje1,
 } from '@/lib/campanas';
 import useMediaQuery from '@/lib/useMediaQuery';
 
@@ -40,11 +40,20 @@ const idDe = (feature) => feature?.properties?.id ?? feature?.id;
 function textoValor(t, medida) {
     if (!t) return 'Fuera de la campaña';
     const p = pinturaDe(t, medida);
-    if (p.clase === 'insuficiente') return TEXTO_INSUFICIENTE;
-    if (p.clase === 'sin_meta') return 'Sin meta';
-    if (medida === 'indice') return `Índice ${numero(t.indice)} de 100`;
-    const m = t[medida];
-    return `${numero(m.registrados)} de ${cuantos(m.meta, medida)} (${porcentaje(m.pct)})`;
+    let texto;
+    if (p.clase === 'densidad') {
+        texto = cuantos(t.fichas, 'fichas');
+        if (medida === 'votaron') texto += ' (sin dato de votaron)';
+        else if (medida !== 'densidad') texto += ' (sin meta)';
+    } else if (p.clase === 'votaron') {
+        texto = `${porcentaje1(t.referencia?.comparativo.pctVotaron)} de los que votaron`;
+    } else if (medida === 'indice') {
+        texto = `Índice ${numero(t.indice)} de 100`;
+    } else {
+        const m = t[medida];
+        texto = `${numero(m.registrados)} de ${cuantos(m.meta, medida)} (${porcentaje(m.pct)})`;
+    }
+    return p.borde === 'cobertura' ? `${texto} · ${TEXTO_INSUFICIENTE.toLowerCase()}` : texto;
 }
 
 function Encuadre({ data }) {
@@ -58,19 +67,6 @@ function Encuadre({ data }) {
         }
     }, [map, data]);
     return null;
-}
-
-export function PatronRayas() {
-    return (
-        <svg width="0" height="0" aria-hidden="true" focusable="false" className="absolute">
-            <defs>
-                <pattern id={PATRON_RAYAS} patternUnits="userSpaceOnUse" width="8" height="8" patternTransform="rotate(45)">
-                    <rect width="8" height="8" fill={COLOR_SIN_META} />
-                    <line x1="0" y1="0" x2="0" y2="8" stroke={COLOR_RAYAS} strokeWidth="3" />
-                </pattern>
-            </defs>
-        </svg>
-    );
 }
 
 function BanderaGirando() {
@@ -90,34 +86,41 @@ function BanderaGirando() {
     );
 }
 
-function Leyenda({ entradas, fuera, medida }) {
-    const titulo = MEDIDAS.find(m => m.clave === medida)?.etiqueta ?? '';
+function Leyenda({ secciones, fuera }) {
     return (
-        <div>
-            <h3 className="text-[13px] font-semibold text-ink-soft">{medida === 'indice' ? 'Índice (de 0 a 100)' : `${titulo}: % de la meta`}</h3>
-            <ul aria-label="Leyenda del mapa" className="mt-1.5 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-x-5 gap-y-1">
-                {entradas.map(e => (
-                    <li key={e.clave} data-leyenda={e.clave} className="flex items-center gap-2 text-[13px] text-ink">
-                        <Muestra clase={e.clase} color={e.clase === 'tramo' ? colorDe(e) : COLOR_SIN_META} />
-                        <span className="flex-1">{e.etiqueta}</span>
-                        <span className="font-semibold tabular-nums" aria-label={cuantos(e.cuantos, 'territorios')}>{numero(e.cuantos)}</span>
-                    </li>
-                ))}
-                {fuera > 0 && (
-                    <li data-leyenda="fuera" className="flex items-center gap-2 text-[13px] text-ink-soft">
-                        <Muestra clase="fuera" />
-                        <span className="flex-1">Fuera de la campaña o de tus municipios</span>
-                        <span className="font-semibold tabular-nums" aria-label={cuantos(fuera, 'territorios')}>{numero(fuera)}</span>
-                    </li>
-                )}
-            </ul>
+        <div aria-label="Leyenda del mapa" role="list" className="space-y-2">
+            {secciones.map(sec => (
+                <div key={sec.clave} role="listitem" data-seccion={sec.clave}>
+                    <h3 className="text-[13px] font-semibold text-ink-soft">{sec.titulo}</h3>
+                    <ul className="mt-1 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-x-5 gap-y-1">
+                        {sec.entradas.map(e => (
+                            <li key={e.clave} data-leyenda={e.clave} className="flex items-center gap-2 text-[13px] text-ink">
+                                {e.borde ? <Muestra clase="borde" borde={e.borde} /> : <Muestra clase={e.clase} color={colorDe(e)} />}
+                                <span className="flex-1">{e.etiqueta}</span>
+                                <span className="font-semibold tabular-nums" aria-label={cuantos(e.cuantos, 'territorios')}>{numero(e.cuantos)}</span>
+                            </li>
+                        ))}
+                    </ul>
+                </div>
+            ))}
+            {fuera > 0 && (
+                <div role="listitem">
+                    <ul>
+                        <li data-leyenda="fuera" className="flex items-center gap-2 text-[13px] text-ink-soft">
+                            <Muestra clase="fuera" />
+                            <span className="flex-1">Fuera de la campaña o de tus municipios</span>
+                            <span className="font-semibold tabular-nums" aria-label={cuantos(fuera, 'territorios')}>{numero(fuera)}</span>
+                        </li>
+                    </ul>
+                </div>
+            )}
         </div>
     );
 }
 
 // The heat map: polygons over white (no tiles), painted in the client from the tablero rows by id.
 // municipioComunas: the municipio whose comunas are on screen (departmental campaign after «Ver comunas de X»).
-export default function MapaCalor({ tablero, medida, onMedida, municipioComunas = null, onVerComunas, onVolverMunicipios, onElegir, usaPuestos = false }) {
+export default function MapaCalor({ tablero, medida, onMedida, municipioComunas = null, onVerComunas, onVolverMunicipios, onElegir, elegidoId = null, usaPuestos = false }) {
     const { mapa, porId } = tablero;
     const tactil = useMediaQuery('(pointer: coarse)');
     const capa = municipioComunas ? 'comunas' : mapa.capa;
@@ -154,14 +157,19 @@ export default function MapaCalor({ tablero, medida, onMedida, municipioComunas 
         const dentro = features.map(f => porId[idDe(f)]).filter(Boolean);
         return { dibujados: dentro, fuera: features.length - dentro.length };
     }, [estado.data, porId]);
-    const leyenda = useMemo(() => leyendaDe(dibujados, medida), [dibujados, medida]);
+    const leyenda = useMemo(() => leyendaDe(dibujados, medida, { capa, densidad: mapa.densidad, cortesVotaron: tablero.cortesVotaron }),
+        [dibujados, medida, capa, mapa.densidad, tablero.cortesVotaron]);
 
     const estilo = useCallback((feature) => {
-        const t = porId[idDe(feature)];
+        const id = idDe(feature);
+        const t = porId[id];
         const pintura = pinturaDe(t, medida);
         if (pintura.clase === 'fuera') return { fillColor: '#ffffff', fillOpacity: 1, color: '#9ca3af', weight: 1, dashArray: '3 4' };
-        return { fillColor: colorDe(pintura), fillOpacity: 1, color: '#ffffff', weight: 1.5 };
-    }, [porId, medida]);
+        const borde = BORDES[pintura.borde] ?? { color: '#ffffff', weight: 1.5 };
+        // The territory open in the panel stands out with a thick dark outline.
+        const elegido = id === elegidoId ? { color: '#111827', weight: 3, dashArray: undefined } : {};
+        return { fillColor: colorDe(pintura), fillOpacity: 1, ...borde, ...elegido };
+    }, [porId, medida, elegidoId]);
 
     const alCadaUno = useCallback((feature, layer) => {
         const t = porId[idDe(feature)];
@@ -194,7 +202,7 @@ export default function MapaCalor({ tablero, medida, onMedida, municipioComunas 
                 </h2>
                 <div role="group" aria-labelledby="colorear-por" className="flex flex-wrap items-center gap-2">
                     <span id="colorear-por" className="text-sm text-ink-soft mr-1">Colorear por:</span>
-                    {MEDIDAS.map(m => <Chip key={m.clave} activo={medida === m.clave} onClick={() => onMedida(m.clave)}>{m.etiqueta}</Chip>)}
+                    {medidasDe(tablero).map(m => <Chip key={m.clave} activo={medida === m.clave} onClick={() => onMedida(m.clave)}>{m.etiqueta}</Chip>)}
                 </div>
             </div>
 
@@ -233,14 +241,14 @@ export default function MapaCalor({ tablero, medida, onMedida, municipioComunas 
                             className="w-full h-full"
                             style={{ background: '#ffffff' }}
                         >
-                            <GeoJSON key={`${url}:${medida}`} data={estado.data} style={estilo} onEachFeature={alCadaUno} />
+                            <GeoJSON key={`${url}:${medida}:${elegidoId ?? ''}`} data={estado.data} style={estilo} onEachFeature={alCadaUno} />
                             <Encuadre data={estado.data} />
                         </MapContainer>
                     )}
                 </div>
                 <div className="space-y-2">
-                    {estado.data && <Leyenda entradas={leyenda} fuera={fuera} medida={medida} />}
-                    <p className="text-[13px] text-ink-soft">Toca un territorio para ver su detalle.</p>
+                    {estado.data && <Leyenda secciones={leyenda} fuera={fuera} />}
+                    <p className="text-[13px] text-ink-soft">Toca un territorio para ver sus datos al lado del mapa.</p>
                 </div>
             </div>
 

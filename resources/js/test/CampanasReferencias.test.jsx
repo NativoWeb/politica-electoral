@@ -216,3 +216,73 @@ describe('Detalle: elección de referencia', () => {
         expect(await screen.findByText('Agrega una elección de referencia para comparar.')).toBeTruthy();
     });
 });
+
+describe('Detalle: comparativo con la referencia (R3) y puestos (R4)', () => {
+    const fila = (id, nombre, tipo, padre = null) => ({
+        id, nombre, tipo, codigo: id, padre_id: padre, meta: null, editable: true, sugerencia: null, sin_sugerencia: null, avance: { votantes: 2000, lideres: 3 },
+    });
+    const comparativo = {
+        votaron: 23000, habilitados: 31000, votantes: 2000, lideres: 3, meta: 10000, pct_votaron: 0.087, meta_pct_votaron: 0.4348, avance: 0.2, participacion: 0.7419,
+        frase: 'En Comuna 1 - Norte votaron 23.000; tenemos 2.000 votantes → 8,7 %; la meta es 10.000 → vamos en 20 %.',
+    };
+    const referencia = {
+        ...REF, filas_por_unidad: {}, avisos: [],
+        unidades: {
+            c1: { valores: { puestos: 6, mesas: 98, habilitados: 31000, hombres: 14500, mujeres: 16500, votaron: 23000 }, calculado: false, parcial: false, suma: null, comparativo },
+            bga: { valores: { puestos: 6, mesas: 98, habilitados: 31000, hombres: 14500, mujeres: 16500, votaron: 23000 }, calculado: true, parcial: true,
+                suma: { con: 1, de: 3, nivel: 'comunas' }, comparativo: { ...comparativo, frase: 'En Bucaramanga (comunas con dato: 1 de 3) votaron 23.000; tenemos 2.000 votantes → 8,7 %.' } },
+        },
+        tarjetas: {
+            con_datos: 1, total: 1, nivel: 'municipios', mesas: 98, habilitados: 31000, hombres: 14500, mujeres: 16500, pct_hombres: 0.4677, pct_mujeres: 0.5323,
+            votaron: 23000, participacion: 0.7419, votantes: 2000, lideres: 3, pct_votaron: 0.087, meta: 10000, meta_pct_votaron: 0.4348, avance: 0.2, nota: null,
+            frase: 'Votaron 23.000 · tenemos 2.000 → 8,7 % · meta 10.000 → 20 %',
+        },
+    };
+    const props = (over = {}) => detalleProps({ filas: [fila('bga', 'Bucaramanga', 'municipality'), fila('c1', 'Comuna 1 - Norte', 'comuna', 'bga')], referencias: [REF], referencia, ...over });
+
+    it('shows the four cards with the totals against what the campaign has and the goal', () => {
+        render(<Detalle {...props()} />);
+        expect(screen.getByRole('region', { name: 'Habilitados' })).toHaveTextContent('31.000H 46,8 % · M 53,2 %98 mesas');
+        expect(screen.getByRole('region', { name: 'Votaron' })).toHaveTextContent('23.000participación 74,2 %');
+        expect(screen.getByRole('region', { name: 'Tenemos' })).toHaveTextContent('2.0008,7 % de los que votaron3 líderes');
+        expect(screen.getByRole('region', { name: 'Meta de votantes' })).toHaveTextContent('10.00043,5 % de los que votaronvamos en 20 %');
+        expect(screen.getByText('Votaron 23.000 · tenemos 2.000 → 8,7 % · meta 10.000 → 20 %')).toBeTruthy();
+    });
+
+    it('«Referencia» of a comuna opens its figures, the sentence and its puestos; «menos de 5» in gray', async () => {
+        globalThis.fetch = vi.fn((url) => (String(url).includes('/puestos?unidad=c1')
+            ? json({ success: true, data: {
+                unidad: { id: 'c1', nombre: 'Comuna 1 - Norte', tipo: 'comuna' },
+                puestos: [
+                    { id: 'p1', nombre: 'IE INEM SEDE A', digitado: false, valores: { mesas: 22, habilitados: 7900, hombres: null, mujeres: null, votaron: 5100 }, tenemos: { votantes: 12, lideres: null }, pct_votaron: 0.0024, participacion: 0.6456 },
+                    { id: 'p2', nombre: 'COLEGIO NUEVO SOL', digitado: true, valores: { mesas: null, habilitados: null, hombres: null, mujeres: null, votaron: null }, tenemos: { votantes: null, lideres: 0 }, pct_votaron: null, participacion: null },
+                ],
+                no_cruza: null, cobertura: { con_puesto: 2600, fichas: 37000, pct: 0.0703 }, nota: 'Tenemos = fichas cuyo puesto de votación escrito coincide…',
+            } })
+            : json({ success: false }, 404)));
+        render(<Detalle {...props()} />);
+        fireEvent.click(screen.getByRole('button', { name: /Ver por comunas/ }));
+        fireEvent.click(screen.getByRole('button', { name: 'Referencia de Comuna 1 - Norte' }));
+        expect(screen.getByText('En Comuna 1 - Norte votaron 23.000; tenemos 2.000 votantes → 8,7 %; la meta es 10.000 → vamos en 20 %.')).toBeTruthy();
+        const tabla = await screen.findByRole('table', { name: 'Puestos de votación' });
+        expect(within(tabla).getByRole('rowheader', { name: 'IE INEM SEDE A' }).closest('tr')).toHaveTextContent('IE INEM SEDE A227.9005.100120,2 %menos de 5');
+        expect(within(tabla).getByRole('rowheader', { name: /COLEGIO NUEVO SOL/ }).closest('tr')).toHaveTextContent('(agregado por el equipo)———menos de 5—0');
+        expect(screen.getByText(/2.600 de 37.000 fichas del municipio \(7 %\) tienen puesto de votación escrito/)).toBeTruthy();
+        expect(llamadas('GET', '/campanas-electorales/e1/referencias/r1/puestos?unidad=c1')).toHaveLength(1);
+    });
+
+    it('a municipio added up from its comunas says «Σ 1 de 3 comunas»; a 404 on the puestos is said with «Reintentar»', async () => {
+        globalThis.fetch = vi.fn(() => json({ success: false }, 404));
+        render(<Detalle {...props()} />);
+        fireEvent.click(screen.getByRole('button', { name: 'Referencia de Bucaramanga' }));
+        expect(screen.getByText('(Σ 1 de 3 comunas)')).toBeTruthy();
+        expect(screen.getByText(/En Bucaramanga \(comunas con dato: 1 de 3\)/)).toBeTruthy();
+        expect(await screen.findByText('Este territorio ya no está en tu campaña.')).toBeTruthy();
+        expect(screen.getByRole('button', { name: 'Reintentar' })).toBeTruthy();
+    });
+
+    it('without a chosen reference the rows have no «Referencia»', () => {
+        render(<Detalle {...props({ referencias: [], referencia: null })} />);
+        expect(screen.queryByRole('button', { name: /^Referencia de/ })).toBeNull();
+    });
+});

@@ -41,10 +41,19 @@ class PuestoNormalizer
     // name and the way people write it meet. Never empty: a name that is only a prefix stays as it is.
     public static function core(string $norm): string
     {
+        if (isset(self::$cores[$norm])) {
+            return self::$cores[$norm];
+        }
+        // A pure function the matcher calls for every puesto against every text: remembered, bounded.
+        if (count(self::$cores) >= 20000) {
+            self::$cores = [];
+        }
         $core = preg_replace('/^((IE|COL|ESC|INST|EDUC|TEC|SEC|CEN) )+/', '', $norm);
 
-        return $core === '' ? $norm : $core;
+        return self::$cores[$norm] = $core === '' ? $norm : $core;
     }
+
+    private static array $cores = [];
 
     private static function squash(string $s): string
     {

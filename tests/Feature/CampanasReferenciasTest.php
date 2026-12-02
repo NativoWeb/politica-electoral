@@ -327,15 +327,19 @@ class CampanasReferenciasTest extends TestCase
 
         $this->actingAs($this->user)->get("/campanas-electorales/{$this->bga->id}?referencia={$segunda}")
             ->assertInertia(function (AssertableInertia $p) use ($segunda) {
-                // The partial reload never builds the detail: no query of goals nor of fichas.
+                // The partial reload never builds the detail (no suggestions from results); since R3 the comparison reads
+                // the goals once and the fichas once, grouped.
                 $sql = [];
                 DB::listen(function ($q) use (&$sql) {
                     $sql[] = $q->sql;
                 });
                 $p->reloadOnly(['referencias', 'referencia'], fn (AssertableInertia $r) => $r
-                    ->missing('filas')->where('referencia.id', $segunda)->where("referencia.filas_por_unidad.{$this->comuna1}.votaron", 77));
+                    ->missing('filas')->where('referencia.id', $segunda)->where("referencia.filas_por_unidad.{$this->comuna1}.votaron", 77)
+                    ->where("referencia.unidades.{$this->comuna1}.comparativo.votaron", 77));
                 $this->assertNotSame([], $sql);
-                $this->assertSame([], array_values(array_filter($sql, fn ($s) => str_contains($s, 'electoral_campaign_goals') || str_contains($s, '"lideres"'))));
+                $this->assertCount(1, array_filter($sql, fn ($s) => str_contains($s, 'electoral_campaign_goals')));
+                $this->assertCount(1, array_filter($sql, fn ($s) => str_contains($s, '"lideres"')));
+                $this->assertSame([], array_values(array_filter($sql, fn ($s) => str_contains($s, 'electoral_results'))));
             });
     }
 

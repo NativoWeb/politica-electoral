@@ -206,6 +206,9 @@ Route::middleware(['auth', 'password.changed', 'audit'])->group(function () {
             Route::get('/', [ElectoralCampaignController::class, 'index'])->name('index');
             Route::get('/{id}', [ElectoralCampaignController::class, 'show'])->name('show')->whereUuid('id');
             Route::get('/{id}/historial', [ElectoralCampaignController::class, 'history'])->name('historial')->whereUuid('id');
+            // R4: the puestos of one territory with the reference and what the campaign has there (k = 5).
+            Route::get('/{id}/referencias/{refId}/puestos', [ElectoralCampaignReferenceController::class, 'puestos'])->name('referencias.puestos')
+                ->whereUuid('id')->whereUuid('refId');
             Route::get('/{id}/tablero', [CampanaTableroController::class, 'show'])->name('tablero')->whereUuid('id');
             Route::get('/{id}/tablero/territorio/{unitId}', [CampanaTableroController::class, 'territorio'])->name('tablero.territorio')
                 ->whereUuid('id')->whereUuid('unitId');

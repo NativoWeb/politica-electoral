@@ -54,6 +54,9 @@ return [
         'evolucion' => ['semanas_defecto' => 26, 'zona' => 'America/Bogota'],
         // A territory with fewer fichas has no weekly chart.
         'pocos_registros' => 50,
+        // Mapa «% de los que votaron» (R3): registered fichas over those who voted in the principal reference, in 5
+        // tramos with these 4 cuts (%): under 5, 5 to 9, 10 to 14, 15 to 19, 20 or more.
+        'votaron_tramos' => [5, 10, 15, 20],
         'cache_minutos' => 5,
         'actualizar_por_minuto' => 6,
     ],

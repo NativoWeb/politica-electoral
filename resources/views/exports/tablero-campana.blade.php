@@ -7,6 +7,8 @@
         $n = fn ($v) => $v === null ? '—' : number_format($v, 0, ',', '.');
         $p = fn ($v) => $v === null ? '—' : number_format($v * 100, 0, ',', '.').' %';
         $t = $data['totales'];
+        $ref = $data['referencia'] ?? null;
+        $p1 = fn ($v) => \App\Services\CampanasElectorales\ComparativoReferencia::porcentaje($v);
     @endphp
     <style>
         body { font-family: Helvetica, Arial, sans-serif; font-size: 10px; color: #1a1a2e; margin: 0; padding: 0; }
@@ -82,6 +84,16 @@
         </td>
     </tr></table>
 
+    @if($ref)
+        <div class="aviso" style="background:#eef3f9;border-color:#003B71;color:#1a1a2e">
+            <strong>Referencia: {{ $ref['nombre'] }} ({{ $ref['anio'] }})</strong>
+            @if($ref['tarjetas']['nota']) · {{ $ref['tarjetas']['nota'] }}@endif
+            · Habilitados {{ $n($ref['tarjetas']['habilitados']) }} · Votaron {{ $n($ref['tarjetas']['votaron']) }}
+            (participación {{ $p1($ref['tarjetas']['participacion']) }})
+            @if($ref['tarjetas']['frase']) <br>{{ $ref['tarjetas']['frase'] }}@endif
+        </div>
+    @endif
+
     @if($mejores || $porApoyar)
     <table class="rk"><tr>
         <td>
@@ -114,6 +126,7 @@
             <tr>
                 <th>Territorio</th><th>Votantes reg.</th><th>Meta</th><th>%</th><th>Líderes reg.</th><th>Meta</th><th>%</th>
                 <th>Faltan votantes</th><th>Confirmados</th><th>Índice</th><th>Estado</th>
+                @if($ref)<th>Votaron (ref.)</th><th>% de votaron</th>@endif
             </tr>
         </thead>
         <tbody>
@@ -130,6 +143,10 @@
                     <td class="r">{{ $n($f['confirmados']['total']) }}</td>
                     <td class="r">{{ $f['indice'] ?? '—' }}</td>
                     <td>{{ $estados[$f['estado']] ?? $f['estado'] }}</td>
+                    @if($ref)
+                        <td class="r">{{ $n($f['referencia']['valores']['votaron'] ?? null) }}</td>
+                        <td class="r">{{ $p1($f['referencia']['comparativo']['pct_votaron'] ?? null) }}</td>
+                    @endif
                 </tr>
             @endforeach
         </tbody>

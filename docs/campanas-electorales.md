@@ -646,3 +646,83 @@ se importan de `electoral_results` ni de `turnout_metrics`. El comparativo con l
 Reversa: `git revert` + `php artisan migrate:rollback --step=1` (con `pg_dump` de las 2 tablas antes). Los puestos
 creados se quedan; quitarlos es aparte y con aprobación: revertir antes las comunas que tomaron
 (`geo:revertir-comunas`, `docs/geografia.md`) y luego `DELETE FROM puestos_votacion WHERE fuente = 'digitado campañas'`.
+
+
+# Fases A, R3, R4: mapa siempre coloreado, comparativo con la referencia y puestos (2026-12-01)
+
+Sin migraciones. Todo detrás de `feature:campanas`. Huella de caché del tablero `v4`.
+
+## ADR-F8 — Mapa siempre coloreado (A)
+
+- **Contexto:** con metas solo en el municipio y poca cobertura de comuna, las comunas de Bucaramanga salían grises o
+  rayadas.
+- **Decisión:**
+  - Cada territorio se pinta, en este orden: **% de la meta** (azul) si tiene meta; si no, **densidad** = sus fichas en 5
+    tramos por cuantiles de su capa (violeta, otra paleta para no confundir «mucho» con «cumplido») con **borde
+    punteado**; con la referencia principal, el chip **«% de los que votaron»** (verde azulado) y, sin `votaron`,
+    densidad con borde punteado.
+  - Cuantiles: con `n` territorios con fichas, uno con `x` fichas va al tramo `ceil(5 · (# con fichas ≤ x) / n) − 1`
+    (el de más fichas siempre es 4; empates comparten tramo; 0 fichas = tramo 0). Con pocos territorios quedan tramos
+    vacíos y la leyenda muestra los rangos reales (`mapa.densidad.{municipios|comunas}: [{tramo, min, max, cuantos}]`).
+  - «% de los que votaron»: fichas / votaron, tramos con los cortes `tablero.votaron_tramos` (config, `[5, 10, 15, 20]`).
+  - Cobertura baja de comuna (< 30 %): **borde discontinuo ámbar** y línea en el panel (`cobertura_baja`, con o sin
+    meta). Se acabaron el gris y las rayas como relleno. La regla `insuficiente` del ranking **no cambia**.
+  - **Panel fijo** (`DetalleTerritorio`): ya no es diálogo. En escritorio es la columna derecha (`lg:col-span-4`,
+    sticky) junto al mapa; en móvil va **debajo del mapa** (sin hoja). Secciones: Meta, Lo nuestro, Referencia (con
+    «Ver puestos»), Confirmados por semana, «Ver comunas» y «Ver personas». El ranking baja bajo el mapa.
+  - El territorio del panel va en la URL como **`?sel=`** (no `?t=`, que ya es la lista de personas de B).
+- **Descartadas:** mantener el gris; rayas como relleno; hoja inferior en móvil (Marly pidió el panel bajo el mapa).
+
+## R3 — Comparativo con la referencia (Detalle y tablero)
+
+- `ComparativoReferencia` calcula por territorio visible: cifras propias o, si no tiene, la **suma** de sus comunas o
+  puestos (`calculado: true`, `suma: {con, de, nivel}` → «Σ 1 de 3 comunas»), y el comparativo contra lo nuestro
+  (fichas de `AvanceCampana`) y la meta efectiva de votantes del tablero.
+- Frase: «En Comuna 5 votaron 23.000; tenemos 2.000 votantes → 8,7 %; la meta es 10.000 → vamos en 20 %.» Porcentajes
+  con un decimal; denominador nulo o 0 → `null` («—»), nunca 0.
+- **Comparar lo comparable:**
+  - Un municipio sumado de **parte** de sus comunas (`parcial: true`) se compara solo con las comunas que tienen
+    `votaron` (fichas y meta de esas comunas; meta `null` si alguna no tiene).
+  - La participación usa solo lo que tiene `votaron` **y** `habilitados` (`pares`).
+  - Las tarjetas suman los territorios de arriba con cada dato y dicen «en N de M municipios con datos».
+- Contrato: `referencia` del Detalle suma `unidades: {unitId: {valores, calculado, parcial, suma, pares, comparativo:
+  {votaron, habilitados, votantes, lideres, meta, pct_votaron, meta_pct_votaron, avance, participacion, frase}}}` y
+  `tarjetas: {con_datos, total, nivel, mesas, habilitados, hombres, mujeres, pct_hombres, pct_mujeres, votaron,
+  participacion, votantes, lideres, pct_votaron, meta, meta_pct_votaron, avance, nota, frase}`.
+- Tablero: `referencia` (principal + `tarjetas`, o `null`), `territorios[].referencia` (lo mismo por unidad),
+  `territorios[].fichas`, `cobertura_baja`, `tramo.densidad`, `tramo.votaron`, `umbrales.votaron_tramos`,
+  `mapa.densidad`. La huella de la caché suma la referencia principal **y el hash de sus cifras** (dos guardados en el
+  mismo segundo no comparten clave).
+- Pantalla: Detalle con 4 tarjetas (Habilitados, Votaron, Tenemos, Meta) y en cada fila «Referencia ▸» (cifras, frase y
+  puestos). Tablero con la tarjeta «Elección de referencia» y la sección Referencia en el panel.
+- Exportes del tablero (solo agregados, sin personas): Excel «Resumen» suma las filas de la referencia y «Territorios»
+  las columnas `Habilitados (referencia)`, `Votaron (referencia)`, `Fichas`, `% de los que votaron`, `Referencia sumada`
+  (solo si hay referencia principal); el PDF suma una franja y 2 columnas.
+
+## R4 — Puestos de votación
+
+- `GET /campanas-electorales/{id}/referencias/{refId}/puestos?unidad={uuid}` (`view.campanas|manage.campanas`):
+  campaña visible, `{refId}` de esa campaña y `unidad` entre las filas que el usuario ve; si no → 404.
+  - Comuna → sus puestos. Municipio sin comunas → sus puestos. Municipio con comunas → sus puestos sin comuna y los
+    baldes `no_cruza`.
+  - `{puestos: [{id, nombre, digitado, valores, tenemos: {votantes, lideres}, pct_votaron, participacion}], no_cruza:
+    [{clave, etiqueta, votantes, lideres}] | null, cobertura: {con_puesto, fichas, pct}, nota}`.
+- «Tenemos» por puesto (`PuestosReferencia`): fichas del grupo dueño, activas y vivas, del municipio, agrupadas en SQL
+  por `puesto_votacion` y `municipio_votacion`.
+  - Cada texto pasa una vez por `ComunaAssigner::votaEn` (antes `votesHere`, ahora público, misma lógica) y
+    `PuestoMatcher`; cuenta si da `puesto_id`.
+  - Baldes: sin puesto, vota en otro municipio o no lo dice, ambiguo, no reconocido. Puestos más baldes = fichas del
+    municipio.
+  - k = 5 en lo nuestro por puesto y por balde; con 1 a 4 también va `null` el porcentaje. La pantalla dice cuántas
+    fichas tienen puesto escrito.
+  - Caché de 5 min por grupo, municipio y huella del catálogo de puestos (un puesto nuevo la invalida; una ficha nueva
+    se ve a los 5 min).
+- **Rendimiento:** con 130.000 fichas sintéticas en Bucaramanga y 5.704 textos distintos (PG local):
+  - sin caché 1.064 ms; con caché 18 ms (tope 1,5 s / 100 ms);
+  - Detalle 96 ms; tablero 107 ms.
+  - Se logró memorizando `Trigram::trigrams` y `PuestoNormalizer::core` (funciones puras, memoria acotada a 20.000);
+    la lógica del matcher no cambia. El plan B (persistir `lideres.puesto_votacion_id`) no hizo falta.
+
+## Cómo deshacer A, R3 y R4
+
+`git revert` del commit. No hay migraciones; la caché del tablero (`v4`) y la de puestos vencen en 5 minutos.
