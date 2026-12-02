@@ -116,6 +116,15 @@ describe('EventosCampana', () => {
         expect(screen.getByRole('link', { name: 'Encuentro Norte' }).getAttribute('href')).toBe('/eventos/ev1');
     });
 
+    it('hidden totals of people read «menos de 5»', async () => {
+        globalThis.fetch = vi.fn(() => json({ success: true, data: { ...DATOS, asistentes: null, personas: null, nuevos: null, por_aprobar: null } }));
+        render(<EventosCampana campanaId="camp-1" />);
+        const tarjeta = (await screen.findAllByText('Asistentes')).find(n => n.tagName === 'P').parentElement;
+        expect(tarjeta.textContent).toContain('menos de 5');
+        expect(screen.getByText('Personas distintas: menos de 5')).toBeTruthy();
+        expect(screen.getByText('Por aprobar: menos de 5')).toBeTruthy();
+    });
+
     it('without view.eventos there is no list nor links', async () => {
         globalThis.fetch = vi.fn(() => json({ success: true, data: { ...DATOS, lista: null, ver_eventos: false } }));
         render(<EventosCampana campanaId="camp-1" />);

@@ -7,7 +7,7 @@ import { AvisoError, Boton, Girando, tarjetaCls, tituloSeccionCls } from '@/Comp
 
 // «Eventos» section of the campaign board (fase D), ready to mount: it loads GET /campanas-electorales/{id}/tablero/eventos
 // on its own. Nothing is shown when the campaign has no associated events. Attendee figures by territory may come as
-// null (1 to 4, hidden by the server); the list and its links only arrive for who sees Eventos.
+// null (1 to 4, or hidden so that it cannot be worked out by subtraction), and so may the totals of people; the list and its links only arrive for who sees Eventos.
 
 const ESTADOS_COMPROMISO = [
     ['pendiente', 'Pendientes'],
@@ -43,11 +43,11 @@ export function filasTerritorio(porTerritorio = {}) {
     return out;
 }
 
-function Cifra({ etiqueta, valor, detalle }) {
+function Cifra({ etiqueta, valor, detalle, personas = false }) {
     return (
         <div className={`${tarjetaCls} p-3`}>
             <p className="text-sm font-semibold text-ink-soft">{etiqueta}</p>
-            <p className="mt-0.5 font-heading text-2xl font-bold text-ink tabular-nums">{numero(valor)}</p>
+            <p className="mt-0.5 font-heading text-2xl font-bold text-ink tabular-nums">{personas ? cifraPersonas(valor) : numero(valor)}</p>
             {detalle && <p className="mt-0.5 text-[13px] text-ink-soft">{detalle}</p>}
         </div>
     );
@@ -93,8 +93,8 @@ export default function EventosCampana({ campanaId }) {
             <h2 id="eventos-campana-titulo" className={tituloSeccionCls}>Eventos</h2>
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
                 <Cifra etiqueta="Eventos realizados" valor={d.realizados} detalle={d.proximos > 0 ? `Próximos: ${numero(d.proximos)}` : null} />
-                <Cifra etiqueta="Asistentes" valor={d.asistentes} detalle={`Personas distintas: ${numero(d.personas)}`} />
-                <Cifra etiqueta="Asistentes nuevos" valor={d.nuevos} detalle={d.por_aprobar > 0 ? `Por aprobar: ${numero(d.por_aprobar)}` : 'Fichas creadas desde el evento'} />
+                <Cifra etiqueta="Asistentes" personas valor={d.asistentes} detalle={`Personas distintas: ${cifraPersonas(d.personas)}`} />
+                <Cifra etiqueta="Asistentes nuevos" personas valor={d.nuevos} detalle={d.por_aprobar !== 0 ? `Por aprobar: ${cifraPersonas(d.por_aprobar)}` : 'Fichas creadas desde el evento'} />
                 <Cifra etiqueta="Compromisos" valor={d.compromisos?.total ?? 0}
                     detalle={ESTADOS_COMPROMISO.filter(([k]) => d.compromisos?.[k] > 0).map(([k, l]) => `${l}: ${numero(d.compromisos[k])}`).join(' · ') || null} />
             </div>

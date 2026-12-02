@@ -504,3 +504,66 @@ otro caso). `comunas`: ids de sus comunas visibles (vacío si no tiene).
   el estado. Sin mapa.
 
 Reversa de la fase: revertir el commit (no hay migraciones ni datos nuevos; la caché vence sola en 5 min).
+
+# Fase D: Eventos asociados a campañas electorales
+
+Un evento especial se puede asociar, de forma opcional, a una o varias campañas electorales de **su mismo grupo
+político**. Asociarlo no confirma a nadie: los asistentes no cuentan como confirmados ni como fichas registradas de la
+campaña.
+
+## ADR-FD — decisiones
+
+- **Tabla:** pivote `electoral_campaign_events` (migración `2026_12_03_000001_create_electoral_campaign_events_table`):
+  `electoral_campaign_id` + `event_id` como llave compuesta (un doble envío no duplica), `created_by`, `created_at`,
+  índice por `event_id`. Borrar la campaña o el evento borra la fila (cascade). No se toca la tabla `events`.
+- **Quién asocia:** quien puede editar el evento (`manage.eventos`, grupo propio), y solo con el módulo encendido y
+  `view.campanas` o `manage.campanas`. Sin eso, el campo no aparece y la clave `electoral_campaign_ids` se ignora.
+- **Validación (422 bajo `electoral_campaign_ids`):** campaña de otro grupo, inexistente, fuera del territorio del
+  usuario, id inválido o repetido. Una campaña **archivada** no se puede asociar de nuevo; si ya estaba, se conserva o se
+  quita. Un usuario con territorio no borra las asociaciones a campañas que no ve.
+- **Eventos regionales (decisión del coordinador, no de Marly):** un evento se puede asociar a una campaña aunque su
+  municipio esté **fuera del territorio de la campaña** (por ejemplo, un evento en Girón para la Alcaldía de
+  Bucaramanga). No se valida.
+- **Auditoría:** `event.electoral_campaigns.updated` (entidad `evento`) con `before_state`/`after_state` de los ids y,
+  en `metadata`, las agregadas y quitadas. Solo cuando algo cambia.
+- **Formulario:** `EventoFormModal` recibe `campanasElectorales` (campañas activas del grupo; `null` = sin campo). Clave
+  ausente = sin cambio; `[]` = quitar todas. El detalle del evento muestra `evento.campanas_electorales`.
+
+## Estadísticas — `GET /campanas-electorales/{id}/tablero/eventos`
+
+Mismos middlewares que el tablero (`feature:campanas` + `view.campanas|manage.campanas`) y el mismo acceso
+(`ElectoralCampaignAccess::find`: otro grupo o fuera del territorio = 404). Sin caché.
+
+- **Eventos contados:** asociados, del grupo de la campaña, no borrados, no cancelados y dentro del territorio del
+  usuario. Realizados = `starts_at <= ahora`; los demás son «próximos».
+- **Asistentes** (de los realizados, sin `descartado`), **personas distintas** (misma ficha o cédula una vez),
+  **nuevos** (`aprobado`: ficha creada desde el evento) y **por aprobar** (`pendiente`).
+- **Por territorio:** municipio = el del evento; comuna = la del asistente. Compromisos: el municipio propio del
+  compromiso o, si no tiene, el del evento.
+- **k = 5 para personas** (asistentes, nuevos, por aprobar y personas distintas), **también en los totales**, más
+  **supresión secundaria**: por niveles (las comunas de cada municipio bajo el municipio; los municipios bajo el total),
+  si en un nivel queda oculta exactamente una celda, se oculta también la siguiente más pequeña distinta de 0; si no hay
+  otra, se oculta el total de ese nivel. Así ninguna cifra oculta sale de restar el total menos lo visible (por ejemplo,
+  un usuario de un solo municipio con 2 asistentes no ve el total exacto). Un 0 nunca se oculta.
+- **Eventos y compromisos** son actividades, no personas: siempre exactos.
+- **Lista** (`lista`, máximo 50 eventos, con sus asistentes): solo con `view.eventos` o `manage.eventos`, que ya ven
+  esos asistentes en el módulo de Eventos.
+
+```json
+{"success": true, "data": {
+  "hay_eventos": true, "realizados": 2, "proximos": 1,
+  "asistentes": 31, "personas": 30, "nuevos": 7, "por_aprobar": null,
+  "compromisos": {"pendiente": 1, "en_curso": 0, "cumplido": 1, "no_cumplido": 0, "total": 2},
+  "por_territorio": {"uuid": {"id": "uuid", "nombre": "Bucaramanga", "tipo": "municipality", "municipio_id": "uuid",
+    "eventos": 1, "asistentes": null, "nuevos": null, "compromisos": 1}},
+  "lista": [{"id": "uuid", "nombre": "…", "fecha": "ISO", "municipio": "Bucaramanga", "realizado": true, "asistentes": 29}],
+  "lista_max": 50, "ver_eventos": true, "k": 5, "nota": "…"
+}}
+```
+
+`null` en una cifra de personas = «menos de 5» u oculta por supresión secundaria. En las comunas `eventos` es `null`.
+Componente listo para montar: `Components/CampanasElectorales/EventosCampana.jsx` (`campanaId`); no se muestra si la
+campaña no tiene eventos.
+
+Reversa de la fase: revertir los commits y `php artisan migrate:rollback --path=database/migrations/2026_12_03_000001_create_electoral_campaign_events_table.php`
+(borra las asociaciones; exportar antes la tabla si tiene datos).

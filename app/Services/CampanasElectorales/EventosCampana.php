@@ -13,10 +13,12 @@ use Illuminate\Support\Facades\DB;
 // campaign's board. Only events of the campaign's own group, not deleted nor cancelled, inside the user's territory.
 // Realizados: started already; próximos: still to come. Attendees never count as confirmed nor as registered fichas:
 // «nuevos» are the fichas created from the event (link_status aprobado), «por aprobar» the pendiente ones.
-// Attendee counts by territory are hidden from 1 to k-1 (null); events and compromisos are activities, without k.
+// Person counts (attendees, nuevos, por aprobar, personas) are hidden from 1 to k-1 (null), in the totals too, with
+// secondary suppression so that no hidden figure can be worked out by subtraction (suprimir). Events and compromisos
+// are activities: always exact.
 class EventosCampana
 {
-    public const NOTA = 'Asistentes de los eventos realizados asociados a la campaña (sin los descartados). «Nuevos» son las fichas creadas desde el evento. Por territorio, las cifras de asistentes de 1 a 4 se muestran como «menos de 5».';
+    public const NOTA = 'Asistentes de los eventos realizados asociados a la campaña (sin los descartados). «Nuevos» son las fichas creadas desde el evento. Las cifras de personas de 1 a 4, y las que permitirían deducirlas, se muestran como «menos de 5».';
 
     public const LISTA_MAX = 50;
 
@@ -72,8 +74,8 @@ class EventosCampana
         }
         foreach ([...$porMunicipio, ...$porComuna] as $r) {
             if ($r->unidad && $fila((string) $r->unidad)) {
-                $porTerritorio[(string) $r->unidad]['asistentes'] = TableroCampana::ocultar((int) $r->asistentes);
-                $porTerritorio[(string) $r->unidad]['nuevos'] = TableroCampana::ocultar((int) $r->nuevos);
+                $porTerritorio[(string) $r->unidad]['asistentes'] = (int) $r->asistentes;
+                $porTerritorio[(string) $r->unidad]['nuevos'] = (int) $r->nuevos;
             }
         }
         $porEstado = array_fill_keys(EventCompromiso::ESTADOS, 0);
@@ -86,15 +88,22 @@ class EventosCampana
 
         $verEventos = $this->veEventos();
         $realizadosN = (int) $eventosPorMunicipio->sum();
+        $total = [];
+        foreach (['asistentes', 'nuevos'] as $campo) {
+            [$visibles, $total[$campo]] = self::suprimir($porTerritorio, $campo, (int) ($totales->{$campo} ?? 0));
+            foreach ($visibles as $id => $v) {
+                $porTerritorio[$id][$campo] = $v;
+            }
+        }
 
         return [
             'hay_eventos' => $realizadosN + $proximos > 0,
             'realizados' => $realizadosN,
             'proximos' => $proximos,
-            'asistentes' => (int) ($totales->asistentes ?? 0),
-            'personas' => (int) ($totales->personas ?? 0),
-            'nuevos' => (int) ($totales->nuevos ?? 0),
-            'por_aprobar' => (int) ($totales->por_aprobar ?? 0),
+            'asistentes' => $total['asistentes'],
+            'personas' => TableroCampana::ocultar((int) ($totales->personas ?? 0)),
+            'nuevos' => $total['nuevos'],
+            'por_aprobar' => TableroCampana::ocultar((int) ($totales->por_aprobar ?? 0)),
             'compromisos' => $porEstado + ['total' => array_sum($porEstado)],
             'por_territorio' => $porTerritorio,
             'lista' => $verEventos ? $this->lista($c) : null,
@@ -103,6 +112,48 @@ class EventosCampana
             'k' => (int) config('campanas_electorales.tablero.k'),
             'nota' => self::NOTA,
         ];
+    }
+
+    // What may be shown of $campo: [id => int|null, total int|null]. Primary: 1 to k-1 hidden. Secondary, level by level
+    // (the comunas of each municipio under the municipio, then the municipios under the total): when exactly one cell of
+    // a level is hidden, the smallest visible non-zero one is hidden too; with none left to hide, the level's total is
+    // hidden instead. The comunas go first, so a municipio hidden there is a hidden cell of the municipios' level.
+    public static function suprimir(array $filas, string $campo, int $total): array
+    {
+        $exactos = array_map(fn ($f) => (int) $f[$campo], $filas);
+        $visibles = array_map(fn ($n) => TableroCampana::ocultar($n), $exactos);
+        $totalVisible = TableroCampana::ocultar($total);
+        $municipios = array_keys(array_filter($filas, fn ($f) => $f['municipio_id'] === $f['id']));
+
+        foreach ($municipios as $m) {
+            $comunas = array_keys(array_filter($filas, fn ($f) => $f['municipio_id'] === $m && $f['id'] !== $m));
+            if ($comunas !== []) {
+                $padre = $visibles[$m];
+                self::nivel($visibles, $exactos, $comunas, $padre);
+                $visibles[$m] = $padre;
+            }
+        }
+        // Comunas whose municipio has no row of its own (not expected): their own level under the total.
+        $sueltas = array_keys(array_filter($filas, fn ($f) => $f['municipio_id'] !== $f['id'] && ! isset($filas[$f['municipio_id']])));
+        self::nivel($visibles, $exactos, [...$municipios, ...$sueltas], $totalVisible);
+
+        return [$visibles, $totalVisible];
+    }
+
+    private static function nivel(array &$visibles, array $exactos, array $ids, ?int &$padre): void
+    {
+        $ocultas = array_filter($ids, fn ($id) => $visibles[$id] === null && $exactos[$id] > 0);
+        if (count($ocultas) !== 1) {
+            return;
+        }
+        $candidatas = array_filter($ids, fn ($id) => $visibles[$id] !== null && $exactos[$id] > 0);
+        if ($candidatas === []) {
+            $padre = null;
+
+            return;
+        }
+        usort($candidatas, fn ($a, $b) => $exactos[$a] <=> $exactos[$b] ?: strcmp($a, $b));
+        $visibles[$candidatas[0]] = null;
     }
 
     // The associated events the user sees: own group of the campaign, not deleted, not cancelled, in their territory.
