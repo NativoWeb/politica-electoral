@@ -31,7 +31,10 @@ class CampanaTableroController extends Controller
 
     private const ESTADOS = ['ok' => 'Con meta', 'sin_meta' => 'Sin meta', 'insuficiente' => 'Pocas fichas con comuna'];
 
-    private const FUENTE = 'Fuente: fichas activas del grupo político registradas en la plataforma, metas y confirmaciones de la campaña. Cifras de 1 a 4 se muestran como «menos de 5».';
+    private const FUENTE = 'Fuente: fichas activas del grupo político registradas en la plataforma, metas y confirmaciones de la campaña.';
+
+    // Only the weeks of the evolution hide small counts; territories and totals are exact.
+    private const NOTA_SEMANAS = 'Las semanas con 1 a 4 confirmados se muestran como «menos de 5».';
 
     public function __construct(
         private readonly TableroCampana $tablero,
@@ -271,7 +274,7 @@ class CampanaTableroController extends Controller
             }
             $writer->addRow(Row::fromValues([]));
             $writer->addRow(Row::fromValues([$e['vigentes_texto']]));
-            $writer->addRow(Row::fromValues([self::FUENTE]));
+            $writer->addRow(Row::fromValues([self::FUENTE.' '.self::NOTA_SEMANAS]));
             $writer->close();
         }, 200, [
             'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',

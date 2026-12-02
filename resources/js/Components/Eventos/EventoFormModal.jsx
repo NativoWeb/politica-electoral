@@ -315,9 +315,16 @@ function FiguresField({ value, onChange, errors }) {
 }
 
 // The electoral campaigns the event is for (optional). Only the active campaigns of the group can be added; an archived
-// one already linked stays listed so it is kept or removed. Associating never confirms the attendees.
+// one already linked stays listed so it is kept or removed. A ticked one that left the list while the form was open
+// (archived meanwhile: the save comes back with a 422 and new props) also stays, marked, so it can be unticked.
+// Associating never confirms the attendees.
 function CampanasField({ opciones, actuales, value, onChange, error }) {
-    const lista = [...opciones, ...actuales.filter(a => !opciones.some(o => o.id === a.id))];
+    const vistas = useRef(new Map());
+    [...actuales, ...opciones].forEach(c => vistas.current.set(c.id, c));
+    const conocidas = [...opciones, ...actuales.filter(a => !opciones.some(o => o.id === a.id))];
+    const fuera = value.filter(id => !conocidas.some(c => c.id === id))
+        .map(id => ({ ...(vistas.current.get(id) ?? { id, nombre: 'Campaña que ya no está disponible' }), activa: false }));
+    const lista = [...conocidas, ...fuera];
 
     function toggle(id) {
         onChange(value.includes(id) ? value.filter(v => v !== id) : [...value, id]);

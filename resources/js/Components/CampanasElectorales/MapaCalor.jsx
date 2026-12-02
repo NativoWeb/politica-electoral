@@ -248,7 +248,7 @@ export default function MapaCalor({ tablero, medida, onMedida, municipioComunas 
                 </div>
                 <div className="space-y-2">
                     {estado.data && <Leyenda secciones={leyenda} fuera={fuera} />}
-                    <p className="text-[13px] text-ink-soft">Toca un territorio para ver sus datos al lado del mapa.</p>
+                    <p className="text-[13px] text-ink-soft"><span className="lg:hidden">Toca un territorio para ver sus datos debajo del mapa.</span><span className="hidden lg:inline">Toca un territorio para ver sus datos al lado del mapa.</span></p>
                 </div>
             </div>
 

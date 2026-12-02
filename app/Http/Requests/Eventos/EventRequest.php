@@ -48,7 +48,8 @@ class EventRequest extends FormRequest
 
         // The electoral campaigns (fase D): absent = no change, [] = none. Without the module the key is ignored.
         $campanas = app(SyncElectoralCampaigns::class)->enabled() ? [
-            SyncElectoralCampaigns::FIELD => ['sometimes', 'array', 'max:20'],
+            // bail: a text instead of a list gets one message, not also «máximo 20» measured on its length.
+            SyncElectoralCampaigns::FIELD => ['sometimes', 'bail', 'array', 'max:20'],
             SyncElectoralCampaigns::FIELD.'.*' => ['required', 'uuid', 'distinct'],
         ] : [];
 

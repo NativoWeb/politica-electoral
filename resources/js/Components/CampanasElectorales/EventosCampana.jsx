@@ -1,12 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { Link } from '@inertiajs/react';
-import { apiFetch } from '@/lib/api';
 import { numero } from '@/lib/campanas';
+import useEventosCampana, { mensajeErrorEventos } from '@/lib/useEventosCampana';
 import { formatShortDate } from '@/lib/eventos';
 import { AvisoError, Boton, Girando, tarjetaCls, tituloSeccionCls } from '@/Components/CampanasElectorales/ui';
 
-// «Eventos» section of the campaign board (fase D), ready to mount: it loads GET /campanas-electorales/{id}/tablero/eventos
-// on its own. Nothing is shown when the campaign has no associated events. Figures of people (totals, by territory and
+// «Eventos» section of the campaign board (fase D): it reads GET /campanas-electorales/{id}/tablero/eventos, the answer
+// the board already loaded (prop eventos, from useEventosCampana) or else its own request. Nothing is shown when the campaign has no associated events. Figures of people (totals, by territory and
 // the comunas) only arrive for who sees Eventos (desglose_personas), exact; anybody else gets only events and
 // compromisos, and a short note. The list and its links also need Eventos.
 
@@ -19,13 +19,7 @@ const ESTADOS_COMPROMISO = [
 
 export const SIN_PERMISO_EVENTOS = 'Las cifras de asistentes las ve quien maneja Eventos.';
 
-export function mensajeError(status) {
-    if (status === 403) return 'No tienes permiso para ver las estadísticas de eventos de esta campaña.';
-    if (status === 404) return 'La campaña no existe o no está en tu grupo político ni en tu territorio.';
-    if (status === 0) return 'No hay conexión con el servidor. Intenta de nuevo.';
-
-    return 'No se pudieron cargar los eventos de la campaña. Intenta de nuevo.';
-}
+export const mensajeError = mensajeErrorEventos;
 
 // Municipios first by attendees, each followed by its comunas.
 export function filasTerritorio(porTerritorio = {}) {
@@ -52,25 +46,10 @@ function Cifra({ etiqueta, valor, detalle }) {
     );
 }
 
-export default function EventosCampana({ campanaId }) {
-    const [estado, setEstado] = useState({ cargando: true, error: null, datos: null });
-
-    const cargar = useCallback(async () => {
-        setEstado(e => ({ ...e, cargando: true, error: null }));
-        try {
-            const res = await apiFetch(`/campanas-electorales/${campanaId}/tablero/eventos`);
-            const body = await res.json().catch(() => null);
-            if (!res.ok || !body?.success) {
-                setEstado({ cargando: false, error: mensajeError(res.status), datos: null });
-                return;
-            }
-            setEstado({ cargando: false, error: null, datos: body.data });
-        } catch {
-            setEstado({ cargando: false, error: mensajeError(0), datos: null });
-        }
-    }, [campanaId]);
-
-    useEffect(() => { cargar(); }, [cargar]);
+export default function EventosCampana({ campanaId, eventos = null }) {
+    const propio = useEventosCampana(eventos ? null : campanaId);
+    const estado = eventos ?? propio;
+    const { cargar } = estado;
 
     const d = estado.datos;
     const filas = useMemo(() => filasTerritorio(d?.por_territorio), [d]);
@@ -142,7 +121,7 @@ export default function EventosCampana({ campanaId }) {
                                     <Link href={`/eventos/${e.id}`} className="font-semibold text-primary underline underline-offset-2">{e.nombre}</Link>
                                     <span className="text-ink-soft">{[e.municipio, formatShortDate(e.fecha), e.realizado ? null : 'próximo'].filter(Boolean).map(v => ` · ${v}`).join('')}</span>
                                 </span>
-                                <span className="tabular-nums text-ink-soft">{numero(e.asistentes)} asistentes</span>
+                                <span className="tabular-nums text-ink-soft">{numero(e.asistentes)} {e.asistentes === 1 ? 'asistente' : 'asistentes'}</span>
                             </li>
                         ))}
                     </ul>

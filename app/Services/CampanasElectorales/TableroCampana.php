@@ -253,7 +253,7 @@ class TableroCampana
             }
             unset($t);
         }
-        $referencia = $this->referencia($c, $filas, $avance, $metas);
+        $referencia = $this->referencia($c, $filas, $avance, [$metas, $desdeComunas]);
         foreach ($territorios as &$t) {
             $r = $referencia['unidades'][$t['id']] ?? null;
             $t['referencia'] = $r;
@@ -407,13 +407,13 @@ class TableroCampana
     }
 
     // The principal reference against every visible territory, or nothing when the campaign has none.
-    private function referencia(ElectoralCampaign $c, array $filas, array $avance, array $metas): array
+    private function referencia(ElectoralCampaign $c, array $filas, array $avance, array $metasEfectivas): array
     {
         $ref = $this->principal($c);
         if ($ref === null) {
             return ['cabecera' => null, 'unidades' => []];
         }
-        $r = $this->comparativo->calcular($c, $ref, $filas, $avance, $metas);
+        $r = $this->comparativo->calcular($c, $ref, $filas, $avance, $metasEfectivas);
 
         return ['cabecera' => ReferenciasService::cabecera($ref) + ['tarjetas' => $r['tarjetas']], 'unidades' => $r['unidades']];
     }

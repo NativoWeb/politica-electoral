@@ -660,6 +660,8 @@ export const porcentaje = (pct) => (pct === null || pct === undefined ? '' : `${
 // One decimal, like the server's sentences: 0.0869 → «8,7 %», 0.2 → «20 %», null → «—».
 export function porcentaje1(pct) {
     if (pct === null || pct === undefined || Number.isNaN(Number(pct))) return '—';
+    // Something below 0,05 % would round to «0 %»: it is said as «menos de 0,1 %».
+    if (Number(pct) > 0 && Number(pct) * 100 < 0.05) return 'menos de 0,1 %';
     return `${(Number(pct) * 100).toLocaleString('es-CO', { minimumFractionDigits: 0, maximumFractionDigits: 1 })} %`;
 }
 

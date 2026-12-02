@@ -16,6 +16,8 @@ import DetalleTerritorio, { PanelVacio } from '@/Components/CampanasElectorales/
 import PersonasTerritorio from '@/Components/CampanasElectorales/PersonasTerritorio';
 import FichaPersona from '@/Components/Reportes/FichaPersona';
 import { apiFetch, showGlobalToast } from '@/lib/api';
+import { comportamientoScroll } from '@/lib/accesibilidad';
+import useEventosCampana, { textoEventosTerritorio } from '@/lib/useEventosCampana';
 import {
     BASE, TEXTO_RANKING, TEXTO_SIN_METAS, aplicarConfirmacion, estadoPersonasDe, etiquetaTramo, horaDe, mensajeTablero, normalizarTablero,
     numero, porcentaje1, queryPersonas, sinMetas, territorioElegidoDe, urlExportarTablero, verTablero,
@@ -57,7 +59,7 @@ function TarjetaReferencia({ referencia }) {
                             t.habilitados !== null && `Habilitados ${numero(t.habilitados)}`,
                             t.pctHombres !== null && `H ${porcentaje1(t.pctHombres)} · M ${porcentaje1(t.pctMujeres)}`,
                             t.participacion !== null && `participación ${porcentaje1(t.participacion)}`,
-                            t.meta !== null && `la meta es el ${porcentaje1(t.metaPctVotaron)} de los que votaron`,
+                            t.meta !== null && `la meta es ${/^\d/.test(porcentaje1(t.metaPctVotaron)) ? 'el ' : ''}${porcentaje1(t.metaPctVotaron)} de los que votaron`,
                         ].filter(Boolean).join(' · ')}
                     </p>
                 </>
@@ -124,7 +126,8 @@ export default function CampanaTablero(props) {
     const mapaRef = useRef(null);
     const pidiendo = useRef(false);
 
-    // New page props (the group selector reloaded the page): they replace what is on screen.
+    // New page props (the group selector reloaded the page): they replace what is on screen, events included.
+    const recargarEventosRef = useRef(null);
     const primeraVez = useRef(true);
     const ultimos = useRef(datosProps);
     ultimos.current = datosProps;
@@ -134,10 +137,15 @@ export default function CampanaTablero(props) {
         setTablero(normalizarTablero(ultimos.current));
         setMunicipioComunas(null);
         setElegidoId(null);
+        recargarEventosRef.current?.();
     }, [pTablero, pData, pTerritorios, pTotales, pCampana, pGenerado]);
 
     const { campana, territorios, porId, mapa, totales } = tablero;
     const id = campana.id;
+    // The events of the campaign (fase D), once for the section, the panel and the table.
+    const eventos = useEventosCampana(sinMetas(tablero) ? null : id);
+    const recargarEventos = eventos.cargar;
+    recargarEventosRef.current = recargarEventos;
     // Without a reference there is no «% de los que votaron» to paint.
     const medidaVista = medida === 'votaron' && !tablero.referencia ? 'indice' : medida;
 
@@ -151,13 +159,14 @@ export default function CampanaTablero(props) {
         setActualizando(false);
         if (res.ok) {
             setTablero(res.tablero);
+            recargarEventos();
             showGlobalToast('Tablero actualizado');
         } else {
             const texto = mensajeTablero(res, 'No pudimos actualizar el tablero. Intenta de nuevo.');
             setError(texto);
             showGlobalToast(texto, 'error');
         }
-    }, [id]);
+    }, [id, recargarEventos]);
 
     const hijosDe = useMemo(() => {
         const m = {};
@@ -183,7 +192,7 @@ export default function CampanaTablero(props) {
         setElegidoId(null);
         setPersonas(e => ({ ...e, ...SIN_FILTROS, t: null }));
         setMunicipioComunas({ id: municipio.id, nombre: municipio.nombre, codigo: municipio.codigo || mapa.conComunas.find(c => c.id === municipio.id)?.codigo });
-        setTimeout(() => mapaRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }), 0);
+        setTimeout(() => mapaRef.current?.scrollIntoView?.({ behavior: comportamientoScroll(), block: 'start' }), 0);
     }, [mapa.conComunas]);
 
     // The URL follows the people list and the panel without a request (reload and «Volver» land in the same place).
@@ -201,10 +210,18 @@ export default function CampanaTablero(props) {
         }
     }, []);
 
-    // From the ranking or the table the panel may be out of sight: bring it in (beside the map, or under it on a phone).
+    // The panel may be out of sight: bring it in. On a desktop it sits beside the map (only the ranking and the table
+    // need it); on a phone it is under the map and the legend, so every choice scrolls to it and focuses its title.
     const elegir = useCallback((unitId, desdeMapa = false) => {
         setElegidoId(unitId);
-        if (!desdeMapa) setTimeout(() => panelRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' }), 0);
+        const movil = typeof window !== 'undefined' && !!window.matchMedia?.('(max-width: 1023px)')?.matches;
+        if (desdeMapa && !movil) return;
+        setTimeout(() => {
+            const panel = panelRef.current;
+            if (!panel) return;
+            panel.scrollIntoView?.({ behavior: comportamientoScroll(), block: movil ? 'start' : 'nearest' });
+            if (movil) panel.querySelector('[data-panel="territorio"] h2')?.focus({ preventScroll: true });
+        }, 0);
     }, []);
 
     // Opened from the URL: a comuna shows the comunas of its municipio, and the row scrolls into view.
@@ -240,7 +257,7 @@ export default function CampanaTablero(props) {
             setMunicipioComunas(null);
         }
         abrirPersonas(t.id);
-        setTimeout(() => document.getElementById(`personas-${t.id}`)?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }), 50);
+        setTimeout(() => document.getElementById(`personas-${t.id}`)?.scrollIntoView?.({ behavior: comportamientoScroll(), block: 'start' }), 50);
     }, [porId, mapa.capa, municipioComunas, abrirPersonas]);
     const cambiarFiltros = useCallback((cambio) => setPersonas(e => ({ ...e, ...cambio })), []);
     const alConfirmar = useCallback((antes, despues, conteos) => setTablero(tb => aplicarConfirmacion(tb, antes, despues, conteos)), []);
@@ -341,6 +358,7 @@ export default function CampanaTablero(props) {
                                     tieneComunas={puedeVerComunas(elegido)}
                                     pocosRegistros={tablero.pocosRegistros}
                                     puedeVerPersonas={tablero.puedeVerPersonas}
+                                    lineaEventos={textoEventosTerritorio(eventos.datos, elegido)}
                                     onVerComunas={verComunas}
                                     onVerPersonas={verPersonasDe}
                                     onCerrar={() => setElegidoId(null)}
@@ -369,6 +387,7 @@ export default function CampanaTablero(props) {
                                 onElegir={elegir}
                                 accion={municipioComunas ? <Boton variante="secundario" onClick={() => { setMunicipioComunas(null); setPersonas(e => ({ ...e, ...SIN_FILTROS, t: null })); }}>← Volver a los municipios</Boton> : null}
                                 puedeVerPersonas={tablero.puedeVerPersonas}
+                                eventos={eventos.datos?.hay_eventos ? eventos.datos : null}
                                 abierto={personas.t}
                                 onAbrir={abrirPersonas}
                                 renderPersonas={renderPersonas}
@@ -377,7 +396,7 @@ export default function CampanaTablero(props) {
 
                         <div className="lg:col-span-12"><GraficoSemanal evolucion={tablero.evolucion} fechaEleccion={campana.fecha} /></div>
                         {/* Events linked to this campaign (Eventos form); it renders nothing while there are none. */}
-                        <div className="lg:col-span-12 empty:hidden"><EventosCampana campanaId={id} /></div>
+                        <div className="lg:col-span-12 empty:hidden"><EventosCampana campanaId={id} eventos={eventos} /></div>
                     </div>
                 )}
 

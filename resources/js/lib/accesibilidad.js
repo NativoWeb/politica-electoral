@@ -66,6 +66,14 @@ export function animacionesReducidas(prefs) {
     return prefs.reducirAnimaciones ?? sistemaReduceAnimaciones();
 }
 
+// The scroll behaviour that respects the user's choice in the accessibility menu, or else the system setting.
+export function comportamientoScroll(raiz = typeof document === 'undefined' ? null : document.documentElement) {
+    const elegido = raiz?.getAttribute?.('data-a11y-animaciones');
+    if (elegido === 'reducidas') return 'auto';
+    if (elegido === 'normales') return 'smooth';
+    return sistemaReduceAnimaciones() ? 'auto' : 'smooth';
+}
+
 export function aplicarPreferencias(prefs, raiz = document.documentElement) {
     const p = normalizar(prefs);
     const poner = (nombre, valor) => (valor === null ? raiz.removeAttribute(nombre) : raiz.setAttribute(nombre, valor));

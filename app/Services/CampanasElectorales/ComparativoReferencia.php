@@ -21,13 +21,13 @@ class ComparativoReferencia
     /**
      * @param  array<int, array<string, mixed>>  $filas  the visible rows (TerritorioCampana::filas + territory filter)
      * @param  array|null  $avance  AvanceCampana::calcular of the same rows, when the caller already has it
-     * @param  array|null  $metas  TableroCampana::metasEfectivas()[0] of the same rows, when the caller already has it
+     * @param  array|null  $metasEfectivas  TableroCampana::metasEfectivas() of the same rows ([metas, desdeComunas]), when the caller already has it
      * @return array{unidades: array<string, array<string, mixed>>, tarjetas: array<string, mixed>}
      */
-    public function calcular(ElectoralCampaign $c, ElectoralCampaignReference $ref, array $filas, ?array $avance = null, ?array $metas = null): array
+    public function calcular(ElectoralCampaign $c, ElectoralCampaignReference $ref, array $filas, ?array $avance = null, ?array $metasEfectivas = null): array
     {
         $avance ??= $this->avance->calcular($c, $filas);
-        $metas ??= TableroCampana::metasEfectivas($c, $filas, $c->goals()->get()->keyBy('geographic_unit_id'))[0];
+        [$metas, $desdeComunas] = $metasEfectivas ?? TableroCampana::metasEfectivas($c, $filas, $c->goals()->get()->keyBy('geographic_unit_id'));
         $efectivas = $this->efectivas($c, $ref, $filas);
 
         $hijas = TableroCampana::hijasDe($filas);
@@ -39,6 +39,11 @@ class ComparativoReferencia
             $votantes = (int) $u['votantes'];
             $lideres = (int) $u['lideres'];
             $meta = $metas[$f['id']]['votantes'][0] ?? null;
+            // A municipio whose goal adds up its comunas' goals: only the fichas of those comunas count against it,
+            // like registrados_con_meta of the board. «Tenemos» and «% de los que votaron» keep every ficha.
+            $conMeta = isset($desdeComunas[$f['id']])
+                ? array_sum(array_map(fn ($id) => (int) $tenemos($id)['votantes'], array_filter($hijas[$f['id']], fn ($id) => ($metas[$id]['votantes'][0] ?? null) !== null)))
+                : $votantes;
             $nombre = $f['nombre'];
             // A municipio whose figures add up only some of its comunas is compared with those comunas alone.
             $con = $e['calculado'] && $e['suma']['nivel'] === 'comunas'
@@ -49,10 +54,11 @@ class ComparativoReferencia
                 $lideres = array_sum(array_map(fn ($id) => (int) $tenemos($id)['lideres'], $con));
                 $metasHijas = array_map(fn ($id) => $metas[$id]['votantes'][0] ?? null, $con);
                 $meta = $con !== [] && ! in_array(null, $metasHijas, true) ? array_sum($metasHijas) : null;
+                $conMeta = $votantes;
                 $nombre .= ' (comunas con dato: '.count($con).' de '.$e['suma']['de'].')';
                 $e['parcial'] = true;
             }
-            $unidades[$f['id']] = $e + ['parcial' => false, 'comparativo' => self::comparar($nombre, $e['valores'], $votantes, $lideres, $meta, $e['pares'])];
+            $unidades[$f['id']] = $e + ['parcial' => false, 'comparativo' => self::comparar($nombre, $e['valores'], $votantes, $lideres, $meta, $e['pares'], $conMeta)];
         }
 
         return ['unidades' => $unidades, 'tarjetas' => $this->tarjetas($filas, $unidades)];
@@ -139,22 +145,26 @@ class ComparativoReferencia
 
     /**
      * One territory against the reference. Ratios with a null or 0 denominator are null (the screen says «—»).
+     * $votantesConMeta: the fichas that count against the goal (those of the comunas with a goal when the goal adds them
+     * up); every ficha when null.
      *
      * @return array<string, mixed>
      */
-    public static function comparar(string $nombre, ?array $v, int $votantes, int $lideres, ?int $meta, ?array $pares = null): array
+    public static function comparar(string $nombre, ?array $v, int $votantes, int $lideres, ?int $meta, ?array $pares = null, ?int $votantesConMeta = null): array
     {
         $votaron = $v['votaron'] ?? null;
         $habilitados = $v['habilitados'] ?? null;
+        $votantesConMeta ??= $votantes;
         $out = [
             'votaron' => $votaron,
             'habilitados' => $habilitados,
             'votantes' => $votantes,
+            'votantes_con_meta' => $votantesConMeta,
             'lideres' => $lideres,
             'meta' => $meta,
             'pct_votaron' => self::razon($votantes, $votaron),
             'meta_pct_votaron' => $meta === null ? null : self::razon($meta, $votaron),
-            'avance' => $meta === null ? null : self::razon($votantes, $meta),
+            'avance' => $meta === null ? null : self::razon($votantesConMeta, $meta),
             'participacion' => $pares === null ? null : self::razon($pares['votaron'], $pares['habilitados']),
         ];
         $out['frase'] = self::frase($nombre, $out);
@@ -171,26 +181,45 @@ class ComparativoReferencia
         $texto = "En {$nombre} votaron ".TerritorioCampana::miles($x['votaron']).'; tenemos '.TerritorioCampana::miles($x['votantes'])
             .($x['votantes'] === 1 ? ' votante' : ' votantes').' → '.self::porcentaje($x['pct_votaron']);
         if ($x['meta'] !== null) {
-            $texto .= '; la meta es '.TerritorioCampana::miles($x['meta']).' → vamos en '.self::porcentaje($x['avance']);
+            $texto .= '; la meta es '.TerritorioCampana::miles($x['meta']).' → vamos en '.self::porcentaje($x['avance'])
+                .self::cuentaConMeta($x, 'las comunas');
         }
 
         return $texto.'.';
     }
 
-    // 0.0869 → «8,7 %», 0.2 → «20 %», null → «—».
+    // « (cuenta 42 fichas de las comunas con meta)» when the goal is measured with only part of «tenemos».
+    private static function cuentaConMeta(array $x, string $donde): string
+    {
+        $conMeta = $x['votantes_con_meta'] ?? $x['votantes'];
+
+        return $conMeta === $x['votantes'] ? ''
+            : ' (cuenta '.TerritorioCampana::miles($conMeta).($conMeta === 1 ? ' ficha' : ' fichas')." de {$donde} con meta)";
+    }
+
+    // 0.0869 → «8,7 %», 0.2 → «20 %», 0.0003 → «menos de 0,1 %» (never «0 %» when there is something), null → «—».
     public static function porcentaje(?float $razon): string
     {
         if ($razon === null) {
             return '—';
+        }
+        if ($razon > 0 && $razon * 100 < 0.05) {
+            return 'menos de 0,1 %';
         }
         $s = number_format($razon * 100, 1, ',', '.');
 
         return (str_ends_with($s, ',0') ? substr($s, 0, -2) : $s).' %';
     }
 
+    // Four decimals; a positive ratio too small for them keeps its own value instead of becoming 0.
     public static function razon(?int $a, ?int $b): ?float
     {
-        return $a === null || $b === null || $b === 0 ? null : round($a / $b, 4);
+        if ($a === null || $b === null || $b === 0) {
+            return null;
+        }
+        $r = round($a / $b, 4);
+
+        return $r === 0.0 && $a !== 0 ? $a / $b : $r;
     }
 
     /**
@@ -218,7 +247,7 @@ class ComparativoReferencia
         $lideres = array_sum(array_map(fn ($f) => $unidades[$f['id']]['comparativo']['lideres'], $conVotaron));
         $meta = $conMeta ? array_sum(array_map(fn ($f) => $unidades[$f['id']]['comparativo']['meta'], $conMeta)) : null;
         $votaronConMeta = $conMeta ? $sum($conMeta, 'votaron') : null;
-        $votantesConMeta = array_sum(array_map(fn ($f) => $unidades[$f['id']]['comparativo']['votantes'], $conMeta));
+        $votantesConMeta = array_sum(array_map(fn ($f) => $unidades[$f['id']]['comparativo']['votantes_con_meta'], $conMeta));
         $hombres = $conHm ? $sum($conHm, 'hombres') : null;
         $mujeres = $conHm ? $sum($conHm, 'mujeres') : null;
 
@@ -239,6 +268,7 @@ class ComparativoReferencia
             'lideres' => $lideres,
             'pct_votaron' => self::razon($votantes, $votaron),
             'meta' => $meta,
+            'votantes_con_meta' => $votantesConMeta,
             'meta_pct_votaron' => self::razon($meta, $votaronConMeta),
             'avance' => self::razon($votantesConMeta, $meta),
         ];
@@ -247,7 +277,7 @@ class ComparativoReferencia
             : null;
         $out['frase'] = $votaron === null ? null
             : 'Votaron '.TerritorioCampana::miles($votaron).' · tenemos '.TerritorioCampana::miles($votantes).' → '.self::porcentaje($out['pct_votaron'])
-                .($meta === null ? '' : ' · meta '.TerritorioCampana::miles($meta).' → '.self::porcentaje($out['avance']));
+                .($meta === null ? '' : ' · meta '.TerritorioCampana::miles($meta).' → '.self::porcentaje($out['avance']).self::cuentaConMeta($out, 'los territorios'));
 
         return $out;
     }

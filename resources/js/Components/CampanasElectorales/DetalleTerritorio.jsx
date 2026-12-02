@@ -72,7 +72,7 @@ export function PanelVacio() {
 // territory replaces it; «Cerrar» empties it.
 export default function DetalleTerritorio({
     campanaId, territorio, referencia = null, tieneComunas = false, pocosRegistros = MINIMO_EVOLUCION, puedeVerPersonas = false,
-    onVerComunas, onVerPersonas, onCerrar,
+    lineaEventos = null, onVerComunas, onVerPersonas, onCerrar,
 }) {
     const id = useId();
     const t = territorio;
@@ -87,7 +87,7 @@ export default function DetalleTerritorio({
             <div className="px-4 pt-3 pb-3 border-b border-line flex items-start gap-2">
                 <div className="flex-1 min-w-0">
                     <p className="text-xs font-semibold uppercase tracking-wider text-ink-soft">{tipo}</p>
-                    <h2 id={`${id}-t`} className="font-heading text-lg font-bold text-ink break-words">{t.nombre}</h2>
+                    <h2 id={`${id}-t`} tabIndex={-1} className="font-heading text-lg font-bold text-ink break-words scroll-mt-4 focus:outline-none">{t.nombre}</h2>
                 </div>
                 <button type="button" onClick={onCerrar} aria-label="Cerrar el detalle" className={`flex-shrink-0 w-11 h-11 sm:w-9 sm:h-9 inline-flex items-center justify-center rounded-md text-ink hover:bg-bg ${focoCls}`}>
                     <IconoX className="w-5 h-5" />
@@ -120,6 +120,7 @@ export default function DetalleTerritorio({
                         {t.confirmados.lideres > 0 && <span className="text-ink-soft"> · {numero(t.confirmados.lideres)} {t.confirmados.lideres === 1 ? 'líder' : 'líderes'}</span>}
                     </p>
                     <TextoPuesto porOrigen={t.porOrigen} texto={detalle.porPuestoTexto} />
+                    {lineaEventos && <p className="text-sm text-ink tabular-nums" data-linea="eventos">{lineaEventos}</p>}
                 </Bloque>
 
                 {referencia && (

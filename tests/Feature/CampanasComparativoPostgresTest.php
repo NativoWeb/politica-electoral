@@ -128,4 +128,43 @@ class CampanasComparativoPostgresTest extends TestCase
         $this->assertSame('comunas', $tablero['mapa']['capa']);
         $this->assertNotNull(collect($tablero['territorios'])->firstWhere('id', $comuna)['tramo']['densidad']);
     }
+
+    // QA 2026-12-02 BUG-01 on the real comunas: a goal in two comunas measures the reference progress with their fichas
+    // only, the same 70 % as the board's card; «tenemos» keeps every ficha.
+    public function test_bug01_a_goal_from_two_comunas_counts_only_their_fichas(): void
+    {
+        $comunas = DB::table('geographic_units')->where('parent_id', $this->bucaramanga)->where('type', 'comuna')->orderBy('official_code')->limit(3)->pluck('id')->all();
+        $this->assertCount(3, $comunas);
+        $id = $this->actingAs($this->user)->postJson('/campanas-electorales', ['name' => 'PG BUG-01 '.Str::random(4), 'cargo' => 'alcaldia',
+            'scope_level' => 'municipality', 'territorio_ids' => [$this->bucaramanga], 'election_year' => 2027])->assertCreated()->json('data.campana.id');
+        $fichas = fn (int $n, ?string $comuna) => DB::statement("INSERT INTO lideres (id, nombre, municipio, tipo, campaign_id, geographic_unit_id, comuna_id, is_active, fallecido, es_lider, created_at, updated_at)
+            SELECT uuid_generate_v4(), 'PG BUG01 '||g, 'Bucaramanga', 'votante', ?, ?, ?, true, false, false, now(), now() FROM generate_series(1, ?) AS g",
+            [Campaign::DEFAULT_ID, $this->bucaramanga, $comuna, $n]);
+        $antes = $this->actingAs($this->user)->getJson("/campanas-electorales/{$id}/tablero?actualizar=1")->assertOk()->json('data');
+        $base = collect($antes['territorios'])->firstWhere('id', $this->bucaramanga)['fichas'];
+        $baseComunas = array_map(fn ($c) => collect($antes['territorios'])->firstWhere('id', $c)['fichas'], $comunas);
+        $fichas(30, $comunas[0]);
+        $fichas(12, $comunas[1]);
+        $fichas(5, $comunas[2]);
+        $fichas(16, null);
+        $this->actingAs($this->user)->putJson("/campanas-electorales/{$id}/metas", ['metas' => [
+            ['geographic_unit_id' => $comunas[0], 'votantes_meta' => 40 + $baseComunas[0]], ['geographic_unit_id' => $comunas[1], 'votantes_meta' => 20 + $baseComunas[1]],
+        ]])->assertOk();
+        $ref = $this->actingAs($this->user)->postJson("/campanas-electorales/{$id}/referencias", ['nombre' => 'Alcaldía 2023', 'anio' => 2023])
+            ->assertCreated()->json('data.referencia.id');
+        $this->actingAs($this->user)->putJson("/campanas-electorales/{$id}/referencias/{$ref}/datos", ['datos' => [
+            ['geographic_unit_id' => $this->bucaramanga, 'votaron' => 100000],
+        ]])->assertOk();
+
+        $d = $this->actingAs($this->user)->getJson("/campanas-electorales/{$id}/tablero?actualizar=1")->assertOk()->json('data');
+        $bga = collect($d['territorios'])->firstWhere('id', $this->bucaramanga);
+        $conMeta = 42 + $baseComunas[0] + $baseComunas[1];
+        $this->assertSame($conMeta, $bga['votantes']['registrados']);
+        $cmp = $bga['referencia']['comparativo'];
+        $this->assertSame([$base + 63, $conMeta], [$cmp['votantes'], $cmp['votantes_con_meta']]);
+        $this->assertSame($bga['votantes']['pct'], $cmp['avance'], 'The reference progress is the board card progress');
+        $this->assertSame($cmp['avance'], $d['referencia']['tarjetas']['avance']);
+        $detalle = $this->actingAs($this->user)->getJson("/campanas-electorales/{$id}")->assertOk()->json('data.referencia');
+        $this->assertSame($cmp, $detalle['unidades'][$this->bucaramanga]['comparativo']);
+    }
 }

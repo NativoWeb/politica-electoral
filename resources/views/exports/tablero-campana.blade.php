@@ -90,7 +90,8 @@
             @if($ref['tarjetas']['nota']) · {{ $ref['tarjetas']['nota'] }}@endif
             · Habilitados {{ $n($ref['tarjetas']['habilitados']) }} · Votaron {{ $n($ref['tarjetas']['votaron']) }}
             (participación {{ $p1($ref['tarjetas']['participacion']) }})
-            @if($ref['tarjetas']['frase']) <br>{{ $ref['tarjetas']['frase'] }}@endif
+            {{-- Helvetica has no «→» (dompdf prints «?»): the PDF says it with a colon. --}}
+            @if($ref['tarjetas']['frase']) <br>{{ str_replace(' → ', ': ', $ref['tarjetas']['frase']) }}@endif
         </div>
     @endif
 

@@ -2,6 +2,7 @@ import { Fragment, useEffect, useMemo, useState } from 'react';
 import { Boton, Chip, IconoChevron, Muestra, focoCls, tituloSeccionCls } from '@/Components/CampanasElectorales/ui';
 import { ORDENES, colorDe, cuantos, numero, ordenarTerritorios, pinturaDe, porcentaje, textoEstado } from '@/lib/campanas';
 import { useEsMovil } from '@/lib/useMediaQuery';
+import { eventosDeTerritorio } from '@/lib/useEventosCampana';
 
 // Long lists (87 municipios) start with the first rows in the chosen order; one tap shows them all.
 const FILAS_INICIALES = 20;
@@ -43,7 +44,15 @@ export function BotonPersonas({ t, abierto, onAbrir, className = '' }) {
     );
 }
 
-function Tarjeta({ t, onElegir, personas }) {
+// Events are registered by municipio: a comuna shows its compromisos instead (no people figures here).
+export const celdaEventos = (eventos, t) => {
+    const n = eventosDeTerritorio(eventos, t);
+    if (n !== null) return numero(n);
+    const c = eventos?.por_territorio?.[t.id]?.compromisos ?? 0;
+    return c > 0 ? `${numero(c)} ${c === 1 ? 'compromiso' : 'compromisos'}` : '—';
+};
+
+function Tarjeta({ t, onElegir, personas, eventos }) {
     return (
         <li className="bg-panel border border-line rounded-lg p-3">
             <NombreBoton t={t} onElegir={onElegir} />
@@ -54,6 +63,7 @@ function Tarjeta({ t, onElegir, personas }) {
                 <dt className="text-ink-soft">Confirmados</dt><dd className="text-right">{numero(t.confirmados.total)}</dd>
                 <dt className="text-ink-soft">Índice</dt><dd className="text-right font-semibold">{t.indice === null ? '—' : `${numero(t.indice)} de 100`}</dd>
                 <dt className="text-ink-soft">Estado</dt><dd className="text-right">{textoEstado(t)}</dd>
+                {eventos && <><dt className="text-ink-soft">Eventos realizados</dt><dd className="text-right">{celdaEventos(eventos, t)}</dd></>}
             </dl>
             {personas}
         </li>
@@ -61,7 +71,9 @@ function Tarjeta({ t, onElegir, personas }) {
 }
 
 // abierto / onAbrir / renderPersonas: the row whose people are shown below it (only with puedeVerPersonas).
-export default function TablaTerritorios({ territorios, titulo = 'Todos los territorios', onElegir, accion = null, puedeVerPersonas = false, abierto = null, onAbrir, renderPersonas }) {
+// eventos: the answer of useEventosCampana when the campaign has events; adds the «Eventos» column (events realised,
+// never people).
+export default function TablaTerritorios({ territorios, titulo = 'Todos los territorios', onElegir, accion = null, puedeVerPersonas = false, eventos = null, abierto = null, onAbrir, renderPersonas }) {
     const [orden, setOrden] = useState('falta');
     const [verTodos, setVerTodos] = useState(false);
     const movil = useEsMovil();
@@ -94,7 +106,7 @@ export default function TablaTerritorios({ territorios, titulo = 'Todos los terr
             {filas.length === 0 && <p className="mt-3 text-sm text-ink-soft">No hay territorios para mostrar.</p>}
 
             {filas.length > 0 && movil && (
-                <ul aria-label={titulo} className="mt-3 space-y-2">{filas.map(t => <Tarjeta key={t.id} t={t} onElegir={onElegir} personas={personasDe(t)} />)}</ul>
+                <ul aria-label={titulo} className="mt-3 space-y-2">{filas.map(t => <Tarjeta key={t.id} t={t} onElegir={onElegir} personas={personasDe(t)} eventos={eventos} />)}</ul>
             )}
 
             {filas.length > 0 && !movil && (
@@ -111,7 +123,8 @@ export default function TablaTerritorios({ territorios, titulo = 'Todos los terr
                                 <th scope="col" className="py-3 pr-4 text-right">Faltan</th>
                                 <th scope="col" className="py-3 pr-4 text-right">Confirmados</th>
                                 <th scope="col" className="py-3 pr-4 text-right">Índice</th>
-                                <th scope="col" className="py-3">Estado</th>
+                                <th scope="col" className="py-3 pr-4">Estado</th>
+                                {eventos && <th scope="col" className="py-3 pr-4 text-right" title="Eventos realizados asociados a la campaña en el municipio">Eventos</th>}
                                 {puedeVerPersonas && <th scope="col" className="py-3"><span className="sr-only">Personas</span></th>}
                             </tr>
                         </thead>
@@ -128,10 +141,11 @@ export default function TablaTerritorios({ territorios, titulo = 'Todos los terr
                                     <td className="py-2 pr-4 text-right">{numero(t.confirmados.total)}</td>
                                     <td className="py-2 pr-4 text-right font-semibold">{t.indice === null ? '—' : numero(t.indice)}</td>
                                     <td className="py-2 pr-4 text-ink-soft">{textoEstado(t)}</td>
+                                    {eventos && <td className="py-2 pr-4 text-right">{celdaEventos(eventos, t)}</td>}
                                     {puedeVerPersonas && <td className="py-0.5 text-right whitespace-nowrap"><BotonPersonas t={t} abierto={abierto === t.id} onAbrir={onAbrir} /></td>}
                                 </tr>
                                 {puedeVerPersonas && abierto === t.id && (
-                                    <tr className="border-b border-line"><td colSpan={10} className="pb-3">{renderPersonas(t)}</td></tr>
+                                    <tr className="border-b border-line"><td colSpan={eventos ? 11 : 10} className="pb-3">{renderPersonas(t)}</td></tr>
                                 )}
                                 </Fragment>
                             ))}

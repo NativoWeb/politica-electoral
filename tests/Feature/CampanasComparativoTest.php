@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Campaign;
 use App\Models\ElectoralCampaign;
 use App\Models\User;
+use App\Services\CampanasElectorales\ComparativoReferencia;
 use App\Services\CampanasElectorales\PuestosReferencia;
 use App\Services\CampanasElectorales\TableroCampana;
 use App\Services\Geo\PuestoNormalizer;
@@ -399,5 +400,149 @@ class CampanasComparativoTest extends TestCase
 
         $this->flag(false);
         $this->puestos($ref, $this->comuna1, $this->superadmin())->assertNotFound();
+    }
+
+    // ---------------------------------------------------------------- QA 2026-12-02
+
+    /** @return array<string, array<int, array<int, mixed>>> sheet => rows */
+    private function xlsx(?ElectoralCampaign $c = null): array
+    {
+        $res = $this->actingAs($this->user)->get('/campanas-electorales/'.($c ?? $this->bga)->id.'/tablero/exportar.xlsx')->assertOk();
+        $path = tempnam(sys_get_temp_dir(), 'cmp').'.xlsx';
+        file_put_contents($path, $res->streamedContent());
+        $reader = new Reader;
+        $reader->open($path);
+        $x = [];
+        foreach ($reader->getSheetIterator() as $sheet) {
+            foreach ($sheet->getRowIterator() as $row) {
+                $x[$sheet->getName()][] = $row->toArray();
+            }
+        }
+        $reader->close();
+        @unlink($path);
+
+        return $x;
+    }
+
+    // The text of the board's PDF: dompdf writes Helvetica as WinAnsi literals inside Flate streams.
+    private function textoPdf(?ElectoralCampaign $c = null): string
+    {
+        $pdf = $this->actingAs($this->user)->get('/campanas-electorales/'.($c ?? $this->bga)->id.'/tablero/exportar.pdf')->assertOk()->getContent();
+        $this->assertStringStartsWith('%PDF', $pdf);
+        preg_match_all('/stream\r?\n(.*?)\r?\nendstream/s', $pdf, $streams);
+        $texto = '';
+        foreach ($streams[1] as $s) {
+            $plano = @gzuncompress($s);
+            if ($plano === false) {
+                continue;
+            }
+            preg_match_all('/\[\((.*?)\)\]\s*TJ/s', $plano, $runs);
+            foreach ($runs[1] as $run) {
+                $texto .= stripcslashes($run);
+            }
+        }
+
+        return preg_replace('/\s+/u', ' ', mb_convert_encoding($texto, 'UTF-8', 'Windows-1252'));
+    }
+
+    // Goal in 2 comunas (40 + 20), fichas there (30 + 12), in a comuna without goal (5) and without comuna (16).
+    private function metaEnDosComunas(): void
+    {
+        $this->fichas(30, ['comuna_id' => $this->comuna1]);
+        $this->fichas(12, ['comuna_id' => $this->comuna2]);
+        $this->fichas(5, ['comuna_id' => $this->corregimiento1]);
+        $this->fichas(16);
+        $this->meta($this->comuna1, ['votantes_meta' => 40]);
+        $this->meta($this->comuna2, ['votantes_meta' => 20]);
+        $ref = $this->referencia();
+        $this->datos($ref, [['geographic_unit_id' => $this->bucaramanga, 'habilitados' => 20000, 'votaron' => 10000]]);
+    }
+
+    public function test_bug01_a_goal_from_some_comunas_counts_only_their_fichas_in_board_detalle_excel_and_pdf(): void
+    {
+        $this->metaEnDosComunas();
+
+        $d = $this->tablero();
+        $bga = collect($d['territorios'])->firstWhere('id', $this->bucaramanga);
+        $this->assertSame(['registrados' => 42, 'meta' => 60, 'pct' => 0.7], array_intersect_key($bga['votantes'], array_flip(['registrados', 'meta', 'pct'])));
+        $this->assertSame(16, $bga['sin_comuna']['votantes']);
+        $this->assertSame(5, $bga['otras_comunas']['votantes']);
+
+        // The reference: «tenemos» and «% de los que votaron» with all 63; the progress against the goal with the 42.
+        $cmp = $bga['referencia']['comparativo'];
+        $this->assertSame([63, 42, 60, 0.7, 0.0063], [$cmp['votantes'], $cmp['votantes_con_meta'], $cmp['meta'], $cmp['avance'], $cmp['pct_votaron']]);
+        $this->assertSame('En Bucaramanga votaron 10.000; tenemos 63 votantes → 0,6 %; la meta es 60 → vamos en 70 % (cuenta 42 fichas de las comunas con meta).', $cmp['frase']);
+        $t = $d['referencia']['tarjetas'];
+        $this->assertSame([63, 60, 42, 0.7], [$t['votantes'], $t['meta'], $t['votantes_con_meta'], $t['avance']]);
+        $this->assertSame('Votaron 10.000 · tenemos 63 → 0,6 % · meta 60 → 70 % (cuenta 42 fichas de los territorios con meta)', $t['frase']);
+        $this->assertSame(0.7, $bga['votantes']['pct'], 'The same 70 % as the main card');
+
+        $r = $this->detalle()['referencia'];
+        $this->assertSame($t, $r['tarjetas']);
+        $this->assertSame($cmp, $r['unidades'][$this->bucaramanga]['comparativo']);
+
+        $resumen = array_column(array_filter($this->xlsx()['Resumen'], fn ($f) => count($f) >= 2), 1, 0);
+        $this->assertEqualsWithDelta(0.7, $resumen['Avance contra la meta (territorios con votaron)'], 0.00001);
+        $this->assertSame(63, $resumen['Fichas en territorios con votaron']);
+        $this->assertEqualsWithDelta(0.7, $resumen['Avance votantes'], 0.00001);
+
+        $pdf = $this->textoPdf();
+        $this->assertStringContainsString('Votaron 10.000 · tenemos 63: 0,6 % · meta 60: 70 %', $pdf);
+        $this->assertStringNotContainsString('105 %', $pdf);
+    }
+
+    public function test_bug01_a_municipio_with_its_own_goal_still_counts_every_ficha(): void
+    {
+        $this->metaEnDosComunas();
+        $this->actingAs($this->user)->putJson("/campanas-electorales/{$this->bga->id}/metas", ['metas' => [
+            ['geographic_unit_id' => $this->comuna1, 'votantes_meta' => null], ['geographic_unit_id' => $this->comuna2, 'votantes_meta' => null],
+        ]])->assertOk();
+        $this->meta($this->bucaramanga, ['votantes_meta' => 90]);
+
+        $cmp = collect($this->tablero()['territorios'])->firstWhere('id', $this->bucaramanga)['referencia']['comparativo'];
+        $this->assertSame([63, 63, 90, 0.7], [$cmp['votantes'], $cmp['votantes_con_meta'], $cmp['meta'], $cmp['avance']]);
+        $this->assertStringEndsWith('la meta es 90 → vamos en 70 %.', $cmp['frase']);
+    }
+
+    public function test_bug02_the_pdf_has_no_question_mark_where_the_sentence_had_an_arrow(): void
+    {
+        $this->metaEnDosComunas();
+        $pdf = $this->textoPdf();
+
+        $this->assertStringContainsString('Referencia: Alcaldía 2023 (2023)', $pdf, 'The reader sees the PDF text');
+        $this->assertStringContainsString('tenemos 63: 0,6 %', $pdf);
+        $this->assertStringNotContainsString('?', $pdf);
+    }
+
+    public function test_bug05_a_share_above_zero_never_reads_zero(): void
+    {
+        $this->assertSame('menos de 0,1 %', ComparativoReferencia::porcentaje(0.0003));
+        $this->assertSame('menos de 0,1 %', ComparativoReferencia::porcentaje(ComparativoReferencia::razon(1, 250000)));
+        $this->assertGreaterThan(0, ComparativoReferencia::razon(1, 250000), 'A positive ratio is never rounded to 0');
+        $this->assertSame(0.0, ComparativoReferencia::razon(0, 250000));
+        $this->assertSame('0 %', ComparativoReferencia::porcentaje(0.0));
+        $this->assertSame('0,1 %', ComparativoReferencia::porcentaje(0.001));
+        $this->assertSame('8,7 %', ComparativoReferencia::porcentaje(0.087));
+
+        $this->fichas(6, ['comuna_id' => $this->comuna1]);
+        $ref = $this->referencia();
+        $this->datos($ref, [['geographic_unit_id' => $this->comuna1, 'votaron' => 23000]]);
+        $c1 = $this->detalle()['referencia']['unidades'][$this->comuna1]['comparativo'];
+        $this->assertSame('En Comuna 1 - Norte votaron 23.000; tenemos 6 votantes → menos de 0,1 %.', $c1['frase']);
+    }
+
+    public function test_bug07_the_excel_says_only_the_weeks_hide_small_counts(): void
+    {
+        $this->fichas(3, ['comuna_id' => $this->comuna1]);
+        $this->meta($this->comuna1, ['votantes_meta' => 10]);
+        $x = $this->xlsx();
+
+        $pie = fn (string $hoja) => implode(' ', array_map(fn ($f) => (string) ($f[0] ?? ''), array_slice($x[$hoja], -1)));
+        foreach (['Resumen', 'Territorios'] as $hoja) {
+            $this->assertStringNotContainsString('menos de 5', $pie($hoja), "{$hoja}: its figures are exact");
+        }
+        $this->assertStringContainsString('Las semanas con 1 a 4 confirmados se muestran como «menos de 5».', $pie('Evolución'));
+        $c1 = collect($x['Territorios'])->first(fn ($f) => ($f[1] ?? null) === 'Comuna 1 - Norte');
+        $this->assertSame(3, $c1[3], 'The row is exact, as the note now says');
     }
 }

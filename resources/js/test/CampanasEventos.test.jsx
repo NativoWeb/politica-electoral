@@ -78,6 +78,23 @@ describe('EventoFormModal: campañas electorales', () => {
         expect(spies.transform.mock.calls[0][0](spies.data).electoral_campaign_ids).toEqual(['c-alc']);
     });
 
+    it('BUG-04: a ticked campaign archived meanwhile (422, new props without it) stays marked as archived and can be unticked', () => {
+        const TEMP = { id: 'c-temp', nombre: 'Temporal', cargo: 'Concejo', anio: 2027, activa: true };
+        const nuevo = { ...EVENTO, campanas_electorales: [] };
+        const { rerender } = render(<EventoFormModal evento={nuevo} tipos={tipos} provincias={provincias} campanasElectorales={[ALC, TEMP]} onClose={() => {}} />);
+        fireEvent.click(screen.getByRole('checkbox', { name: /Temporal/ }));
+        rerender(<EventoFormModal evento={nuevo} tipos={tipos} provincias={provincias} campanasElectorales={[ALC]} onClose={() => {}} />);
+
+        const grupo = screen.getByRole('group', { name: 'Campañas electorales (opcional)' });
+        const temporal = within(grupo).getByRole('checkbox', { name: /Temporal/ });
+        expect(temporal.checked).toBe(true);
+        expect(temporal.closest('label').textContent).toBe('Temporal · Concejo · 2027 · archivada');
+        fireEvent.click(temporal);
+        expect(within(grupo).queryByRole('checkbox', { name: /Temporal/ })).toBeNull();
+        fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+        expect(spies.transform.mock.calls[0][0](spies.data).electoral_campaign_ids).toEqual([]);
+    });
+
     it('with no active campaign it says so', () => {
         render(<EventoFormModal tipos={tipos} provincias={provincias} campanasElectorales={[]} onClose={() => {}} />);
         expect(screen.getByText('Su grupo político no tiene campañas electorales activas.')).toBeTruthy();
@@ -128,6 +145,21 @@ describe('EventosCampana', () => {
         expect(within(filas[1]).getAllByRole('cell').map(c => c.textContent)).toEqual(['—', '—', '3', '0', '0']);
         expect(within(filas[2]).getAllByRole('cell').map(c => c.textContent)).toEqual(['1', '0', '2', '1', '1']);
         expect(screen.getByRole('link', { name: 'Encuentro Norte' }).getAttribute('href')).toBe('/eventos/ev1');
+        expect(screen.getByText('29 asistentes')).toBeTruthy();
+    });
+
+    it('BUG-09: one attendee is singular', async () => {
+        globalThis.fetch = vi.fn(() => json({ success: true, data: { ...DATOS, lista: [{ ...DATOS.lista[0], asistentes: 1 }] } }));
+        render(<EventosCampana campanaId="camp-1" />);
+        expect(await screen.findByText('1 asistente')).toBeTruthy();
+        expect(screen.queryByText('1 asistentes')).toBeNull();
+    });
+
+    it('with the answer the board already loaded it makes no request of its own', () => {
+        globalThis.fetch = vi.fn();
+        render(<EventosCampana campanaId="camp-1" eventos={{ cargando: false, error: null, datos: DATOS, cargar: () => {} }} />);
+        expect(screen.getByRole('heading', { name: 'Eventos' })).toBeTruthy();
+        expect(globalThis.fetch).not.toHaveBeenCalled();
     });
 
     it('without view.eventos: no figure of people, only activities and the note', async () => {

@@ -133,6 +133,17 @@ class CampanasEventosTest extends TestCase
         $this->assertSame([$this->alcaldia->id], $this->pivote());
     }
 
+    public function test_bug06_a_text_instead_of_a_list_gets_one_clear_message(): void
+    {
+        $res = $this->actingAs($this->editor)->putJson('/eventos/'.$this->evento->id, ['electoral_campaign_ids' => $this->alcaldia->id])
+            ->assertUnprocessable();
+        $this->assertSame(['El campo campañas electorales debe ser una lista.'], $res->json('errors.electoral_campaign_ids'));
+        $this->assertSame([], $this->pivote());
+
+        $this->asociar(array_map(fn () => (string) Str::uuid(), range(1, 21)))->assertUnprocessable()
+            ->assertJsonPath('errors.electoral_campaign_ids.0', 'Puede asociar como máximo 20 campañas electorales.');
+    }
+
     public function test_an_archived_campaign_cannot_be_added_but_an_existing_link_survives(): void
     {
         $this->asociar([$this->archivada->id])->assertUnprocessable()
@@ -367,6 +378,27 @@ class CampanasEventosTest extends TestCase
         $this->assertSame(6, $e['nuevos']);
         $this->assertSame(29, $e['por_territorio'][$this->bucaramanga]['asistentes']);
         $this->assertArrayNotHasKey($this->giron, $e['por_territorio']);
+    }
+
+    // BUG-08: what the board's panel and «Eventos» column read for each territory.
+    public function test_bug08_by_territory_the_board_gets_realised_events_and_compromisos_and_people_only_with_eventos(): void
+    {
+        $this->escenarioEventos();
+        $this->compromiso($this->evento, 'en_curso', $this->comuna1);
+
+        $sin = $this->estadisticas()->assertOk()->json('data')['por_territorio'];
+        $this->assertSame(1, $sin[$this->bucaramanga]['eventos'], 'Realised only: not the cancelled, deleted, future nor other group ones');
+        $this->assertSame(1, $sin[$this->bucaramanga]['compromisos']);
+        $this->assertSame(['eventos' => null, 'compromisos' => 1], array_intersect_key($sin[$this->comuna1], array_flip(['eventos', 'compromisos'])),
+            'A comuna has no events of its own, only its compromisos');
+        foreach ($sin as $f) {
+            $this->assertArrayNotHasKey('asistentes', $f, $f['nombre']);
+        }
+
+        $con = $this->estadisticas($this->eventUser(Campaign::DEFAULT_ID, ['view.campanas', 'view.eventos']))->assertOk()->json('data')['por_territorio'];
+        $this->assertSame(1, $con[$this->bucaramanga]['eventos']);
+        $this->assertSame(3, $con[$this->comuna1]['asistentes']);
+        $this->assertSame(1, $con[$this->comuna1]['compromisos']);
     }
 
     public function test_a_user_of_one_small_municipio_without_view_eventos_gets_no_people_figure(): void

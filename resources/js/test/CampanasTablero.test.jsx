@@ -41,14 +41,16 @@ vi.mock('recharts', () => {
     };
 });
 
+import { celdaEventos } from '@/Components/CampanasElectorales/TablaTerritorios';
 import Tablero from '@/Pages/CampanasElectorales/Tablero';
 import Lista from '@/Pages/CampanasElectorales/Lista';
 import Detalle from '@/Pages/CampanasElectorales/Detalle';
 import { limpiarCacheMapa } from '@/Components/CampanasElectorales/MapaCalor';
 import {
-    BORDES, COLORES_DENSIDAD, COLORES_TRAMO, COLORES_VOTARON, fechaCorta, leyendaDe, normalizarTablero, ordenarTerritorios, pinturaDe, textoFueraDeMeta, fichasDe,
+    BORDES, COLORES_DENSIDAD, COLORES_TRAMO, COLORES_VOTARON, fechaCorta, leyendaDe, normalizarTablero, ordenarTerritorios, pinturaDe, porcentaje1, textoFueraDeMeta, fichasDe,
     textoSemana, tramoDe,
 } from '@/lib/campanas';
+import { textoEventosTerritorio } from '@/lib/useEventosCampana';
 import {
     BGA, C01, GEO_COMUNAS_BGA, GEO_MUNICIPIOS, GIRON, IDS, LEBRIJA, PIEDE as PIEDE_BASE, campanaRaw, detalleTerritorio, tableroConReferencia, tableroData,
 } from './tableroFixtures';
@@ -639,5 +641,135 @@ describe('Fases A y R3 en el tablero', () => {
         expect(screen.getByText(/Toca una comuna o un municipio en el mapa/)).toBeInTheDocument();
         await waitFor(() => expect(window.location.search).toBe(''));
         window.history.replaceState(null, '', '/');
+    });
+});
+
+describe('Correcciones del QA (2026-12-02)', () => {
+    const eventos = (over = {}) => ({
+        hay_eventos: true, realizados: 3, proximos: 0, ver_eventos: true, desglose_personas: true,
+        por_territorio: {
+            [IDS.giron]: { id: IDS.giron, nombre: 'Girón', tipo: 'municipality', municipio_id: IDS.giron, eventos: 2, proximos: 0, compromisos: 1, asistentes: 5, nuevos: 0 },
+            [IDS.c01]: { id: IDS.c01, nombre: 'Comuna 1 - Norte', tipo: 'comuna', municipio_id: IDS.bga, eventos: null, proximos: null, compromisos: 3, asistentes: 1, nuevos: 0 },
+        },
+        ...over,
+    });
+    const sinVerEventos = () => eventos({
+        ver_eventos: false, desglose_personas: false,
+        por_territorio: { [IDS.giron]: { id: IDS.giron, nombre: 'Girón', tipo: 'municipality', municipio_id: IDS.giron, eventos: 2, proximos: 0, compromisos: 1 } },
+    });
+    let scroll;
+    beforeEach(() => {
+        scroll = vi.fn();
+        Element.prototype.scrollIntoView = scroll;
+    });
+    afterEach(() => {
+        delete Element.prototype.scrollIntoView;
+        document.documentElement.removeAttribute('data-a11y-animaciones');
+    });
+    const llamadaPanel = () => scroll.mock.contexts.findIndex(el => !!el.querySelector?.('[data-panel="territorio"]'));
+
+    it('BUG-03: on a phone, choosing on the map brings the panel into view and focuses its title', async () => {
+        porPantalla(true);
+        await dibujar();
+        fireEvent.click(screen.getByTestId(`poligono-${IDS.giron}`));
+        const d = await screen.findByRole('region', { name: 'Girón' });
+        await waitFor(() => expect(document.activeElement).toBe(within(d).getByRole('heading', { name: 'Girón' })));
+        expect(llamadaPanel()).toBeGreaterThanOrEqual(0);
+        expect(scroll.mock.calls[llamadaPanel()][0]).toEqual({ behavior: 'smooth', block: 'start' });
+    });
+
+    it('BUG-03: from the table on a phone too, without animation when the user reduced them', async () => {
+        porPantalla(true);
+        document.documentElement.setAttribute('data-a11y-animaciones', 'reducidas');
+        render(<Tablero {...tableroData()} />);
+        const tarjetas = within(screen.getByRole('list', { name: 'Todos los territorios' })).getAllByRole('listitem');
+        fireEvent.click(within(tarjetas[0]).getByRole('button', { name: 'Girón' }));
+        const d = await screen.findByRole('region', { name: 'Girón' });
+        await waitFor(() => expect(document.activeElement).toBe(within(d).getByRole('heading', { name: 'Girón' })));
+        expect(scroll.mock.calls[llamadaPanel()][0]).toEqual({ behavior: 'auto', block: 'start' });
+    });
+
+    it('BUG-03: on a desktop the map does not move the page (the panel is beside it) nor takes the focus', async () => {
+        porPantalla(false);
+        await dibujar();
+        fireEvent.click(screen.getByTestId(`poligono-${IDS.giron}`));
+        const d = await screen.findByRole('region', { name: 'Girón' });
+        await new Promise(r => setTimeout(r, 20));
+        expect(llamadaPanel()).toBe(-1);
+        expect(document.activeElement).not.toBe(within(d).getByRole('heading', { name: 'Girón' }));
+    });
+
+    it('BUG-05: a share above 0 and below 0,05 % reads «menos de 0,1 %», never «0 %»', () => {
+        expect(porcentaje1(0.0003)).toBe('menos de 0,1 %');
+        expect(porcentaje1(0.000004)).toBe('menos de 0,1 %');
+        expect(porcentaje1(0)).toBe('0 %');
+        expect(porcentaje1(0.087)).toBe('8,7 %');
+        expect(porcentaje1(null)).toBe('—');
+    });
+
+    it('BUG-05: the reference card never says «el menos de 0,1 %»', () => {
+        const datos = tableroConReferencia();
+        const ref = datos.tablero?.referencia ?? datos.referencia;
+        ref.tarjetas = { ...ref.tarjetas, meta_pct_votaron: 0.0002 };
+        render(<Tablero {...datos} />);
+        const tarjeta = screen.getByRole('region', { name: 'Elección de referencia' });
+        expect(tarjeta).toHaveTextContent('la meta es menos de 0,1 % de los que votaron');
+        expect(tarjeta).not.toHaveTextContent('el menos de');
+    });
+
+    it('BUG-08: the panel says the events of its territory and the table counts events (not people)', async () => {
+        rutas['/tablero/eventos'] = () => json({ success: true, data: eventos() });
+        porPantalla(false);
+        await dibujar();
+        const tabla = screen.getByRole('table', { name: 'Todos los territorios' });
+        await waitFor(() => expect(within(tabla).getAllByRole('columnheader').map(c => c.textContent)).toContain('Eventos'));
+        const col = within(tabla).getAllByRole('columnheader').map(c => c.textContent).indexOf('Eventos');
+        const celda = (nombre) => {
+            const fila = within(tabla).getAllByRole('row').find(r => within(r).queryByRole('button', { name: nombre }));
+            return within(fila).getAllByRole('cell')[col - 1].textContent;
+        };
+        expect(celda('Girón')).toBe('2');
+        expect(celda('Lebrija')).toBe('0');
+
+        fireEvent.click(screen.getByTestId(`poligono-${IDS.giron}`));
+        const d = await screen.findByRole('region', { name: 'Girón' });
+        expect(d.querySelector('[data-linea="eventos"]')).toHaveTextContent('Eventos: 2 realizados · 1 compromiso · 5 asistentes');
+        expect(llamadas('/tablero/eventos')).toHaveLength(1);
+    });
+
+    it('BUG-10: a comuna row shows its compromisos in the «Eventos» column (events are by municipio)', () => {
+        const datos = { por_territorio: { c1: { compromisos: 1 }, c2: { compromisos: 3 }, m1: { eventos: 2, compromisos: 1 } } };
+        expect(celdaEventos(datos, { id: 'c1', tipo: 'comuna' })).toBe('1 compromiso');
+        expect(celdaEventos(datos, { id: 'c2', tipo: 'corregimiento' })).toBe('3 compromisos');
+        expect(celdaEventos(datos, { id: 'c9', tipo: 'comuna' })).toBe('—');
+        expect(celdaEventos(datos, { id: 'm1', tipo: 'municipality' })).toBe('2');
+    });
+
+    it('BUG-08: without Eventos permission the panel has no attendees; without events nothing is added', async () => {
+        rutas['/tablero/eventos'] = () => json({ success: true, data: sinVerEventos() });
+        porPantalla(false);
+        await dibujar();
+        fireEvent.click(screen.getByTestId(`poligono-${IDS.giron}`));
+        const d = await screen.findByRole('region', { name: 'Girón' });
+        await waitFor(() => expect(d.querySelector('[data-linea="eventos"]')).toHaveTextContent('Eventos: 2 realizados · 1 compromiso'));
+        expect(d).not.toHaveTextContent('asistente');
+        cleanup();
+
+        rutas['/tablero/eventos'] = () => json({ success: true, data: { ...eventos(), hay_eventos: false, por_territorio: {} } });
+        await dibujar();
+        await waitFor(() => expect(llamadas('/tablero/eventos')).toHaveLength(2));
+        fireEvent.click(screen.getByTestId(`poligono-${IDS.giron}`));
+        const d2 = await screen.findByRole('region', { name: 'Girón' });
+        expect(d2.querySelector('[data-linea="eventos"]')).toBeNull();
+        expect(within(screen.getByRole('table', { name: 'Todos los territorios' })).getAllByRole('columnheader').map(c => c.textContent)).not.toContain('Eventos');
+    });
+
+    it('BUG-08/09: the panel line words singular and plural, and a comuna has no events of its own', () => {
+        const d = eventos();
+        expect(textoEventosTerritorio(d, { id: IDS.c01, tipo: 'comuna' })).toBe('Eventos: 3 compromisos · 1 asistente');
+        expect(textoEventosTerritorio(d, { id: IDS.lebrija, tipo: 'municipality' })).toBe('Eventos: 0 realizados · 0 compromisos · 0 asistentes');
+        expect(textoEventosTerritorio({ ...d, por_territorio: { x: { eventos: 1, compromisos: 1 } }, ver_eventos: false }, { id: 'x', tipo: 'municipality' }))
+            .toBe('Eventos: 1 realizado · 1 compromiso');
+        expect(textoEventosTerritorio(null, { id: IDS.giron })).toBeNull();
     });
 });
