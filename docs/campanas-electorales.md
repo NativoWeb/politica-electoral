@@ -540,37 +540,41 @@ Mismos middlewares que el tablero (`feature:campanas` + `view.campanas|manage.ca
   **nuevos** (`aprobado`: ficha creada desde el evento) y **por aprobar** (`pendiente`).
 - **Por territorio:** municipio = el del evento; comuna = la del asistente. Compromisos: el municipio propio del
   compromiso o, si no tiene, el del evento.
-- **Quien ve Eventos** (`view.eventos` o `manage.eventos`): desglose de personas por municipio y comuna (`asistentes`,
-  `nuevos`) **exacto**, sin k, totales exactos y la `lista` (máximo 50 eventos, con sus asistentes). Ya ve esos
-  asistentes, uno por uno, en el módulo de Eventos; esconderle cifras aquí no protege nada. `desglose_personas: true`.
-- **Quien no ve Eventos:** solo los **totales** de personas (asistentes, personas distintas, nuevos, por aprobar), con
-  **k = 5** (de 1 a 4 → `null`, «menos de 5»). Por territorio, solo actividades: eventos realizados, próximos y
-  compromisos, sin filas de comuna (las comunas salen de los asistentes). `desglose_personas: false`, `lista: null`.
+- **Quien ve Eventos** (`view.eventos` o `manage.eventos`): todas las cifras de personas **exactas**, sin k: totales
+  (asistentes, personas distintas, nuevos, por aprobar), desglose por municipio y comuna (`asistentes`, `nuevos`) y la
+  `lista` (máximo 50 eventos, con sus asistentes). Ya ve esos asistentes, uno por uno, en el módulo de Eventos;
+  esconderle cifras aquí no protege nada. `desglose_personas: true`.
+- **Quien no ve Eventos:** **ninguna cifra de personas**, ni totales: el JSON no trae `asistentes`, `personas`,
+  `nuevos` ni `por_aprobar`. Solo actividades: eventos realizados, próximos y compromisos (totales y por territorio),
+  sin filas de comuna (las comunas salen de los asistentes). `desglose_personas: false`, `lista: null`, y la pantalla
+  dice «Las cifras de asistentes las ve quien maneja Eventos.».
 - **Eventos y compromisos** son actividades, no personas: siempre exactos.
 
-**Por qué no hay supresión secundaria (decisión de la revisión):** se probó ocultar con k cada celda por territorio y,
-para que no se despejaran por resta, ocultar además la siguiente más pequeña (supresión secundaria). La revisión mostró
-tres agujeros seguidos: (1) el total exacto menos los territorios visibles daba la celda oculta; (2) distinguir «menos de
-5» de «oculta para proteger otra» la despejaba (Girón 1, Floridablanca 5, Bucaramanga 100, total 106: las ocultas suman 6
-y una es < 5); (3) aun con una sola etiqueta, varias celdas pequeñas que suman menos de k se despejan (1/1/100). En vez
-de seguir parchando, se quita la clase de problema: sin permiso de Eventos no hay desglose de personas, y con un solo
-total no hay resta posible; con permiso, el desglose es exacto porque esas personas ya se ven en Eventos. Los tests lo
-comprueban: sin `view.eventos` el JSON no trae `asistentes` ni `nuevos` por territorio ni filas de comuna (también con
-1/1/100 y con un usuario de un solo municipio), y con `view.eventos` o `manage.eventos` el desglose es exacto.
+**Por qué no hay k ni supresión secundaria (decisión de la revisión):** se probó ocultar con k cada celda por territorio
+y, para que no se despejaran por resta, ocultar además la siguiente más pequeña (supresión secundaria). La revisión
+mostró agujeros seguidos: (1) el total exacto menos los territorios visibles daba la celda oculta; (2) distinguir «menos
+de 5» de «oculta para proteger otra» la despejaba (Girón 1, Floridablanca 5, Bucaramanga 100, total 106); (3) aun con
+una sola etiqueta, varias celdas pequeñas que suman menos de k se despejan (1/1/100); (4) aun dejando solo totales con
+k, se restan entre campañas o vistas (la campaña A con los eventos E1 y E2 menos la B con solo E1 da los asistentes de
+E2; igual entre dos usuarios con territorios distintos). En vez de seguir parchando, se quita la clase de problema: sin
+permiso de Eventos no sale ninguna cifra de personas; con permiso, todo exacto porque esas personas ya se ven en
+Eventos. Los tests lo comprueban: sin `view.eventos` el JSON no trae ninguna cifra de personas (también con 1/1/100 y con
+un usuario de un solo municipio), y con `view.eventos` o `manage.eventos` todo es exacto.
 
 ```json
 {"success": true, "data": {
   "hay_eventos": true, "realizados": 2, "proximos": 1,
-  "asistentes": 31, "personas": 30, "nuevos": 7, "por_aprobar": null,
   "compromisos": {"pendiente": 1, "en_curso": 0, "cumplido": 1, "no_cumplido": 0, "total": 2},
   "por_territorio": {"uuid": {"id": "uuid", "nombre": "Bucaramanga", "tipo": "municipality", "municipio_id": "uuid",
     "eventos": 1, "proximos": 1, "compromisos": 1}},
-  "desglose_personas": false, "lista": null, "lista_max": 50, "ver_eventos": false, "k": 5, "nota": "…"
+  "desglose_personas": false, "lista": null, "lista_max": 50, "ver_eventos": false,
+  "nota": "Las cifras de asistentes las ve quien maneja Eventos."
 }}
 ```
 
-Con `view.eventos` cada fila trae además `"asistentes"` y `"nuevos"` (exactos), aparecen las comunas (con `eventos` y
-`proximos` en `null`) y llega la `lista`: `[{"id", "nombre", "fecha", "municipio", "realizado", "asistentes"}]`.
+Con `view.eventos` o `manage.eventos` llegan además `"asistentes"`, `"personas"`, `"nuevos"` y `"por_aprobar"` (exactos),
+cada fila trae `"asistentes"` y `"nuevos"`, aparecen las comunas (con `eventos` y `proximos` en `null`) y llega la
+`lista`: `[{"id", "nombre", "fecha", "municipio", "realizado", "asistentes"}]`.
 Componente listo para montar: `Components/CampanasElectorales/EventosCampana.jsx` (`campanaId`); no se muestra si la
 campaña no tiene eventos.
 

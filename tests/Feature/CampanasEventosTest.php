@@ -258,13 +258,17 @@ class CampanasEventosTest extends TestCase
     private function assertSinDesglose(array $d): void
     {
         $this->assertFalse($d['desglose_personas']);
+        foreach (['asistentes', 'personas', 'nuevos', 'por_aprobar'] as $campo) {
+            $this->assertArrayNotHasKey($campo, $d, "No total of people ({$campo}) without Eventos.");
+        }
+        $this->assertSame('Las cifras de asistentes las ve quien maneja Eventos.', $d['nota']);
         foreach ($d['por_territorio'] as $f) {
             $this->assertSame(['id', 'nombre', 'tipo', 'municipio_id', 'eventos', 'proximos', 'compromisos'], array_keys($f), $f['nombre']);
             $this->assertNotContains($f['tipo'], ['comuna', 'corregimiento'], 'Comunas only come from attendees.');
         }
     }
 
-    public function test_without_view_eventos_only_totals_of_people_with_k_and_activities_by_territory(): void
+    public function test_without_view_eventos_no_people_figure_only_activities(): void
     {
         $this->escenarioEventos();
         $d = $this->estadisticas()->assertOk()->assertJsonPath('success', true)->json('data');
@@ -272,10 +276,6 @@ class CampanasEventosTest extends TestCase
         $this->assertTrue($d['hay_eventos']);
         $this->assertSame(2, $d['realizados']);
         $this->assertSame(1, $d['proximos']);
-        $this->assertSame(31, $d['asistentes']);
-        $this->assertSame(30, $d['personas'], 'The same ficha in two events is one person.');
-        $this->assertSame(7, $d['nuevos']);
-        $this->assertNull($d['por_aprobar'], '3 people: less than 5.');
         $this->assertSame(['pendiente' => 1, 'en_curso' => 0, 'cumplido' => 1, 'no_cumplido' => 0, 'total' => 2], $d['compromisos']);
         $this->assertSinDesglose($d);
 
@@ -295,6 +295,9 @@ class CampanasEventosTest extends TestCase
             $d = $this->estadisticas($this->eventUser(Campaign::DEFAULT_ID, $permisos))->assertOk()->json('data');
 
             $this->assertTrue($d['desglose_personas']);
+            $this->assertSame(31, $d['asistentes']);
+            $this->assertSame(30, $d['personas'], 'The same ficha in two events is one person.');
+            $this->assertSame(7, $d['nuevos']);
             $this->assertSame(3, $d['por_aprobar'], 'Exact: they see these attendees in Eventos.');
             $t = $d['por_territorio'];
             $this->assertSame(29, $t[$this->bucaramanga]['asistentes']);
@@ -311,7 +314,7 @@ class CampanasEventosTest extends TestCase
 
     public function test_small_cells_cannot_be_subtracted_without_view_eventos(): void
     {
-        // 1 / 1 / 100: with a breakdown, 102 - 100 would give the two small ones; without it there is only the total.
+        // 1 / 1 / 100: with figures of people the small ones could be worked out; without Eventos there are none.
         $c = $this->campana(['name' => 'Gobernación 1-1-100', 'cargo' => 'gobernacion', 'scope_level' => 'department']);
         foreach ([$this->giron => 1, $this->lebrija => 1, $this->bucaramanga => 100] as $municipio => $n) {
             $e = $this->makeEvent(Campaign::DEFAULT_ID, ['municipio_id' => $municipio]);
@@ -320,7 +323,6 @@ class CampanasEventosTest extends TestCase
         }
         $d = $this->estadisticas(null, $c)->assertOk()->json('data');
 
-        $this->assertSame(102, $d['asistentes']);
         $this->assertSinDesglose($d);
         $this->assertSame(1, $d['por_territorio'][$this->giron]['eventos']);
     }
@@ -344,7 +346,7 @@ class CampanasEventosTest extends TestCase
         $d = $this->estadisticas()->assertOk()->json('data');
 
         $this->assertFalse($d['hay_eventos']);
-        $this->assertSame(0, $d['asistentes']);
+        $this->assertArrayNotHasKey('asistentes', $d);
         $this->assertSame([], $d['por_territorio']);
     }
 
@@ -354,8 +356,6 @@ class CampanasEventosTest extends TestCase
         $d = $this->estadisticas($this->viewer(territory: [$this->bucaramanga]))->assertOk()->json('data');
 
         $this->assertSame(1, $d['realizados']);
-        $this->assertSame(29, $d['asistentes']);
-        $this->assertSame(6, $d['nuevos']);
         $this->assertSinDesglose($d);
         $this->assertArrayNotHasKey($this->giron, $d['por_territorio']);
         $this->assertSame(['pendiente' => 1, 'en_curso' => 0, 'cumplido' => 0, 'no_cumplido' => 0, 'total' => 1], $d['compromisos'],
@@ -363,20 +363,18 @@ class CampanasEventosTest extends TestCase
 
         $conEventos = $this->eventUser(Campaign::DEFAULT_ID, ['view.campanas', 'view.eventos'], territory: [$this->bucaramanga]);
         $e = $this->estadisticas($conEventos)->assertOk()->json('data');
+        $this->assertSame(29, $e['asistentes']);
+        $this->assertSame(6, $e['nuevos']);
         $this->assertSame(29, $e['por_territorio'][$this->bucaramanga]['asistentes']);
         $this->assertArrayNotHasKey($this->giron, $e['por_territorio']);
     }
 
-    public function test_a_user_of_one_small_municipio_gets_the_total_with_k_and_no_breakdown(): void
+    public function test_a_user_of_one_small_municipio_without_view_eventos_gets_no_people_figure(): void
     {
         $this->escenarioEventos();
         $d = $this->estadisticas($this->viewer(territory: [$this->giron]))->assertOk()->json('data');
 
         $this->assertSame(1, $d['realizados']);
-        $this->assertNull($d['asistentes'], 'Total 2: less than 5.');
-        $this->assertNull($d['personas']);
-        $this->assertNull($d['nuevos']);
-        $this->assertSame(0, $d['por_aprobar']);
         $this->assertSinDesglose($d);
     }
 

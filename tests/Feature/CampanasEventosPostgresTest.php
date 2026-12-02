@@ -117,8 +117,9 @@ class CampanasEventosPostgresTest extends TestCase
         $this->assertSame(3, $d['por_territorio'][$this->giron]['asistentes']);
 
         $sinEventos = $this->actingAs($this->usuario(['view.campanas']))->getJson("/campanas-electorales/{$c->id}/tablero/eventos")->assertOk()->json('data');
-        $this->assertSame(16, $sinEventos['asistentes']);
-        $this->assertNull($sinEventos['por_aprobar'], '3: less than 5.');
+        foreach (['asistentes', 'personas', 'nuevos', 'por_aprobar'] as $campo) {
+            $this->assertArrayNotHasKey($campo, $sinEventos);
+        }
         $this->assertFalse($sinEventos['desglose_personas']);
         $this->assertArrayNotHasKey($this->comunas[0], $sinEventos['por_territorio']);
         $this->assertArrayNotHasKey('asistentes', $sinEventos['por_territorio'][$this->bucaramanga]);

@@ -13,14 +13,15 @@ use Illuminate\Support\Facades\DB;
 // campaign's board. Only events of the campaign's own group, not deleted nor cancelled, inside the user's territory.
 // Realizados: started already; próximos: still to come. Attendees never count as confirmed nor as registered fichas:
 // «nuevos» are the fichas created from the event (link_status aprobado), «por aprobar» the pendiente ones.
-// People by territory (attendees, nuevos) only for who sees Eventos (view.eventos or manage.eventos), exact: they
-// already see those attendees there. Anybody else gets only the totals of people, with k (1 to 4 → null), and by
-// territory only activities (events realised and to come, compromisos): a single total cannot be subtracted from.
+// People figures (attendees, personas, nuevos, por aprobar; totals and by territory) only for who sees Eventos
+// (view.eventos or manage.eventos), exact: they already see those attendees there. Anybody else gets no people figure
+// at all, only activities (events realised and to come, compromisos), so nothing can be subtracted between campaigns
+// or views.
 class EventosCampana
 {
     public const NOTA = 'Asistentes de los eventos realizados asociados a la campaña (sin los descartados). «Nuevos» son las fichas creadas desde el evento.';
 
-    public const NOTA_SIN_EVENTOS = 'Las cifras de personas por territorio se ven con el permiso de Eventos; aquí solo van los totales, y de 1 a 4 se muestran como «menos de 5».';
+    public const NOTA_SIN_EVENTOS = 'Las cifras de asistentes las ve quien maneja Eventos.';
 
     public const LISTA_MAX = 50;
 
@@ -29,7 +30,6 @@ class EventosCampana
     public function datos(ElectoralCampaign $c): array
     {
         $verEventos = $this->veEventos();
-        $personas = fn (int $n): ?int => $verEventos ? $n : TableroCampana::ocultar($n);
         $realizados = $this->eventos($c)->where('e.starts_at', '<=', now());
         $proximos = $this->eventos($c)->where('e.starts_at', '>', now());
 
@@ -37,15 +37,16 @@ class EventosCampana
         $realizadosPor = $porMunicipio($realizados);
         $proximosPor = $porMunicipio($proximos);
 
-        $asistentes = $this->asistentes($realizados);
-        $totales = (clone $asistentes)->selectRaw(
-            "COUNT(*) as asistentes,
-            COUNT(DISTINCT COALESCE(CAST(a.lider_id AS TEXT), a.cedula, CAST(a.id AS TEXT))) as personas,
-            SUM(CASE WHEN a.link_status = 'aprobado' THEN 1 ELSE 0 END) as nuevos,
-            SUM(CASE WHEN a.link_status = 'pendiente' THEN 1 ELSE 0 END) as por_aprobar"
-        )->first();
+        $totales = null;
         $asistentesPor = collect();
         if ($verEventos) {
+            $asistentes = $this->asistentes($realizados);
+            $totales = (clone $asistentes)->selectRaw(
+                "COUNT(*) as asistentes,
+                COUNT(DISTINCT COALESCE(CAST(a.lider_id AS TEXT), a.cedula, CAST(a.id AS TEXT))) as personas,
+                SUM(CASE WHEN a.link_status = 'aprobado' THEN 1 ELSE 0 END) as nuevos,
+                SUM(CASE WHEN a.link_status = 'pendiente' THEN 1 ELSE 0 END) as por_aprobar"
+            )->first();
             $sumas = "COUNT(*) as asistentes, SUM(CASE WHEN a.link_status = 'aprobado' THEN 1 ELSE 0 END) as nuevos";
             $asistentesPor = (clone $asistentes)->groupBy('ev.municipio_id')->selectRaw("ev.municipio_id as unidad, {$sumas}")->get()
                 ->concat((clone $asistentes)->whereNotNull('a.comuna_id')->groupBy('a.comuna_id')->selectRaw("a.comuna_id as unidad, {$sumas}")->get());
@@ -99,22 +100,25 @@ class EventosCampana
         $realizadosN = (int) $realizadosPor->sum();
         $proximosN = (int) $proximosPor->sum();
 
+        $personas = $verEventos ? [
+            'asistentes' => (int) ($totales->asistentes ?? 0),
+            'personas' => (int) ($totales->personas ?? 0),
+            'nuevos' => (int) ($totales->nuevos ?? 0),
+            'por_aprobar' => (int) ($totales->por_aprobar ?? 0),
+        ] : [];
+
         return [
             'hay_eventos' => $realizadosN + $proximosN > 0,
             'realizados' => $realizadosN,
             'proximos' => $proximosN,
-            'asistentes' => $personas((int) ($totales->asistentes ?? 0)),
-            'personas' => $personas((int) ($totales->personas ?? 0)),
-            'nuevos' => $personas((int) ($totales->nuevos ?? 0)),
-            'por_aprobar' => $personas((int) ($totales->por_aprobar ?? 0)),
+        ] + $personas + [
             'compromisos' => $porEstado + ['total' => array_sum($porEstado)],
             'por_territorio' => $porTerritorio,
             'desglose_personas' => $verEventos,
             'lista' => $verEventos ? $this->lista($c) : null,
             'lista_max' => self::LISTA_MAX,
             'ver_eventos' => $verEventos,
-            'k' => (int) config('campanas_electorales.tablero.k'),
-            'nota' => $verEventos ? self::NOTA : self::NOTA.' '.self::NOTA_SIN_EVENTOS,
+            'nota' => $verEventos ? self::NOTA : self::NOTA_SIN_EVENTOS,
         ];
     }
 

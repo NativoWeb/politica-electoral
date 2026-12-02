@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from '@inertiajs/react';
 import { apiFetch } from '@/lib/api';
-import { TEXTO_MENOS_DE_5, numero } from '@/lib/campanas';
+import { numero } from '@/lib/campanas';
 import { formatShortDate } from '@/lib/eventos';
 import { AvisoError, Boton, Girando, tarjetaCls, tituloSeccionCls } from '@/Components/CampanasElectorales/ui';
 
 // «Eventos» section of the campaign board (fase D), ready to mount: it loads GET /campanas-electorales/{id}/tablero/eventos
-// on its own. Nothing is shown when the campaign has no associated events. People by territory (and the comunas) only
-// arrive for who sees Eventos (desglose_personas), exact; anybody else gets the totals of people, null from 1 to 4
-// («menos de 5»), and by territory only events and compromisos. The list and its links also need Eventos.
+// on its own. Nothing is shown when the campaign has no associated events. Figures of people (totals, by territory and
+// the comunas) only arrive for who sees Eventos (desglose_personas), exact; anybody else gets only events and
+// compromisos, and a short note. The list and its links also need Eventos.
 
 const ESTADOS_COMPROMISO = [
     ['pendiente', 'Pendientes'],
@@ -17,9 +17,7 @@ const ESTADOS_COMPROMISO = [
     ['no_cumplido', 'No cumplidos'],
 ];
 
-export function cifraPersonas(n) {
-    return n === null || n === undefined ? TEXTO_MENOS_DE_5 : numero(n);
-}
+export const SIN_PERMISO_EVENTOS = 'Las cifras de asistentes las ve quien maneja Eventos.';
 
 export function mensajeError(status) {
     if (status === 403) return 'No tienes permiso para ver las estadísticas de eventos de esta campaña.';
@@ -44,11 +42,11 @@ export function filasTerritorio(porTerritorio = {}) {
     return out;
 }
 
-function Cifra({ etiqueta, valor, detalle, personas = false }) {
+function Cifra({ etiqueta, valor, detalle }) {
     return (
         <div className={`${tarjetaCls} p-3`}>
             <p className="text-sm font-semibold text-ink-soft">{etiqueta}</p>
-            <p className="mt-0.5 font-heading text-2xl font-bold text-ink tabular-nums">{personas ? cifraPersonas(valor) : numero(valor)}</p>
+            <p className="mt-0.5 font-heading text-2xl font-bold text-ink tabular-nums">{numero(valor)}</p>
             {detalle && <p className="mt-0.5 text-[13px] text-ink-soft">{detalle}</p>}
         </div>
     );
@@ -93,10 +91,10 @@ export default function EventosCampana({ campanaId }) {
     return (
         <section aria-labelledby="eventos-campana-titulo" className="space-y-3">
             <h2 id="eventos-campana-titulo" className={tituloSeccionCls}>Eventos</h2>
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className={`grid grid-cols-2 gap-3 ${desglose ? 'lg:grid-cols-4' : ''}`}>
                 <Cifra etiqueta="Eventos realizados" valor={d.realizados} detalle={d.proximos > 0 ? `Próximos: ${numero(d.proximos)}` : null} />
-                <Cifra etiqueta="Asistentes" personas valor={d.asistentes} detalle={`Personas distintas: ${cifraPersonas(d.personas)}`} />
-                <Cifra etiqueta="Asistentes nuevos" personas valor={d.nuevos} detalle={d.por_aprobar !== 0 ? `Por aprobar: ${cifraPersonas(d.por_aprobar)}` : 'Fichas creadas desde el evento'} />
+                {desglose && <Cifra etiqueta="Asistentes" valor={d.asistentes} detalle={`Personas distintas: ${numero(d.personas)}`} />}
+                {desglose && <Cifra etiqueta="Asistentes nuevos" valor={d.nuevos} detalle={d.por_aprobar > 0 ? `Por aprobar: ${numero(d.por_aprobar)}` : 'Fichas creadas desde el evento'} />}
                 <Cifra etiqueta="Compromisos" valor={d.compromisos?.total ?? 0}
                     detalle={ESTADOS_COMPROMISO.filter(([k]) => d.compromisos?.[k] > 0).map(([k, l]) => `${l}: ${numero(d.compromisos[k])}`).join(' · ') || null} />
             </div>
@@ -151,7 +149,7 @@ export default function EventosCampana({ campanaId }) {
                 </div>
             )}
 
-            <p className="text-[13px] text-ink-soft">{d.nota}</p>
+            <p className="text-[13px] text-ink-soft">{desglose ? d.nota : SIN_PERMISO_EVENTOS}</p>
         </section>
     );
 }

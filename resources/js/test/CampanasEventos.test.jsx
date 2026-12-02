@@ -97,9 +97,10 @@ const DATOS = {
     lista_max: 50, ver_eventos: true, k: 5, nota: 'Nota de prueba.',
 };
 
-// What arrives without view.eventos: totals of people with k, by territory only events and compromisos, no comunas.
+// What arrives without view.eventos: no figure of people at all; only events and compromisos, no comunas.
 const SIN_EVENTOS = {
-    ...DATOS, por_aprobar: null, desglose_personas: false, lista: null, ver_eventos: false,
+    hay_eventos: true, realizados: 2, proximos: 1, compromisos: DATOS.compromisos,
+    desglose_personas: false, lista: null, lista_max: 50, ver_eventos: false, nota: 'Las cifras de asistentes las ve quien maneja Eventos.',
     por_territorio: {
         bga: { id: 'bga', nombre: 'Bucaramanga', tipo: 'municipality', municipio_id: 'bga', eventos: 1, proximos: 1, compromisos: 1 },
         giron: { id: 'giron', nombre: 'Girón', tipo: 'municipality', municipio_id: 'giron', eventos: 1, proximos: 0, compromisos: 1 },
@@ -129,18 +130,20 @@ describe('EventosCampana', () => {
         expect(screen.getByRole('link', { name: 'Encuentro Norte' }).getAttribute('href')).toBe('/eventos/ev1');
     });
 
-    it('without view.eventos: no people by territory, totals with «menos de 5», no list nor links', async () => {
-        globalThis.fetch = vi.fn(() => json({ success: true, data: { ...SIN_EVENTOS, personas: null, nuevos: null } }));
+    it('without view.eventos: no figure of people, only activities and the note', async () => {
+        globalThis.fetch = vi.fn(() => json({ success: true, data: SIN_EVENTOS }));
         render(<EventosCampana campanaId="camp-1" />);
         await screen.findByRole('heading', { name: 'Eventos' });
 
         expect(encabezados()).toEqual(['Territorio', 'Eventos', 'Próximos', 'Compromisos']);
         expect(within(screen.getByRole('table')).getAllByRole('row').slice(1).map(f => within(f).getByRole('rowheader').textContent))
             .toEqual(['Bucaramanga', 'Girón']);
-        expect(screen.getByText('Personas distintas: menos de 5')).toBeTruthy();
-        expect(screen.getByText('Por aprobar: menos de 5')).toBeTruthy();
-        const nuevos = (await screen.findAllByText('Asistentes nuevos'))[0].parentElement;
-        expect(nuevos.textContent).toContain('menos de 5');
+        expect(screen.queryByText('Asistentes')).toBeNull();
+        expect(screen.queryByText('Asistentes nuevos')).toBeNull();
+        expect(screen.queryByText(/Personas distintas|Por aprobar|menos de 5/)).toBeNull();
+        expect(screen.getByText('Eventos realizados')).toBeTruthy();
+        expect(screen.getAllByText('Compromisos')).toHaveLength(2);
+        expect(screen.getByText('Las cifras de asistentes las ve quien maneja Eventos.')).toBeTruthy();
         expect(screen.queryByRole('link')).toBeNull();
     });
 
