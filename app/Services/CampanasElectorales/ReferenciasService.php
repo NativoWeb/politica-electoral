@@ -299,7 +299,11 @@ class ReferenciasService
     public function paraDetalle(ElectoralCampaign $c, array $filas, mixed $refId = null): array
     {
         $refs = $this->lista($c);
-        $sel = $refId !== null && $refId !== '' ? $this->find($c, $refId) : $refs->first();
+        // A ?referencia= of this campaign that was deleted (an old link, F5 after deleting it) shows the principal;
+        // one of another campaign is still a 404.
+        $borrada = is_string($refId) && Str::isUuid($refId) && ! $refs->contains('id', $refId)
+            && ! ElectoralCampaignReference::query()->whereKey($refId)->where('electoral_campaign_id', '<>', $c->id)->exists();
+        $sel = $refId !== null && $refId !== '' && ! $borrada ? $this->find($c, $refId) : $refs->first();
         if ($sel === null) {
             return ['referencias' => [], 'referencia' => null];
         }
@@ -502,6 +506,10 @@ class ReferenciasService
         $norm = PuestoNormalizer::normalize($nombre);
         if ($norm === '') {
             return ['error' => 'Escribe el nombre del puesto.', 'campo' => $campo];
+        }
+        // It goes to the list every group shares: a real name (3+ letters, no markup or symbols), not any text.
+        if (! preg_match('/^[\pL\pN][\pL\pN .,°º#\-\/()]{2,199}$/u', $nombre) || preg_match_all('/\pL/u', $nombre) < 3) {
+            return ['error' => 'Escribe un nombre de puesto válido: letras, números y . , - / ( ) #.', 'campo' => $campo];
         }
         $comuna = is_string($n['comuna_id'] ?? null) && $n['comuna_id'] !== '' ? $n['comuna_id'] : null;
         $comunas = array_column($this->access->territorio()->comunasDe($municipio), null, 'id');

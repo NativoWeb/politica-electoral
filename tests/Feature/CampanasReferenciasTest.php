@@ -285,6 +285,29 @@ class CampanasReferenciasTest extends TestCase
         $this->assertSame($antes + 1, DB::table('puestos_votacion')->count(), 'only the Girón puesto of this test was added');
     }
 
+    public function test_a_new_puesto_needs_a_plausible_name(): void
+    {
+        $ref = $this->crear();
+        $antes = DB::table('puestos_votacion')->count();
+        foreach (['<img src=x onerror=alert(1)>', '12', '{{ x }}', '...', 'A1'] as $nombre) {
+            $this->datos($ref, [['puesto_nuevo' => ['nombre' => $nombre, 'municipio_id' => $this->bucaramanga, 'comuna_id' => $this->comuna1], 'mesas' => 1]])
+                ->assertStatus(422)
+                ->assertJsonPath('errors', fn ($e) => str_starts_with($e['datos.0.puesto_nuevo'][0] ?? '', 'Escribe'), $nombre);
+        }
+        $this->assertSame($antes, DB::table('puestos_votacion')->count());
+        $this->datos($ref, [['puesto_nuevo' => ['nombre' => 'Colegio Nuestra Señora del Rosario Sede B (Nº 2)', 'municipio_id' => $this->bucaramanga, 'comuna_id' => $this->comuna1], 'mesas' => 1]])->assertOk();
+    }
+
+    public function test_a_deleted_reference_of_this_campaign_falls_back_to_the_principal(): void
+    {
+        $principal = $this->crear(['nombre' => 'Alcaldía 2023', 'anio' => 2023]);
+        $otra = $this->crear(['nombre' => 'Atípica 2025', 'anio' => 2025]);
+        $this->actingAs($this->user)->deleteJson($this->url($this->bga, "/{$otra}"))->assertOk();
+        // F5 or an old link with the deleted one: the campaign opens with the principal, not a 404.
+        $this->actingAs($this->user)->getJson("/campanas-electorales/{$this->bga->id}?referencia={$otra}")->assertOk()
+            ->assertJsonPath('data.referencia.id', $principal);
+    }
+
     public function test_two_similar_new_puestos_in_one_batch_save_nothing(): void
     {
         $ref = $this->crear();

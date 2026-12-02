@@ -21,7 +21,7 @@ class EnsureHasPermission
                 abort(403, 'No tiene permisos para acceder a esta sección.');
             }
 
-            return redirect('/');
+            return redirect('/')->with('error', 'No tienes permiso para abrir esa página.');
         }
 
         return $next($request);

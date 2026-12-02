@@ -41,6 +41,12 @@ export default function ReferenciasCampana({ campanaId, referencias: refsProps, 
             showGlobalToast('Elección de referencia borrada');
             setError('');
             aplicar(res.body?.data);
+            // The deleted one must not stay in the URL (F5, Atrás or a shared link).
+            const url = new URL(window.location.href);
+            if (url.searchParams.has('referencia')) {
+                url.searchParams.delete('referencia');
+                window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
+            }
         } else {
             setError(mensajeDe(res, 'No pudimos borrar la referencia. Intenta de nuevo.'));
         }
