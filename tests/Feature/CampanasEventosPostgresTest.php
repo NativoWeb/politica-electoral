@@ -113,8 +113,7 @@ class CampanasEventosPostgresTest extends TestCase
         $this->assertNull($d['por_aprobar'], '3: less than 5.');
         // Girón (3) hidden, so Bucaramanga (13) too; Comuna A (3) hidden, so Comuna B (6) too.
         $this->assertNull($d['por_territorio'][$this->bucaramanga]['asistentes']);
-        $this->assertTrue($d['por_territorio'][$this->bucaramanga]['asistentes_reservado'], '13 is reserved, not «menos de 5».');
-        $this->assertFalse($d['por_territorio'][$this->giron]['asistentes_reservado']);
+        $this->assertStringNotContainsString('reservado', json_encode($d), 'A hidden cell never says why.');
         $this->assertNull($d['por_territorio'][$this->comunas[0]]['asistentes']);
         $this->assertNull($d['por_territorio'][$this->comunas[1]]['asistentes']);
         $this->assertNull($d['por_territorio'][$this->giron]['asistentes']);

@@ -279,12 +279,7 @@ class CampanasEventosTest extends TestCase
         $this->assertSame(1, $t[$this->giron]['compromisos'], 'A compromiso with its own municipio counts there.');
         $this->assertNull($t[$this->comuna1]['asistentes'], '3 attendees in the comuna: less than 5.');
         $this->assertNull($t[$this->comuna2]['asistentes'], 'Hidden too, the only other comuna with attendees.');
-        $this->assertTrue($t[$this->bucaramanga]['asistentes_reservado'], '29 is not «menos de 5»: it is reserved.');
-        $this->assertTrue($t[$this->bucaramanga]['nuevos_reservado']);
-        $this->assertTrue($t[$this->comuna2]['asistentes_reservado']);
-        $this->assertFalse($t[$this->giron]['asistentes_reservado'], '2 is «menos de 5».');
-        $this->assertFalse($t[$this->comuna1]['asistentes_reservado']);
-        $this->assertSame(['asistentes' => false, 'nuevos' => false], $d['reservados']);
+
         $this->assertNoDeducible($d);
         $this->assertNull($t[$this->comuna2]['eventos']);
         $this->assertSame($this->bucaramanga, $t[$this->comuna2]['municipio_id']);
@@ -340,7 +335,6 @@ class CampanasEventosTest extends TestCase
 
         $this->assertSame(1, $d['realizados']);
         $this->assertNull($d['asistentes'], 'Total 2: less than 5, it is the Girón row.');
-        $this->assertSame(['asistentes' => false, 'nuevos' => false], $d['reservados'], 'Hidden by k, not reserved.');
         $this->assertNull($d['personas']);
         $this->assertNull($d['nuevos']);
         $this->assertSame(0, $d['por_aprobar']);
@@ -357,12 +351,43 @@ class CampanasEventosTest extends TestCase
         $t = $d['por_territorio'];
 
         $this->assertNull($t[$this->comuna1]['asistentes']);
-        $this->assertFalse($t[$this->comuna1]['asistentes_reservado'], '3: «menos de 5».');
         $this->assertNull($t[$this->bucaramanga]['asistentes'], '8 - nothing visible would give the comuna.');
-        $this->assertTrue($t[$this->bucaramanga]['asistentes_reservado']);
         $this->assertNull($d['asistentes']);
-        $this->assertSame(['asistentes' => true, 'nuevos' => false], $d['reservados']);
         $this->assertNoDeducible($d);
+    }
+
+    // Departmental campaign with one realised event per municipio and the given attendees: the people part of the JSON.
+    private function figurasCon(array $porMunicipio): array
+    {
+        $c = $this->campana(['name' => 'Gobernación '.Str::random(4), 'cargo' => 'gobernacion', 'scope_level' => 'department']);
+        foreach ($porMunicipio as $municipio => $n) {
+            $e = $this->makeEvent(Campaign::DEFAULT_ID, ['municipio_id' => $municipio]);
+            $this->vincular($e, $c);
+            $this->asistentes($e, 'vinculado', $n);
+        }
+        $d = $this->estadisticas(null, $c)->assertOk()->json('data');
+        $this->assertStringNotContainsString('reservado', json_encode($d), 'No reason is ever given for a hidden cell.');
+
+        return [
+            'asistentes' => $d['asistentes'], 'personas' => $d['personas'], 'nuevos' => $d['nuevos'],
+            'filas' => array_map(fn ($f) => [$f['asistentes'], $f['nuevos']], $d['por_territorio']),
+        ];
+    }
+
+    // 1 / 5 / 100 and 2 / 6 / 50: the small cell and the one hidden to protect it come out the same, so swapping their
+    // values gives the very same JSON and none of them can be worked out.
+    public function test_hidden_cells_are_indistinguishable(): void
+    {
+        foreach ([[1, 5, 100], [2, 6, 50]] as [$pequena, $protege, $grande]) {
+            $a = $this->figurasCon([$this->giron => $pequena, $this->lebrija => $protege, $this->bucaramanga => $grande]);
+            $b = $this->figurasCon([$this->giron => $protege, $this->lebrija => $pequena, $this->bucaramanga => $grande]);
+
+            $this->assertNull($a['filas'][$this->giron][0]);
+            $this->assertNull($a['filas'][$this->lebrija][0]);
+            $this->assertSame($grande, $a['filas'][$this->bucaramanga][0]);
+            $this->assertSame($pequena + $protege + $grande, $a['asistentes']);
+            $this->assertSame($a, $b, "{$pequena}/{$protege}/{$grande}: swapping the hidden values changes nothing.");
+        }
     }
 
     // Whatever is shown, no hidden cell is the only unknown of its level: in each level (the comunas of a municipio

@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from '@inertiajs/react';
 import { apiFetch } from '@/lib/api';
-import { TEXTO_MENOS_DE_5, numero } from '@/lib/campanas';
+import { numero } from '@/lib/campanas';
 import { formatShortDate } from '@/lib/eventos';
 import { AvisoError, Boton, Girando, tarjetaCls, tituloSeccionCls } from '@/Components/CampanasElectorales/ui';
 
 // «Eventos» section of the campaign board (fase D), ready to mount: it loads GET /campanas-electorales/{id}/tablero/eventos
 // on its own. Nothing is shown when the campaign has no associated events. Attendee figures by territory may come as
-// null (1 to 4, or hidden so that it cannot be worked out by subtraction), and so may the totals of people; the list and its links only arrive for who sees Eventos.
+// null (1 to 4, or hidden so that another cannot be worked out by subtraction; the JSON never says which), and so may
+// the totals of people; the list and its links only arrive for who sees Eventos.
 
 const ESTADOS_COMPROMISO = [
     ['pendiente', 'Pendientes'],
@@ -16,24 +17,18 @@ const ESTADOS_COMPROMISO = [
     ['no_cumplido', 'No cumplidos'],
 ];
 
-export const TEXTO_RESERVADO = 'reservado';
+export const TEXTO_OCULTO = 'oculto';
 
-export const AYUDA_RESERVADO = 'Se oculta para que no se pueda deducir una cifra pequeña';
+export const AYUDA_OCULTO = 'Cifra oculta para proteger a las personas (puede ser pequeña o estar oculta para que no se deduzca otra)';
 
-// A people figure: the number, «menos de 5» (null, 1 to 4) or «reservado» (null by the secondary suppression: it is 5
-// or more, hidden so that a small one cannot be worked out by subtraction).
-export function Personas({ valor, reservado = false }) {
+// A people figure: the number or «oculto». One label for every hidden cell on purpose: telling a small one from one
+// hidden to protect it would let the small one be worked out.
+export function Personas({ valor }) {
     if (valor === null || valor === undefined) {
-        return reservado
-            ? <span title={AYUDA_RESERVADO} className="underline decoration-dotted underline-offset-2 cursor-help">{TEXTO_RESERVADO}</span>
-            : TEXTO_MENOS_DE_5;
+        return <span title={AYUDA_OCULTO} className="underline decoration-dotted underline-offset-2 cursor-help">{TEXTO_OCULTO}</span>;
     }
 
     return numero(valor);
-}
-
-export function cifraPersonas(n) {
-    return n === null || n === undefined ? TEXTO_MENOS_DE_5 : numero(n);
 }
 
 export function mensajeError(status) {
@@ -59,11 +54,11 @@ export function filasTerritorio(porTerritorio = {}) {
     return out;
 }
 
-function Cifra({ etiqueta, valor, detalle, personas = false, reservado = false }) {
+function Cifra({ etiqueta, valor, detalle, personas = false }) {
     return (
         <div className={`${tarjetaCls} p-3`}>
             <p className="text-sm font-semibold text-ink-soft">{etiqueta}</p>
-            <p className="mt-0.5 font-heading text-2xl font-bold text-ink tabular-nums">{personas ? <Personas valor={valor} reservado={reservado} /> : numero(valor)}</p>
+            <p className="mt-0.5 font-heading text-2xl font-bold text-ink tabular-nums">{personas ? <Personas valor={valor} /> : numero(valor)}</p>
             {detalle && <p className="mt-0.5 text-[13px] text-ink-soft">{detalle}</p>}
         </div>
     );
@@ -109,8 +104,8 @@ export default function EventosCampana({ campanaId }) {
             <h2 id="eventos-campana-titulo" className={tituloSeccionCls}>Eventos</h2>
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
                 <Cifra etiqueta="Eventos realizados" valor={d.realizados} detalle={d.proximos > 0 ? `Próximos: ${numero(d.proximos)}` : null} />
-                <Cifra etiqueta="Asistentes" personas reservado={!!d.reservados?.asistentes} valor={d.asistentes} detalle={`Personas distintas: ${cifraPersonas(d.personas)}`} />
-                <Cifra etiqueta="Asistentes nuevos" personas reservado={!!d.reservados?.nuevos} valor={d.nuevos} detalle={d.por_aprobar !== 0 ? `Por aprobar: ${cifraPersonas(d.por_aprobar)}` : 'Fichas creadas desde el evento'} />
+                <Cifra etiqueta="Asistentes" personas valor={d.asistentes} detalle={<>Personas distintas: <Personas valor={d.personas} /></>} />
+                <Cifra etiqueta="Asistentes nuevos" personas valor={d.nuevos} detalle={d.por_aprobar !== 0 ? <>Por aprobar: <Personas valor={d.por_aprobar} /></> : 'Fichas creadas desde el evento'} />
                 <Cifra etiqueta="Compromisos" valor={d.compromisos?.total ?? 0}
                     detalle={ESTADOS_COMPROMISO.filter(([k]) => d.compromisos?.[k] > 0).map(([k, l]) => `${l}: ${numero(d.compromisos[k])}`).join(' · ') || null} />
             </div>
@@ -135,8 +130,8 @@ export default function EventosCampana({ campanaId }) {
                                     <tr key={f.id} className="border-b border-line last:border-0">
                                         <th scope="row" className={`px-3 py-2 text-left ${comuna ? 'pl-7 font-normal text-ink-soft' : 'font-semibold text-ink'}`}>{f.nombre}</th>
                                         <td className="px-3 py-2 text-right tabular-nums">{f.eventos === null ? '—' : numero(f.eventos)}</td>
-                                        <td className="px-3 py-2 text-right tabular-nums"><Personas valor={f.asistentes} reservado={f.asistentes_reservado} /></td>
-                                        <td className="px-3 py-2 text-right tabular-nums"><Personas valor={f.nuevos} reservado={f.nuevos_reservado} /></td>
+                                        <td className="px-3 py-2 text-right tabular-nums"><Personas valor={f.asistentes} /></td>
+                                        <td className="px-3 py-2 text-right tabular-nums"><Personas valor={f.nuevos} /></td>
                                         <td className="px-3 py-2 text-right tabular-nums">{numero(f.compromisos)}</td>
                                     </tr>
                                 );

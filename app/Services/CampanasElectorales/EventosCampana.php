@@ -18,7 +18,7 @@ use Illuminate\Support\Facades\DB;
 // are activities: always exact.
 class EventosCampana
 {
-    public const NOTA = 'Asistentes de los eventos realizados asociados a la campaña (sin los descartados). «Nuevos» son las fichas creadas desde el evento. Las cifras de personas de 1 a 4, y las que permitirían deducirlas, se muestran como «menos de 5».';
+    public const NOTA = 'Asistentes de los eventos realizados asociados a la campaña (sin los descartados). «Nuevos» son las fichas creadas desde el evento. Las cifras de personas de 1 a 4, y las que permitirían deducirlas, se muestran como «oculto».';
 
     public const LISTA_MAX = 50;
 
@@ -63,7 +63,6 @@ class EventosCampana
             $porTerritorio[$id] ??= [
                 'id' => $id, 'nombre' => $u->canonical_name, 'tipo' => $u->type, 'municipio_id' => $esComuna ? $u->parent_id : $id,
                 'eventos' => $esComuna ? null : 0, 'asistentes' => 0, 'nuevos' => 0, 'compromisos' => 0,
-                'asistentes_reservado' => false, 'nuevos_reservado' => false,
             ];
 
             return $id;
@@ -89,16 +88,12 @@ class EventosCampana
 
         $verEventos = $this->veEventos();
         $realizadosN = (int) $eventosPorMunicipio->sum();
-        // null with «reservado» = hidden by the secondary suppression (the figure is 5 or more); null alone = 1 to 4.
-        $k = (int) config('campanas_electorales.tablero.k');
+        // Every hidden cell is a plain null, never why: telling «1 to 4» from «hidden to protect another» would let the
+        // small one be worked out (1 + 5 hidden under a visible total: the one below k is the difference).
         $total = [];
-        $reservados = [];
         foreach (['asistentes', 'nuevos'] as $campo) {
-            $exacto = (int) ($totales->{$campo} ?? 0);
-            [$visibles, $total[$campo]] = self::suprimir($porTerritorio, $campo, $exacto);
-            $reservados[$campo] = $total[$campo] === null && $exacto >= $k;
+            [$visibles, $total[$campo]] = self::suprimir($porTerritorio, $campo, (int) ($totales->{$campo} ?? 0));
             foreach ($visibles as $id => $v) {
-                $porTerritorio[$id]["{$campo}_reservado"] = $v === null && $porTerritorio[$id][$campo] >= $k;
                 $porTerritorio[$id][$campo] = $v;
             }
         }
@@ -111,13 +106,12 @@ class EventosCampana
             'personas' => TableroCampana::ocultar((int) ($totales->personas ?? 0)),
             'nuevos' => $total['nuevos'],
             'por_aprobar' => TableroCampana::ocultar((int) ($totales->por_aprobar ?? 0)),
-            'reservados' => $reservados,
             'compromisos' => $porEstado + ['total' => array_sum($porEstado)],
             'por_territorio' => $porTerritorio,
             'lista' => $verEventos ? $this->lista($c) : null,
             'lista_max' => self::LISTA_MAX,
             'ver_eventos' => $verEventos,
-            'k' => $k,
+            'k' => (int) config('campanas_electorales.tablero.k'),
             'nota' => self::NOTA,
         ];
     }

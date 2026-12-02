@@ -552,19 +552,22 @@ Mismos middlewares que el tablero (`feature:campanas` + `view.campanas|manage.ca
 ```json
 {"success": true, "data": {
   "hay_eventos": true, "realizados": 2, "proximos": 1,
-  "asistentes": 31, "personas": 30, "nuevos": 7, "por_aprobar": null, "reservados": {"asistentes": false, "nuevos": false},
+  "asistentes": 31, "personas": 30, "nuevos": 7, "por_aprobar": null,
   "compromisos": {"pendiente": 1, "en_curso": 0, "cumplido": 1, "no_cumplido": 0, "total": 2},
   "por_territorio": {"uuid": {"id": "uuid", "nombre": "Bucaramanga", "tipo": "municipality", "municipio_id": "uuid",
-    "eventos": 1, "asistentes": null, "asistentes_reservado": true, "nuevos": null, "nuevos_reservado": true, "compromisos": 1}},
+    "eventos": 1, "asistentes": null, "nuevos": null, "compromisos": 1}},
   "lista": [{"id": "uuid", "nombre": "…", "fecha": "ISO", "municipio": "Bucaramanga", "realizado": true, "asistentes": 29}],
   "lista_max": 50, "ver_eventos": true, "k": 5, "nota": "…"
 }}
 ```
 
-`null` en una cifra de personas = «menos de 5» (de 1 a 4), salvo que su marca de reserva esté en `true`
-(`asistentes_reservado`/`nuevos_reservado` en cada fila y `reservados.asistentes`/`reservados.nuevos` en los totales):
-entonces la cifra es 5 o más y se oculta por la supresión secundaria; la pantalla dice «reservado», con la ayuda «Se
-oculta para que no se pueda deducir una cifra pequeña», nunca «menos de 5». En las comunas `eventos` es `null`.
+`null` en una cifra de personas = **oculta**, sin decir por qué: puede ser de 1 a 4 o estar oculta por la supresión
+secundaria. **Una sola etiqueta a propósito:** si el JSON o la pantalla distinguieran «menos de 5» de «oculta para
+proteger otra», la pequeña se despejaría. Ejemplo: Girón 1, Floridablanca 5 y Bucaramanga 100, con total 106 visible;
+Girón y Floridablanca ocultas suman 6 y, sabiendo que una es menor que 5 y la otra no, salen las dos exactas. Por eso la
+pantalla dice «oculto» (ayuda: «Cifra oculta para proteger a las personas (puede ser pequeña o estar oculta para que no
+se deduzca otra)») y nunca «menos de 5» en esta sección. Un test comprueba que intercambiar los valores de dos celdas
+ocultas (1/5/100 y 2/6/50) da exactamente el mismo JSON. En las comunas `eventos` es `null`.
 Componente listo para montar: `Components/CampanasElectorales/EventosCampana.jsx` (`campanaId`); no se muestra si la
 campaña no tiene eventos.
 
