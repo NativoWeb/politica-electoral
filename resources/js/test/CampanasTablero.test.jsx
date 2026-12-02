@@ -3,6 +3,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within, cleanup, act } from '@testing-library/react';
 
 vi.mock('@/Layouts/AppLayout', () => ({ default: ({ children }) => <div>{children}</div> }));
+// The events section has its own tests (CampanasEventos.test.jsx); here it renders nothing.
+vi.mock('@/Components/CampanasElectorales/EventosCampana', () => ({ default: () => null }));
 vi.mock('@inertiajs/react', () => ({
     Head: () => null,
     Link: ({ children, href, prefetch: _p, ...rest }) => <a href={href} {...rest}>{children}</a>,

@@ -11,6 +11,7 @@ import MapaCalor from '@/Components/CampanasElectorales/MapaCalor';
 import RankingTerritorios from '@/Components/CampanasElectorales/RankingTerritorios';
 import TablaTerritorios, { BotonPersonas } from '@/Components/CampanasElectorales/TablaTerritorios';
 import GraficoSemanal from '@/Components/CampanasElectorales/GraficoSemanal';
+import EventosCampana from '@/Components/CampanasElectorales/EventosCampana';
 import DetalleTerritorio, { PanelVacio } from '@/Components/CampanasElectorales/DetalleTerritorio';
 import PersonasTerritorio from '@/Components/CampanasElectorales/PersonasTerritorio';
 import FichaPersona from '@/Components/Reportes/FichaPersona';
@@ -375,6 +376,8 @@ export default function CampanaTablero(props) {
                         </div>
 
                         <div className="lg:col-span-12"><GraficoSemanal evolucion={tablero.evolucion} fechaEleccion={campana.fecha} /></div>
+                        {/* Events linked to this campaign (Eventos form); it renders nothing while there are none. */}
+                        <div className="lg:col-span-12 empty:hidden"><EventosCampana campanaId={id} /></div>
                     </div>
                 )}
 
