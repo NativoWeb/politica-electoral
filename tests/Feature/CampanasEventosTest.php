@@ -6,7 +6,6 @@ use App\Models\Campaign;
 use App\Models\CampaignEvent;
 use App\Models\ElectoralCampaign;
 use App\Models\User;
-use App\Services\CampanasElectorales\EventosCampana;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Inertia\Testing\AssertableInertia;
@@ -255,7 +254,17 @@ class CampanasEventosTest extends TestCase
         return $this->actingAs($user ?? $this->viewer())->getJson('/campanas-electorales/'.($c ?? $this->gobernacion)->id.'/tablero/eventos');
     }
 
-    public function test_figures_of_the_associated_events(): void
+    // No people figure by territory (attendees, nuevos) anywhere in the JSON: only activities.
+    private function assertSinDesglose(array $d): void
+    {
+        $this->assertFalse($d['desglose_personas']);
+        foreach ($d['por_territorio'] as $f) {
+            $this->assertSame(['id', 'nombre', 'tipo', 'municipio_id', 'eventos', 'proximos', 'compromisos'], array_keys($f), $f['nombre']);
+            $this->assertNotContains($f['tipo'], ['comuna', 'corregimiento'], 'Comunas only come from attendees.');
+        }
+    }
+
+    public function test_without_view_eventos_only_totals_of_people_with_k_and_activities_by_territory(): void
     {
         $this->escenarioEventos();
         $d = $this->estadisticas()->assertOk()->assertJsonPath('success', true)->json('data');
@@ -266,26 +275,54 @@ class CampanasEventosTest extends TestCase
         $this->assertSame(31, $d['asistentes']);
         $this->assertSame(30, $d['personas'], 'The same ficha in two events is one person.');
         $this->assertSame(7, $d['nuevos']);
-        $this->assertNull($d['por_aprobar'], '3 people: less than 5, also in the totals.');
+        $this->assertNull($d['por_aprobar'], '3 people: less than 5.');
         $this->assertSame(['pendiente' => 1, 'en_curso' => 0, 'cumplido' => 1, 'no_cumplido' => 0, 'total' => 2], $d['compromisos']);
+        $this->assertSinDesglose($d);
 
         $t = $d['por_territorio'];
-        // Girón (2) is hidden; Bucaramanga (29) too, or 31 - 29 would give Girón.
-        $this->assertSame(['eventos' => 1, 'asistentes' => null, 'nuevos' => null, 'compromisos' => 1],
-            array_intersect_key($t[$this->bucaramanga], array_flip(['eventos', 'asistentes', 'nuevos', 'compromisos'])));
-        $this->assertSame(1, $t[$this->giron]['eventos']);
-        $this->assertNull($t[$this->giron]['asistentes'], '2 attendees: less than 5.');
-        $this->assertNull($t[$this->giron]['nuevos']);
-        $this->assertSame(1, $t[$this->giron]['compromisos'], 'A compromiso with its own municipio counts there.');
-        $this->assertNull($t[$this->comuna1]['asistentes'], '3 attendees in the comuna: less than 5.');
-        $this->assertNull($t[$this->comuna2]['asistentes'], 'Hidden too, the only other comuna with attendees.');
-
-        $this->assertNoDeducible($d);
-        $this->assertNull($t[$this->comuna2]['eventos']);
-        $this->assertSame($this->bucaramanga, $t[$this->comuna2]['municipio_id']);
-        $this->assertSame('Comuna 2 - Nororiental', $t[$this->comuna2]['nombre']);
-        $this->assertNull($d['lista'], 'Without view.eventos there is no list.');
+        $this->assertSame(['eventos' => 1, 'proximos' => 1, 'compromisos' => 1],
+            array_intersect_key($t[$this->bucaramanga], array_flip(['eventos', 'proximos', 'compromisos'])));
+        $this->assertSame(['eventos' => 1, 'proximos' => 0, 'compromisos' => 1],
+            array_intersect_key($t[$this->giron], array_flip(['eventos', 'proximos', 'compromisos'])), 'A compromiso with its own municipio counts there.');
+        $this->assertNull($d['lista']);
         $this->assertFalse($d['ver_eventos']);
+    }
+
+    public function test_with_view_eventos_the_breakdown_is_exact(): void
+    {
+        $this->escenarioEventos();
+        foreach ([['view.campanas', 'view.eventos'], ['view.campanas', 'manage.eventos']] as $permisos) {
+            $d = $this->estadisticas($this->eventUser(Campaign::DEFAULT_ID, $permisos))->assertOk()->json('data');
+
+            $this->assertTrue($d['desglose_personas']);
+            $this->assertSame(3, $d['por_aprobar'], 'Exact: they see these attendees in Eventos.');
+            $t = $d['por_territorio'];
+            $this->assertSame(29, $t[$this->bucaramanga]['asistentes']);
+            $this->assertSame(6, $t[$this->bucaramanga]['nuevos']);
+            $this->assertSame(2, $t[$this->giron]['asistentes']);
+            $this->assertSame(1, $t[$this->giron]['nuevos']);
+            $this->assertSame(3, $t[$this->comuna1]['asistentes']);
+            $this->assertSame(7, $t[$this->comuna2]['asistentes']);
+            $this->assertNull($t[$this->comuna2]['eventos']);
+            $this->assertSame($this->bucaramanga, $t[$this->comuna2]['municipio_id']);
+            $this->assertSame('Comuna 2 - Nororiental', $t[$this->comuna2]['nombre']);
+        }
+    }
+
+    public function test_small_cells_cannot_be_subtracted_without_view_eventos(): void
+    {
+        // 1 / 1 / 100: with a breakdown, 102 - 100 would give the two small ones; without it there is only the total.
+        $c = $this->campana(['name' => 'Gobernación 1-1-100', 'cargo' => 'gobernacion', 'scope_level' => 'department']);
+        foreach ([$this->giron => 1, $this->lebrija => 1, $this->bucaramanga => 100] as $municipio => $n) {
+            $e = $this->makeEvent(Campaign::DEFAULT_ID, ['municipio_id' => $municipio]);
+            $this->vincular($e, $c);
+            $this->asistentes($e, 'aprobado', $n);
+        }
+        $d = $this->estadisticas(null, $c)->assertOk()->json('data');
+
+        $this->assertSame(102, $d['asistentes']);
+        $this->assertSinDesglose($d);
+        $this->assertSame(1, $d['por_territorio'][$this->giron]['eventos']);
     }
 
     public function test_the_list_only_with_view_eventos(): void
@@ -319,144 +356,28 @@ class CampanasEventosTest extends TestCase
         $this->assertSame(1, $d['realizados']);
         $this->assertSame(29, $d['asistentes']);
         $this->assertSame(6, $d['nuevos']);
-        $this->assertSame(29, $d['por_territorio'][$this->bucaramanga]['asistentes']);
-        $this->assertNull($d['por_territorio'][$this->comuna1]['asistentes']);
-        $this->assertNull($d['por_territorio'][$this->comuna2]['asistentes']);
+        $this->assertSinDesglose($d);
         $this->assertArrayNotHasKey($this->giron, $d['por_territorio']);
-        $this->assertNoDeducible($d);
         $this->assertSame(['pendiente' => 1, 'en_curso' => 0, 'cumplido' => 0, 'no_cumplido' => 0, 'total' => 1], $d['compromisos'],
             'The compromiso of Girón is outside the territory.');
+
+        $conEventos = $this->eventUser(Campaign::DEFAULT_ID, ['view.campanas', 'view.eventos'], territory: [$this->bucaramanga]);
+        $e = $this->estadisticas($conEventos)->assertOk()->json('data');
+        $this->assertSame(29, $e['por_territorio'][$this->bucaramanga]['asistentes']);
+        $this->assertArrayNotHasKey($this->giron, $e['por_territorio']);
     }
 
-    public function test_a_user_of_one_small_municipio_gets_no_exact_total(): void
+    public function test_a_user_of_one_small_municipio_gets_the_total_with_k_and_no_breakdown(): void
     {
         $this->escenarioEventos();
         $d = $this->estadisticas($this->viewer(territory: [$this->giron]))->assertOk()->json('data');
 
         $this->assertSame(1, $d['realizados']);
-        $this->assertNull($d['asistentes'], 'Total 2: less than 5, it is the Girón row.');
+        $this->assertNull($d['asistentes'], 'Total 2: less than 5.');
         $this->assertNull($d['personas']);
         $this->assertNull($d['nuevos']);
         $this->assertSame(0, $d['por_aprobar']);
-        $this->assertNull($d['por_territorio'][$this->giron]['asistentes']);
-        $this->assertNoDeducible($d);
-    }
-
-    public function test_a_lone_small_comuna_reserves_its_municipio_and_the_total(): void
-    {
-        $this->vincular($this->evento, $this->alcaldia);
-        $this->asistentes($this->evento, 'vinculado', 3, ['comuna_id' => $this->comuna1]);
-        $this->asistentes($this->evento, 'vinculado', 5);
-        $d = $this->estadisticas(null, $this->alcaldia)->assertOk()->json('data');
-        $t = $d['por_territorio'];
-
-        $this->assertNull($t[$this->comuna1]['asistentes']);
-        $this->assertNull($t[$this->bucaramanga]['asistentes'], '8 - nothing visible would give the comuna.');
-        $this->assertNull($d['asistentes']);
-        $this->assertNoDeducible($d);
-    }
-
-    // Departmental campaign with one realised event per municipio and the given attendees: the people part of the JSON.
-    private function figurasCon(array $porMunicipio): array
-    {
-        $c = $this->campana(['name' => 'Gobernación '.Str::random(4), 'cargo' => 'gobernacion', 'scope_level' => 'department']);
-        foreach ($porMunicipio as $municipio => $n) {
-            $e = $this->makeEvent(Campaign::DEFAULT_ID, ['municipio_id' => $municipio]);
-            $this->vincular($e, $c);
-            $this->asistentes($e, 'vinculado', $n);
-        }
-        $d = $this->estadisticas(null, $c)->assertOk()->json('data');
-        $this->assertStringNotContainsString('reservado', json_encode($d), 'No reason is ever given for a hidden cell.');
-
-        return [
-            'asistentes' => $d['asistentes'], 'personas' => $d['personas'], 'nuevos' => $d['nuevos'],
-            'filas' => array_map(fn ($f) => [$f['asistentes'], $f['nuevos']], $d['por_territorio']),
-        ];
-    }
-
-    // 1 / 5 / 100 and 2 / 6 / 50: the small cell and the one hidden to protect it come out the same, so swapping their
-    // values gives the very same JSON and none of them can be worked out.
-    public function test_hidden_cells_are_indistinguishable(): void
-    {
-        foreach ([[1, 5, 100], [2, 6, 50]] as [$pequena, $protege, $grande]) {
-            $a = $this->figurasCon([$this->giron => $pequena, $this->lebrija => $protege, $this->bucaramanga => $grande]);
-            $b = $this->figurasCon([$this->giron => $protege, $this->lebrija => $pequena, $this->bucaramanga => $grande]);
-
-            $this->assertNull($a['filas'][$this->giron][0]);
-            $this->assertNull($a['filas'][$this->lebrija][0]);
-            $this->assertSame($grande, $a['filas'][$this->bucaramanga][0]);
-            $this->assertSame($pequena + $protege + $grande, $a['asistentes']);
-            $this->assertSame($a, $b, "{$pequena}/{$protege}/{$grande}: swapping the hidden values changes nothing.");
-        }
-    }
-
-    // Whatever is shown, no hidden cell is the only unknown of its level: in each level (the comunas of a municipio
-    // under it, the municipios under the total) either its total is hidden or 0 or 2+ cells are.
-    private function assertNoDeducible(array $d): void
-    {
-        foreach (['asistentes', 'nuevos'] as $campo) {
-            $t = $d['por_territorio'];
-            foreach ($t as $f) {
-                $this->assertFalse($f[$campo] !== null && $f[$campo] > 0 && $f[$campo] < 5, "{$campo} {$f['nombre']} between 1 and 4");
-            }
-            $this->assertFalse($d[$campo] !== null && $d[$campo] > 0 && $d[$campo] < 5);
-            $niveles = [[$d[$campo], array_filter($t, fn ($f) => $f['municipio_id'] === $f['id'])]];
-            foreach ($t as $m) {
-                if ($m['municipio_id'] === $m['id']) {
-                    $niveles[] = [$m[$campo], array_filter($t, fn ($f) => $f['municipio_id'] === $m['id'] && $f['id'] !== $m['id'])];
-                }
-            }
-            foreach ($niveles as [$padre, $celdas]) {
-                $ocultas = count(array_filter($celdas, fn ($f) => $f[$campo] === null));
-                $this->assertTrue($padre === null || $ocultas !== 1, "{$campo}: one hidden cell under a visible total");
-            }
-        }
-    }
-
-    // Random levels: a hidden cell is never the only unknown under a visible total, nothing from 1 to 4 is shown,
-    // visible figures are exact and a zero is never hidden.
-    public function test_secondary_suppression_on_random_territories(): void
-    {
-        mt_srand(20261201);
-        for ($caso = 0; $caso < 500; $caso++) {
-            $filas = [];
-            $total = 0;
-            for ($m = 0; $m < mt_rand(1, 4); $m++) {
-                $mid = "m{$m}";
-                $sumaComunas = 0;
-                $comunas = [];
-                for ($c = 0; $c < mt_rand(0, 3); $c++) {
-                    $n = mt_rand(0, 8);
-                    $sumaComunas += $n;
-                    $comunas["{$mid}c{$c}"] = ['id' => "{$mid}c{$c}", 'municipio_id' => $mid, 'asistentes' => $n];
-                }
-                $valor = $sumaComunas + mt_rand(0, 6);
-                $total += $valor;
-                $filas[$mid] = ['id' => $mid, 'municipio_id' => $mid, 'asistentes' => $valor];
-                $filas += $comunas;
-            }
-            [$v, $tot] = EventosCampana::suprimir($filas, 'asistentes', $total);
-
-            $this->assertTrue($tot === null || $tot === $total);
-            $this->assertFalse($tot !== null && $tot > 0 && $tot < 5);
-            foreach ($filas as $id => $f) {
-                $this->assertTrue($v[$id] === null || $v[$id] === $f['asistentes']);
-                $this->assertFalse($v[$id] !== null && $v[$id] > 0 && $v[$id] < 5, "caso {$caso}: {$id} shown with {$v[$id]}");
-                if ($f['asistentes'] === 0) {
-                    $this->assertSame(0, $v[$id], 'A zero is never hidden.');
-                }
-            }
-            $niveles = [[$tot, array_keys(array_filter($filas, fn ($f) => $f['municipio_id'] === $f['id']))]];
-            foreach ($filas as $f) {
-                if ($f['municipio_id'] === $f['id']) {
-                    $niveles[] = [$v[$f['id']], array_keys(array_filter($filas, fn ($x) => $x['municipio_id'] === $f['id'] && $x['id'] !== $f['id']))];
-                }
-            }
-            foreach ($niveles as [$padre, $ids]) {
-                $ocultas = count(array_filter($ids, fn ($id) => $v[$id] === null));
-                $this->assertTrue($padre === null || $ocultas !== 1, "caso {$caso}: one hidden cell under a visible total");
-            }
-        }
+        $this->assertSinDesglose($d);
     }
 
     public function test_access_to_the_figures(): void

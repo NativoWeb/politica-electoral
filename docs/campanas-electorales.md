@@ -540,14 +540,23 @@ Mismos middlewares que el tablero (`feature:campanas` + `view.campanas|manage.ca
   **nuevos** (`aprobado`: ficha creada desde el evento) y **por aprobar** (`pendiente`).
 - **Por territorio:** municipio = el del evento; comuna = la del asistente. Compromisos: el municipio propio del
   compromiso o, si no tiene, el del evento.
-- **k = 5 para personas** (asistentes, nuevos, por aprobar y personas distintas), **también en los totales**, más
-  **supresión secundaria**: por niveles (las comunas de cada municipio bajo el municipio; los municipios bajo el total),
-  si en un nivel queda oculta exactamente una celda, se oculta también la siguiente más pequeña distinta de 0; si no hay
-  otra, se oculta el total de ese nivel. Así ninguna cifra oculta sale de restar el total menos lo visible (por ejemplo,
-  un usuario de un solo municipio con 2 asistentes no ve el total exacto). Un 0 nunca se oculta.
+- **Quien ve Eventos** (`view.eventos` o `manage.eventos`): desglose de personas por municipio y comuna (`asistentes`,
+  `nuevos`) **exacto**, sin k, totales exactos y la `lista` (máximo 50 eventos, con sus asistentes). Ya ve esos
+  asistentes, uno por uno, en el módulo de Eventos; esconderle cifras aquí no protege nada. `desglose_personas: true`.
+- **Quien no ve Eventos:** solo los **totales** de personas (asistentes, personas distintas, nuevos, por aprobar), con
+  **k = 5** (de 1 a 4 → `null`, «menos de 5»). Por territorio, solo actividades: eventos realizados, próximos y
+  compromisos, sin filas de comuna (las comunas salen de los asistentes). `desglose_personas: false`, `lista: null`.
 - **Eventos y compromisos** son actividades, no personas: siempre exactos.
-- **Lista** (`lista`, máximo 50 eventos, con sus asistentes): solo con `view.eventos` o `manage.eventos`, que ya ven
-  esos asistentes en el módulo de Eventos.
+
+**Por qué no hay supresión secundaria (decisión de la revisión):** se probó ocultar con k cada celda por territorio y,
+para que no se despejaran por resta, ocultar además la siguiente más pequeña (supresión secundaria). La revisión mostró
+tres agujeros seguidos: (1) el total exacto menos los territorios visibles daba la celda oculta; (2) distinguir «menos de
+5» de «oculta para proteger otra» la despejaba (Girón 1, Floridablanca 5, Bucaramanga 100, total 106: las ocultas suman 6
+y una es < 5); (3) aun con una sola etiqueta, varias celdas pequeñas que suman menos de k se despejan (1/1/100). En vez
+de seguir parchando, se quita la clase de problema: sin permiso de Eventos no hay desglose de personas, y con un solo
+total no hay resta posible; con permiso, el desglose es exacto porque esas personas ya se ven en Eventos. Los tests lo
+comprueban: sin `view.eventos` el JSON no trae `asistentes` ni `nuevos` por territorio ni filas de comuna (también con
+1/1/100 y con un usuario de un solo municipio), y con `view.eventos` o `manage.eventos` el desglose es exacto.
 
 ```json
 {"success": true, "data": {
@@ -555,19 +564,13 @@ Mismos middlewares que el tablero (`feature:campanas` + `view.campanas|manage.ca
   "asistentes": 31, "personas": 30, "nuevos": 7, "por_aprobar": null,
   "compromisos": {"pendiente": 1, "en_curso": 0, "cumplido": 1, "no_cumplido": 0, "total": 2},
   "por_territorio": {"uuid": {"id": "uuid", "nombre": "Bucaramanga", "tipo": "municipality", "municipio_id": "uuid",
-    "eventos": 1, "asistentes": null, "nuevos": null, "compromisos": 1}},
-  "lista": [{"id": "uuid", "nombre": "…", "fecha": "ISO", "municipio": "Bucaramanga", "realizado": true, "asistentes": 29}],
-  "lista_max": 50, "ver_eventos": true, "k": 5, "nota": "…"
+    "eventos": 1, "proximos": 1, "compromisos": 1}},
+  "desglose_personas": false, "lista": null, "lista_max": 50, "ver_eventos": false, "k": 5, "nota": "…"
 }}
 ```
 
-`null` en una cifra de personas = **oculta**, sin decir por qué: puede ser de 1 a 4 o estar oculta por la supresión
-secundaria. **Una sola etiqueta a propósito:** si el JSON o la pantalla distinguieran «menos de 5» de «oculta para
-proteger otra», la pequeña se despejaría. Ejemplo: Girón 1, Floridablanca 5 y Bucaramanga 100, con total 106 visible;
-Girón y Floridablanca ocultas suman 6 y, sabiendo que una es menor que 5 y la otra no, salen las dos exactas. Por eso la
-pantalla dice «oculto» (ayuda: «Cifra oculta para proteger a las personas (puede ser pequeña o estar oculta para que no
-se deduzca otra)») y nunca «menos de 5» en esta sección. Un test comprueba que intercambiar los valores de dos celdas
-ocultas (1/5/100 y 2/6/50) da exactamente el mismo JSON. En las comunas `eventos` es `null`.
+Con `view.eventos` cada fila trae además `"asistentes"` y `"nuevos"` (exactos), aparecen las comunas (con `eventos` y
+`proximos` en `null`) y llega la `lista`: `[{"id", "nombre", "fecha", "municipio", "realizado", "asistentes"}]`.
 Componente listo para montar: `Components/CampanasElectorales/EventosCampana.jsx` (`campanaId`); no se muestra si la
 campaña no tiene eventos.
 

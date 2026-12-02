@@ -110,18 +110,19 @@ class CampanasEventosPostgresTest extends TestCase
         $this->assertSame(16, $d['asistentes']);
         $this->assertSame(15, $d['personas'], 'The ficha in both events is one person (uuid cast to text).');
         $this->assertSame(8, $d['nuevos']);
-        $this->assertNull($d['por_aprobar'], '3: less than 5.');
-        // Girón (3) hidden, so Bucaramanga (13) too; Comuna A (3) hidden, so Comuna B (6) too.
-        $this->assertNull($d['por_territorio'][$this->bucaramanga]['asistentes']);
-        $this->assertStringNotContainsString('reservado', json_encode($d), 'A hidden cell never says why.');
-        $this->assertNull($d['por_territorio'][$this->comunas[0]]['asistentes']);
-        $this->assertNull($d['por_territorio'][$this->comunas[1]]['asistentes']);
-        $this->assertNull($d['por_territorio'][$this->giron]['asistentes']);
+        $this->assertSame(3, $d['por_aprobar'], 'With view.eventos the figures are exact.');
+        $this->assertSame(13, $d['por_territorio'][$this->bucaramanga]['asistentes']);
+        $this->assertSame(3, $d['por_territorio'][$this->comunas[0]]['asistentes']);
+        $this->assertSame(6, $d['por_territorio'][$this->comunas[1]]['asistentes']);
+        $this->assertSame(3, $d['por_territorio'][$this->giron]['asistentes']);
 
-        $bgaSolo = $this->actingAs($this->usuario(['view.campanas'], [$this->bucaramanga]))->getJson("/campanas-electorales/{$c->id}/tablero/eventos")->assertOk()->json('data');
-        $this->assertSame(13, $bgaSolo['asistentes']);
-        $this->assertSame(13, $bgaSolo['por_territorio'][$this->bucaramanga]['asistentes']);
-        $this->assertNull($bgaSolo['por_territorio'][$this->comunas[1]]['asistentes'], 'Its comunas stay hidden: 13 - 6 would not reveal Comuna A.');
+        $sinEventos = $this->actingAs($this->usuario(['view.campanas']))->getJson("/campanas-electorales/{$c->id}/tablero/eventos")->assertOk()->json('data');
+        $this->assertSame(16, $sinEventos['asistentes']);
+        $this->assertNull($sinEventos['por_aprobar'], '3: less than 5.');
+        $this->assertFalse($sinEventos['desglose_personas']);
+        $this->assertArrayNotHasKey($this->comunas[0], $sinEventos['por_territorio']);
+        $this->assertArrayNotHasKey('asistentes', $sinEventos['por_territorio'][$this->bucaramanga]);
+        $this->assertSame(1, $sinEventos['por_territorio'][$this->giron]['eventos']);
         // The Girón event counts for a Bucaramanga campaign (regional events are allowed), but a Girón-only user does
         // not see that campaign at all.
         $this->actingAs($this->usuario(['view.campanas'], [$this->giron]))->getJson("/campanas-electorales/{$c->id}/tablero/eventos")->assertNotFound();

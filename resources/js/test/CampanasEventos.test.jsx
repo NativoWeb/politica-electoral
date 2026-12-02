@@ -34,7 +34,6 @@ const EVENTO = {
     provincia: { id: 'p1' }, municipio: { id: 'm1' }, barrios: [], organizadores: [], figuras: [], campanas_electorales: [ARCH],
 };
 
-const AYUDA = 'Cifra oculta para proteger a las personas (puede ser pequeña o estar oculta para que no se deduzca otra)';
 const json = (body, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } }));
 const original = globalThis.fetch;
 
@@ -89,18 +88,30 @@ const DATOS = {
     hay_eventos: true, realizados: 2, proximos: 1, asistentes: 31, personas: 30, nuevos: 7, por_aprobar: 3,
     compromisos: { pendiente: 1, en_curso: 0, cumplido: 1, no_cumplido: 0, total: 2 },
     por_territorio: {
-        bga: { id: 'bga', nombre: 'Bucaramanga', tipo: 'municipality', municipio_id: 'bga', eventos: 1, asistentes: 29, nuevos: 6, compromisos: 1 },
-        c1: { id: 'c1', nombre: 'Comuna 1 - Norte', tipo: 'comuna', municipio_id: 'bga', eventos: null, asistentes: null, nuevos: 0, compromisos: 0 },
-        giron: { id: 'giron', nombre: 'Girón', tipo: 'municipality', municipio_id: 'giron', eventos: 1, asistentes: null, nuevos: null, compromisos: 1 },
+        bga: { id: 'bga', nombre: 'Bucaramanga', tipo: 'municipality', municipio_id: 'bga', eventos: 1, proximos: 1, compromisos: 1, asistentes: 29, nuevos: 6 },
+        c1: { id: 'c1', nombre: 'Comuna 1 - Norte', tipo: 'comuna', municipio_id: 'bga', eventos: null, proximos: null, compromisos: 0, asistentes: 3, nuevos: 0 },
+        giron: { id: 'giron', nombre: 'Girón', tipo: 'municipality', municipio_id: 'giron', eventos: 1, proximos: 0, compromisos: 1, asistentes: 2, nuevos: 1 },
     },
+    desglose_personas: true,
     lista: [{ id: 'ev1', nombre: 'Encuentro Norte', fecha: '2026-11-20T15:00:00+00:00', municipio: 'Bucaramanga', realizado: true, asistentes: 29 }],
     lista_max: 50, ver_eventos: true, k: 5, nota: 'Nota de prueba.',
 };
 
+// What arrives without view.eventos: totals of people with k, by territory only events and compromisos, no comunas.
+const SIN_EVENTOS = {
+    ...DATOS, por_aprobar: null, desglose_personas: false, lista: null, ver_eventos: false,
+    por_territorio: {
+        bga: { id: 'bga', nombre: 'Bucaramanga', tipo: 'municipality', municipio_id: 'bga', eventos: 1, proximos: 1, compromisos: 1 },
+        giron: { id: 'giron', nombre: 'Girón', tipo: 'municipality', municipio_id: 'giron', eventos: 1, proximos: 0, compromisos: 1 },
+    },
+};
+
+const encabezados = () => within(screen.getByRole('table')).getAllByRole('columnheader').map(c => c.textContent);
+
 describe('EventosCampana', () => {
     beforeEach(() => { globalThis.fetch = vi.fn(() => json({ success: true, data: DATOS })); });
 
-    it('shows the figures, the territories with «oculto» and the list with links', async () => {
+    it('with view.eventos: exact people by territory, comunas and the list with links', async () => {
         render(<EventosCampana campanaId="camp-1" />);
         await screen.findByRole('heading', { name: 'Eventos' });
 
@@ -110,33 +121,26 @@ describe('EventosCampana', () => {
         expect(screen.getByText('Por aprobar: 3')).toBeTruthy();
         expect(screen.getByText('Pendientes: 1 · Cumplidos: 1')).toBeTruthy();
 
+        expect(encabezados()).toEqual(['Territorio', 'Eventos', 'Próximos', 'Asistentes', 'Nuevos', 'Compromisos']);
         const filas = within(screen.getByRole('table')).getAllByRole('row').slice(1);
         expect(filas.map(f => within(f).getByRole('rowheader').textContent)).toEqual(['Bucaramanga', 'Comuna 1 - Norte', 'Girón']);
-        expect(within(filas[0]).getAllByRole('cell')[1].textContent).toBe('29');
-        for (const fila of [filas[1], filas[2]]) {
-            const celda = within(fila).getAllByRole('cell')[1];
-            expect(celda.textContent).toBe('oculto');
-            expect(within(celda).getByTitle(AYUDA)).toBeTruthy();
-        }
-        expect(document.body.textContent).not.toContain('menos de 5');
+        expect(within(filas[1]).getAllByRole('cell').map(c => c.textContent)).toEqual(['—', '—', '3', '0', '0']);
+        expect(within(filas[2]).getAllByRole('cell').map(c => c.textContent)).toEqual(['1', '0', '2', '1', '1']);
         expect(screen.getByRole('link', { name: 'Encuentro Norte' }).getAttribute('href')).toBe('/eventos/ev1');
     });
 
-    it('hidden totals of people read «oculto» with the same explanation', async () => {
-        globalThis.fetch = vi.fn(() => json({ success: true, data: { ...DATOS, asistentes: null, personas: null, nuevos: null, por_aprobar: null } }));
-        render(<EventosCampana campanaId="camp-1" />);
-        const tarjeta = (await screen.findAllByText('Asistentes')).find(n => n.tagName === 'P').parentElement;
-        expect(tarjeta.textContent).toContain('oculto');
-        expect(tarjeta.textContent).toContain('Personas distintas: oculto');
-        expect(screen.getByText(/Por aprobar:/).textContent).toBe('Por aprobar: oculto');
-        expect(screen.getAllByTitle(AYUDA).filter(n => !n.closest('table'))).toHaveLength(4);
-        expect(document.body.textContent).not.toContain('menos de 5');
-    });
-
-    it('without view.eventos there is no list nor links', async () => {
-        globalThis.fetch = vi.fn(() => json({ success: true, data: { ...DATOS, lista: null, ver_eventos: false } }));
+    it('without view.eventos: no people by territory, totals with «menos de 5», no list nor links', async () => {
+        globalThis.fetch = vi.fn(() => json({ success: true, data: { ...SIN_EVENTOS, personas: null, nuevos: null } }));
         render(<EventosCampana campanaId="camp-1" />);
         await screen.findByRole('heading', { name: 'Eventos' });
+
+        expect(encabezados()).toEqual(['Territorio', 'Eventos', 'Próximos', 'Compromisos']);
+        expect(within(screen.getByRole('table')).getAllByRole('row').slice(1).map(f => within(f).getByRole('rowheader').textContent))
+            .toEqual(['Bucaramanga', 'Girón']);
+        expect(screen.getByText('Personas distintas: menos de 5')).toBeTruthy();
+        expect(screen.getByText('Por aprobar: menos de 5')).toBeTruthy();
+        const nuevos = (await screen.findAllByText('Asistentes nuevos'))[0].parentElement;
+        expect(nuevos.textContent).toContain('menos de 5');
         expect(screen.queryByRole('link')).toBeNull();
     });
 
