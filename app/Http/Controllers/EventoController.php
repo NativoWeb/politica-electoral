@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Actions\Eventos\ApproveAttendees;
 use App\Actions\Eventos\RegisterAttendee;
+use App\Actions\Eventos\SyncElectoralCampaigns;
 use App\Actions\Eventos\UndoEventImport;
 use App\Exports\GenericExport;
 use App\Http\Controllers\Concerns\ScopesTerritory;
@@ -86,6 +87,7 @@ class EventoController extends Controller
             'provincias' => $this->provincias(),
             'tipos' => $this->tipos(),
             'statuses' => CampaignEvent::STATUSES,
+            'campanasElectorales' => $this->canManage() ? $this->electorales()->opciones($this->campaign()->ownId()) : null,
             'can' => ['manage' => $this->canManage(), 'view' => $canSeeAttendees, 'register' => $this->canRegister()],
         ]);
     }
@@ -129,7 +131,8 @@ class EventoController extends Controller
         ]);
 
         return Inertia::render('Eventos/Show', [
-            'evento' => $this->detail($event),
+            'evento' => $this->detail($event) + ['campanas_electorales' => $this->electorales()->asociadas($event)],
+            'campanasElectorales' => $editable ? $this->electorales()->opciones($event->campaign_id) : null,
             'asistentes' => $asistentes,
             'kpis' => $this->kpis($event),
             'filters' => $filters,
@@ -202,8 +205,11 @@ class EventoController extends Controller
         $this->authorizeGeo($data['municipio_id']);
         $this->assertDateOrder($data, null);
         $own = $this->campaign()->ownId();
+        $electorales = array_key_exists(SyncElectoralCampaigns::FIELD, $data) && $own !== null
+            ? $this->electorales()->resolver($own, [], $data[SyncElectoralCampaigns::FIELD])
+            : null;
 
-        $event = DB::transaction(function () use ($data, $own, $request) {
+        $event = DB::transaction(function () use ($data, $own, $request, $electorales) {
             $event = new CampaignEvent($this->eventAttributes($data));
             $event->forceFill([
                 'campaign_id' => $own,
@@ -212,6 +218,9 @@ class EventoController extends Controller
                 'created_by' => $request->user()->id,
             ])->save();
             $this->syncLists($event, $data);
+            if ($electorales !== null) {
+                $this->electorales()->guardar($event, [], $electorales);
+            }
 
             return $event;
         });
@@ -235,6 +244,11 @@ class EventoController extends Controller
         DB::transaction(function () use ($event, $data) {
             $event->fill($this->eventAttributes($data))->save();
             $this->syncLists($event, $data);
+            if (array_key_exists(SyncElectoralCampaigns::FIELD, $data)) {
+                DB::table('events')->where('id', $event->id)->lockForUpdate()->first(['id']);
+                $antes = $this->electorales()->idsDe($event->id);
+                $this->electorales()->guardar($event, $antes, $this->electorales()->resolver($event->campaign_id, $antes, $data[SyncElectoralCampaigns::FIELD]));
+            }
         });
 
         return $this->done($request, 'Evento actualizado.', $this->detail($event->fresh()));
@@ -1022,6 +1036,11 @@ class EventoController extends Controller
     private function canManage(): bool
     {
         return (bool) request()->user()?->hasPermission('manage.eventos');
+    }
+
+    private function electorales(): SyncElectoralCampaigns
+    {
+        return app(SyncElectoralCampaigns::class);
     }
 
     private function canView(): bool

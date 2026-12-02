@@ -646,3 +646,79 @@ se importan de `electoral_results` ni de `turnout_metrics`. El comparativo con l
 Reversa: `git revert` + `php artisan migrate:rollback --step=1` (con `pg_dump` de las 2 tablas antes). Los puestos
 creados se quedan; quitarlos es aparte y con aprobación: revertir antes las comunas que tomaron
 (`geo:revertir-comunas`, `docs/geografia.md`) y luego `DELETE FROM puestos_votacion WHERE fuente = 'digitado campañas'`.
+
+# Fase D: Eventos asociados a campañas electorales
+
+Un evento especial se puede asociar, de forma opcional, a una o varias campañas electorales de **su mismo grupo
+político**. Asociarlo no confirma a nadie: los asistentes no cuentan como confirmados ni como fichas registradas de la
+campaña.
+
+## ADR-FD — decisiones
+
+- **Tabla:** pivote `electoral_campaign_events` (migración `2026_12_03_000001_create_electoral_campaign_events_table`):
+  `electoral_campaign_id` + `event_id` como llave compuesta (un doble envío no duplica), `created_by`, `created_at`,
+  índice por `event_id`. Borrar la campaña o el evento borra la fila (cascade). No se toca la tabla `events`.
+- **Quién asocia:** quien puede editar el evento (`manage.eventos`, grupo propio), y solo con el módulo encendido y
+  `view.campanas` o `manage.campanas`. Sin eso, el campo no aparece y la clave `electoral_campaign_ids` se ignora.
+- **Validación (422 bajo `electoral_campaign_ids`):** campaña de otro grupo, inexistente, fuera del territorio del
+  usuario, id inválido o repetido. Una campaña **archivada** no se puede asociar de nuevo; si ya estaba, se conserva o se
+  quita. Un usuario con territorio no borra las asociaciones a campañas que no ve.
+- **Eventos regionales (decisión del coordinador, no de Marly):** un evento se puede asociar a una campaña aunque su
+  municipio esté **fuera del territorio de la campaña** (por ejemplo, un evento en Girón para la Alcaldía de
+  Bucaramanga). No se valida.
+- **Auditoría:** `event.electoral_campaigns.updated` (entidad `evento`) con `before_state`/`after_state` de los ids y,
+  en `metadata`, las agregadas y quitadas. Solo cuando algo cambia.
+- **Formulario:** `EventoFormModal` recibe `campanasElectorales` (campañas activas del grupo; `null` = sin campo). Clave
+  ausente = sin cambio; `[]` = quitar todas. El detalle del evento muestra `evento.campanas_electorales`.
+
+## Estadísticas — `GET /campanas-electorales/{id}/tablero/eventos`
+
+Mismos middlewares que el tablero (`feature:campanas` + `view.campanas|manage.campanas`) y el mismo acceso
+(`ElectoralCampaignAccess::find`: otro grupo o fuera del territorio = 404). Sin caché.
+
+- **Eventos contados:** asociados, del grupo de la campaña, no borrados, no cancelados y dentro del territorio del
+  usuario. Realizados = `starts_at <= ahora`; los demás son «próximos».
+- **Asistentes** (de los realizados, sin `descartado`), **personas distintas** (misma ficha o cédula una vez),
+  **nuevos** (`aprobado`: ficha creada desde el evento) y **por aprobar** (`pendiente`).
+- **Por territorio:** municipio = el del evento; comuna = la del asistente. Compromisos: el municipio propio del
+  compromiso o, si no tiene, el del evento.
+- **Quien ve Eventos** (`view.eventos` o `manage.eventos`): todas las cifras de personas **exactas**, sin k: totales
+  (asistentes, personas distintas, nuevos, por aprobar), desglose por municipio y comuna (`asistentes`, `nuevos`) y la
+  `lista` (máximo 50 eventos, con sus asistentes). Ya ve esos asistentes, uno por uno, en el módulo de Eventos;
+  esconderle cifras aquí no protege nada. `desglose_personas: true`.
+- **Quien no ve Eventos:** **ninguna cifra de personas**, ni totales: el JSON no trae `asistentes`, `personas`,
+  `nuevos` ni `por_aprobar`. Solo actividades: eventos realizados, próximos y compromisos (totales y por territorio),
+  sin filas de comuna (las comunas salen de los asistentes). `desglose_personas: false`, `lista: null`, y la pantalla
+  dice «Las cifras de asistentes las ve quien maneja Eventos.».
+- **Eventos y compromisos** son actividades, no personas: siempre exactos.
+
+**Por qué no hay k ni supresión secundaria (decisión de la revisión):** se probó ocultar con k cada celda por territorio
+y, para que no se despejaran por resta, ocultar además la siguiente más pequeña (supresión secundaria). La revisión
+mostró agujeros seguidos: (1) el total exacto menos los territorios visibles daba la celda oculta; (2) distinguir «menos
+de 5» de «oculta para proteger otra» la despejaba (Girón 1, Floridablanca 5, Bucaramanga 100, total 106); (3) aun con
+una sola etiqueta, varias celdas pequeñas que suman menos de k se despejan (1/1/100); (4) aun dejando solo totales con
+k, se restan entre campañas o vistas (la campaña A con los eventos E1 y E2 menos la B con solo E1 da los asistentes de
+E2; igual entre dos usuarios con territorios distintos). En vez de seguir parchando, se quita la clase de problema: sin
+permiso de Eventos no sale ninguna cifra de personas; con permiso, todo exacto porque esas personas ya se ven en
+Eventos. Los tests lo comprueban: sin `view.eventos` el JSON no trae ninguna cifra de personas (también con 1/1/100 y con
+un usuario de un solo municipio), y con `view.eventos` o `manage.eventos` todo es exacto.
+
+```json
+{"success": true, "data": {
+  "hay_eventos": true, "realizados": 2, "proximos": 1,
+  "compromisos": {"pendiente": 1, "en_curso": 0, "cumplido": 1, "no_cumplido": 0, "total": 2},
+  "por_territorio": {"uuid": {"id": "uuid", "nombre": "Bucaramanga", "tipo": "municipality", "municipio_id": "uuid",
+    "eventos": 1, "proximos": 1, "compromisos": 1}},
+  "desglose_personas": false, "lista": null, "lista_max": 50, "ver_eventos": false,
+  "nota": "Las cifras de asistentes las ve quien maneja Eventos."
+}}
+```
+
+Con `view.eventos` o `manage.eventos` llegan además `"asistentes"`, `"personas"`, `"nuevos"` y `"por_aprobar"` (exactos),
+cada fila trae `"asistentes"` y `"nuevos"`, aparecen las comunas (con `eventos` y `proximos` en `null`) y llega la
+`lista`: `[{"id", "nombre", "fecha", "municipio", "realizado", "asistentes"}]`.
+Componente listo para montar: `Components/CampanasElectorales/EventosCampana.jsx` (`campanaId`); no se muestra si la
+campaña no tiene eventos.
+
+Reversa de la fase: revertir los commits y `php artisan migrate:rollback --path=database/migrations/2026_12_03_000001_create_electoral_campaign_events_table.php`
+(borra las asociaciones; exportar antes la tabla si tiene datos).
