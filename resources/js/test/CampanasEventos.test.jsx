@@ -88,7 +88,7 @@ const DATOS = {
     hay_eventos: true, realizados: 2, proximos: 1, asistentes: 31, personas: 30, nuevos: 7, por_aprobar: 3,
     compromisos: { pendiente: 1, en_curso: 0, cumplido: 1, no_cumplido: 0, total: 2 },
     por_territorio: {
-        bga: { id: 'bga', nombre: 'Bucaramanga', tipo: 'municipality', municipio_id: 'bga', eventos: 1, asistentes: 29, nuevos: 6, compromisos: 1 },
+        bga: { id: 'bga', nombre: 'Bucaramanga', tipo: 'municipality', municipio_id: 'bga', eventos: 1, asistentes: null, asistentes_reservado: true, nuevos: 6, compromisos: 1 },
         c1: { id: 'c1', nombre: 'Comuna 1 - Norte', tipo: 'comuna', municipio_id: 'bga', eventos: null, asistentes: null, nuevos: 0, compromisos: 0 },
         giron: { id: 'giron', nombre: 'Girón', tipo: 'municipality', municipio_id: 'giron', eventos: 1, asistentes: null, nuevos: null, compromisos: 1 },
     },
@@ -113,6 +113,9 @@ describe('EventosCampana', () => {
         expect(filas.map(f => within(f).getByRole('rowheader').textContent)).toEqual(['Bucaramanga', 'Comuna 1 - Norte', 'Girón']);
         expect(within(filas[1]).getAllByRole('cell')[1].textContent).toBe('menos de 5');
         expect(within(filas[2]).getAllByRole('cell')[1].textContent).toBe('menos de 5');
+        const reservada = within(filas[0]).getAllByRole('cell')[1];
+        expect(reservada.textContent).toBe('reservado');
+        expect(within(reservada).getByTitle('Se oculta para que no se pueda deducir una cifra pequeña')).toBeTruthy();
         expect(screen.getByRole('link', { name: 'Encuentro Norte' }).getAttribute('href')).toBe('/eventos/ev1');
     });
 
@@ -123,6 +126,15 @@ describe('EventosCampana', () => {
         expect(tarjeta.textContent).toContain('menos de 5');
         expect(screen.getByText('Personas distintas: menos de 5')).toBeTruthy();
         expect(screen.getByText('Por aprobar: menos de 5')).toBeTruthy();
+    });
+
+    it('a total hidden by the secondary suppression reads «reservado», not «menos de 5»', async () => {
+        globalThis.fetch = vi.fn(() => json({ success: true, data: { ...DATOS, asistentes: null, reservados: { asistentes: true, nuevos: false } } }));
+        render(<EventosCampana campanaId="camp-1" />);
+        const tarjeta = (await screen.findAllByText('Asistentes')).find(n => n.tagName === 'P').parentElement;
+        expect(tarjeta.textContent).toContain('reservado');
+        expect(tarjeta.textContent).not.toContain('menos de 5');
+        expect(within(tarjeta).getByTitle('Se oculta para que no se pueda deducir una cifra pequeña')).toBeTruthy();
     });
 
     it('without view.eventos there is no list nor links', async () => {

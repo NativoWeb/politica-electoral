@@ -552,16 +552,19 @@ Mismos middlewares que el tablero (`feature:campanas` + `view.campanas|manage.ca
 ```json
 {"success": true, "data": {
   "hay_eventos": true, "realizados": 2, "proximos": 1,
-  "asistentes": 31, "personas": 30, "nuevos": 7, "por_aprobar": null,
+  "asistentes": 31, "personas": 30, "nuevos": 7, "por_aprobar": null, "reservados": {"asistentes": false, "nuevos": false},
   "compromisos": {"pendiente": 1, "en_curso": 0, "cumplido": 1, "no_cumplido": 0, "total": 2},
   "por_territorio": {"uuid": {"id": "uuid", "nombre": "Bucaramanga", "tipo": "municipality", "municipio_id": "uuid",
-    "eventos": 1, "asistentes": null, "nuevos": null, "compromisos": 1}},
+    "eventos": 1, "asistentes": null, "asistentes_reservado": true, "nuevos": null, "nuevos_reservado": true, "compromisos": 1}},
   "lista": [{"id": "uuid", "nombre": "…", "fecha": "ISO", "municipio": "Bucaramanga", "realizado": true, "asistentes": 29}],
   "lista_max": 50, "ver_eventos": true, "k": 5, "nota": "…"
 }}
 ```
 
-`null` en una cifra de personas = «menos de 5» u oculta por supresión secundaria. En las comunas `eventos` es `null`.
+`null` en una cifra de personas = «menos de 5» (de 1 a 4), salvo que su marca de reserva esté en `true`
+(`asistentes_reservado`/`nuevos_reservado` en cada fila y `reservados.asistentes`/`reservados.nuevos` en los totales):
+entonces la cifra es 5 o más y se oculta por la supresión secundaria; la pantalla dice «reservado», con la ayuda «Se
+oculta para que no se pueda deducir una cifra pequeña», nunca «menos de 5». En las comunas `eventos` es `null`.
 Componente listo para montar: `Components/CampanasElectorales/EventosCampana.jsx` (`campanaId`); no se muestra si la
 campaña no tiene eventos.
 

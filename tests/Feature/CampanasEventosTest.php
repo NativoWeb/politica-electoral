@@ -279,6 +279,12 @@ class CampanasEventosTest extends TestCase
         $this->assertSame(1, $t[$this->giron]['compromisos'], 'A compromiso with its own municipio counts there.');
         $this->assertNull($t[$this->comuna1]['asistentes'], '3 attendees in the comuna: less than 5.');
         $this->assertNull($t[$this->comuna2]['asistentes'], 'Hidden too, the only other comuna with attendees.');
+        $this->assertTrue($t[$this->bucaramanga]['asistentes_reservado'], '29 is not «menos de 5»: it is reserved.');
+        $this->assertTrue($t[$this->bucaramanga]['nuevos_reservado']);
+        $this->assertTrue($t[$this->comuna2]['asistentes_reservado']);
+        $this->assertFalse($t[$this->giron]['asistentes_reservado'], '2 is «menos de 5».');
+        $this->assertFalse($t[$this->comuna1]['asistentes_reservado']);
+        $this->assertSame(['asistentes' => false, 'nuevos' => false], $d['reservados']);
         $this->assertNoDeducible($d);
         $this->assertNull($t[$this->comuna2]['eventos']);
         $this->assertSame($this->bucaramanga, $t[$this->comuna2]['municipio_id']);
@@ -334,10 +340,28 @@ class CampanasEventosTest extends TestCase
 
         $this->assertSame(1, $d['realizados']);
         $this->assertNull($d['asistentes'], 'Total 2: less than 5, it is the Girón row.');
+        $this->assertSame(['asistentes' => false, 'nuevos' => false], $d['reservados'], 'Hidden by k, not reserved.');
         $this->assertNull($d['personas']);
         $this->assertNull($d['nuevos']);
         $this->assertSame(0, $d['por_aprobar']);
         $this->assertNull($d['por_territorio'][$this->giron]['asistentes']);
+        $this->assertNoDeducible($d);
+    }
+
+    public function test_a_lone_small_comuna_reserves_its_municipio_and_the_total(): void
+    {
+        $this->vincular($this->evento, $this->alcaldia);
+        $this->asistentes($this->evento, 'vinculado', 3, ['comuna_id' => $this->comuna1]);
+        $this->asistentes($this->evento, 'vinculado', 5);
+        $d = $this->estadisticas(null, $this->alcaldia)->assertOk()->json('data');
+        $t = $d['por_territorio'];
+
+        $this->assertNull($t[$this->comuna1]['asistentes']);
+        $this->assertFalse($t[$this->comuna1]['asistentes_reservado'], '3: «menos de 5».');
+        $this->assertNull($t[$this->bucaramanga]['asistentes'], '8 - nothing visible would give the comuna.');
+        $this->assertTrue($t[$this->bucaramanga]['asistentes_reservado']);
+        $this->assertNull($d['asistentes']);
+        $this->assertSame(['asistentes' => true, 'nuevos' => false], $d['reservados']);
         $this->assertNoDeducible($d);
     }
 

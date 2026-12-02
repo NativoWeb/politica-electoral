@@ -63,6 +63,7 @@ class EventosCampana
             $porTerritorio[$id] ??= [
                 'id' => $id, 'nombre' => $u->canonical_name, 'tipo' => $u->type, 'municipio_id' => $esComuna ? $u->parent_id : $id,
                 'eventos' => $esComuna ? null : 0, 'asistentes' => 0, 'nuevos' => 0, 'compromisos' => 0,
+                'asistentes_reservado' => false, 'nuevos_reservado' => false,
             ];
 
             return $id;
@@ -88,10 +89,16 @@ class EventosCampana
 
         $verEventos = $this->veEventos();
         $realizadosN = (int) $eventosPorMunicipio->sum();
+        // null with «reservado» = hidden by the secondary suppression (the figure is 5 or more); null alone = 1 to 4.
+        $k = (int) config('campanas_electorales.tablero.k');
         $total = [];
+        $reservados = [];
         foreach (['asistentes', 'nuevos'] as $campo) {
-            [$visibles, $total[$campo]] = self::suprimir($porTerritorio, $campo, (int) ($totales->{$campo} ?? 0));
+            $exacto = (int) ($totales->{$campo} ?? 0);
+            [$visibles, $total[$campo]] = self::suprimir($porTerritorio, $campo, $exacto);
+            $reservados[$campo] = $total[$campo] === null && $exacto >= $k;
             foreach ($visibles as $id => $v) {
+                $porTerritorio[$id]["{$campo}_reservado"] = $v === null && $porTerritorio[$id][$campo] >= $k;
                 $porTerritorio[$id][$campo] = $v;
             }
         }
@@ -104,12 +111,13 @@ class EventosCampana
             'personas' => TableroCampana::ocultar((int) ($totales->personas ?? 0)),
             'nuevos' => $total['nuevos'],
             'por_aprobar' => TableroCampana::ocultar((int) ($totales->por_aprobar ?? 0)),
+            'reservados' => $reservados,
             'compromisos' => $porEstado + ['total' => array_sum($porEstado)],
             'por_territorio' => $porTerritorio,
             'lista' => $verEventos ? $this->lista($c) : null,
             'lista_max' => self::LISTA_MAX,
             'ver_eventos' => $verEventos,
-            'k' => (int) config('campanas_electorales.tablero.k'),
+            'k' => $k,
             'nota' => self::NOTA,
         ];
     }
