@@ -575,11 +575,11 @@ describe('Fases A y R3 en el tablero', () => {
     const conRef = () => {
         rutas[`/tablero/territorio/${IDS.giron}`] = () => json({ success: true, data: detalleTerritorio(tableroConReferencia().territorios[0]) });
         rutas['/referencias/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb/puestos'] = () => json({ success: true, data: {
-            unidad: { id: IDS.giron, nombre: 'Girón', tipo: 'municipality' },
+            unidad: { id: IDS.giron, nombre: 'Girón', tipo: 'municipality' }, nuestro: true,
             puestos: [{ id: 'p1', nombre: 'IE SAN JUAN', digitado: false, valores: { mesas: 10, habilitados: 2000, hombres: null, mujeres: null, votaron: 1000 },
-                tenemos: { votantes: null, lideres: 0 }, pct_votaron: null, participacion: 0.5 }],
+                tenemos: { votantes: 3, lideres: 0 }, pct_votaron: 0.003, participacion: 0.5 }],
             no_cruza: [{ clave: 'sin_puesto', etiqueta: 'Sin puesto de votación', votantes: 40, lideres: 2 }],
-            cobertura: { con_puesto: null, fichas: 50, pct: null }, nota: 'Tenemos = fichas cuyo puesto…',
+            cobertura: { con_puesto: 10, fichas: 50, pct: 0.2 }, nota: 'Tenemos = fichas cuyo puesto…',
         } });
     };
 
@@ -602,7 +602,7 @@ describe('Fases A y R3 en el tablero', () => {
         expect(leyenda).toHaveTextContent('Sin dato de votaron: color por cantidad de fichas');
     });
 
-    it('the panel shows the reference of the territory and its puestos with «menos de 5»', async () => {
+    it('the panel shows the reference of the territory and its puestos, exact for who has view.votantes', async () => {
         conRef();
         render(<Tablero {...tableroConReferencia()} />);
         fireEvent.click(await screen.findByTestId(`poligono-${IDS.giron}`));
@@ -615,9 +615,10 @@ describe('Fases A y R3 en el tablero', () => {
         const lista = await within(d).findByRole('list', { name: 'Puestos de votación' });
         expect(lista.className).not.toContain('sm:hidden');
         expect(within(d).getByRole('table', { name: 'Puestos de votación', hidden: true }).className).toMatch(/^hidden /);
-        expect(within(lista).getByRole('listitem')).toHaveTextContent('IE SAN JUANMesas 10 · Habilitados 2.000 · Votaron 1.000Tenemos menos de 5 · — de votaron · Líderes 0');
+        expect(within(lista).getByRole('listitem')).toHaveTextContent('IE SAN JUANMesas 10 · Habilitados 2.000 · Votaron 1.000Tenemos 3 · 0,3 % de votaron · Líderes 0');
         expect(d.querySelector('[data-balde="sin_puesto"]')).toHaveTextContent('Sin puesto de votación: 40');
-        expect(d).toHaveTextContent('Menos de 5 de 50 fichas del municipio tienen puesto de votación escrito.');
+        expect(d).toHaveTextContent('10 de 50 fichas del municipio (20 %) tienen puesto de votación escrito');
+        expect(d.querySelector('[data-testid^="puestos-"]')).not.toHaveTextContent('menos de 5');
     });
 
     it('the chosen territory goes to the URL (?sel=) and a reload opens it again; an unknown one is dropped', async () => {

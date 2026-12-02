@@ -249,13 +249,13 @@ describe('Detalle: comparativo con la referencia (R3) y puestos (R4)', () => {
         expect(screen.getByText('Votaron 23.000 · tenemos 2.000 → 8,7 % · meta 10.000 → 20 %')).toBeTruthy();
     });
 
-    it('«Referencia» of a comuna opens its figures, the sentence and its puestos; «menos de 5» in gray', async () => {
+    it('«Referencia» of a comuna opens its figures, the sentence and its puestos with our exact figures', async () => {
         globalThis.fetch = vi.fn((url) => (String(url).includes('/puestos?unidad=c1')
             ? json({ success: true, data: {
-                unidad: { id: 'c1', nombre: 'Comuna 1 - Norte', tipo: 'comuna' },
+                unidad: { id: 'c1', nombre: 'Comuna 1 - Norte', tipo: 'comuna' }, nuestro: true,
                 puestos: [
-                    { id: 'p1', nombre: 'IE INEM SEDE A', digitado: false, valores: { mesas: 22, habilitados: 7900, hombres: null, mujeres: null, votaron: 5100 }, tenemos: { votantes: 12, lideres: null }, pct_votaron: 0.0024, participacion: 0.6456 },
-                    { id: 'p2', nombre: 'COLEGIO NUEVO SOL', digitado: true, valores: { mesas: null, habilitados: null, hombres: null, mujeres: null, votaron: null }, tenemos: { votantes: null, lideres: 0 }, pct_votaron: null, participacion: null },
+                    { id: 'p1', nombre: 'IE INEM SEDE A', digitado: false, valores: { mesas: 22, habilitados: 7900, hombres: null, mujeres: null, votaron: 5100 }, tenemos: { votantes: 12, lideres: 2 }, pct_votaron: 0.0024, participacion: 0.6456 },
+                    { id: 'p2', nombre: 'COLEGIO NUEVO SOL', digitado: true, valores: { mesas: null, habilitados: null, hombres: null, mujeres: null, votaron: null }, tenemos: { votantes: 3, lideres: 0 }, pct_votaron: null, participacion: null },
                 ],
                 no_cruza: null, cobertura: { con_puesto: 2600, fichas: 37000, pct: 0.0703 }, nota: 'Tenemos = fichas cuyo puesto de votación escrito coincide…',
             } })
@@ -265,8 +265,9 @@ describe('Detalle: comparativo con la referencia (R3) y puestos (R4)', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Referencia de Comuna 1 - Norte' }));
         expect(screen.getByText('En Comuna 1 - Norte votaron 23.000; tenemos 2.000 votantes → 8,7 %; la meta es 10.000 → vamos en 20 %.')).toBeTruthy();
         const tabla = await screen.findByRole('table', { name: 'Puestos de votación' });
-        expect(within(tabla).getByRole('rowheader', { name: 'IE INEM SEDE A' }).closest('tr')).toHaveTextContent('IE INEM SEDE A227.9005.100120,2 %menos de 5');
-        expect(within(tabla).getByRole('rowheader', { name: /COLEGIO NUEVO SOL/ }).closest('tr')).toHaveTextContent('(agregado por el equipo)———menos de 5—0');
+        expect(within(tabla).getByRole('rowheader', { name: 'IE INEM SEDE A' }).closest('tr')).toHaveTextContent('IE INEM SEDE A227.9005.100120,2 %2');
+        expect(within(tabla).getByRole('rowheader', { name: /COLEGIO NUEVO SOL/ }).closest('tr')).toHaveTextContent('(agregado por el equipo)———3—0');
+        expect(within(tabla).getByRole('columnheader', { name: 'Tenemos' })).toBeTruthy();
         expect(screen.getByText(/2.600 de 37.000 fichas del municipio \(7 %\) tienen puesto de votación escrito/)).toBeTruthy();
         expect(llamadas('GET', '/campanas-electorales/e1/referencias/r1/puestos?unidad=c1')).toHaveLength(1);
     });
@@ -279,6 +280,23 @@ describe('Detalle: comparativo con la referencia (R3) y puestos (R4)', () => {
         expect(screen.getByText(/En Bucaramanga \(comunas con dato: 1 de 3\)/)).toBeTruthy();
         expect(await screen.findByText('Este territorio ya no está en tu campaña.')).toBeTruthy();
         expect(screen.getByRole('button', { name: 'Reintentar' })).toBeTruthy();
+    });
+
+    it('without view.votantes the puestos bring only the reference figures and say who sees ours', async () => {
+        globalThis.fetch = vi.fn(() => json({ success: true, data: {
+            unidad: { id: 'c1', nombre: 'Comuna 1 - Norte', tipo: 'comuna' }, nuestro: false,
+            puestos: [{ id: 'p1', nombre: 'IE INEM SEDE A', digitado: false, valores: { mesas: 22, habilitados: 7900, hombres: null, mujeres: null, votaron: 5100 }, participacion: 0.6456 }],
+            no_cruza: null, cobertura: null, nota: 'Las fichas por puesto las ve quien tiene acceso a Votantes.',
+        } }));
+        render(<Detalle {...props({ can: { edit: false } })} />);
+        fireEvent.click(screen.getByRole('button', { name: /Ver por comunas/ }));
+        fireEvent.click(screen.getByRole('button', { name: 'Referencia de Comuna 1 - Norte' }));
+        const tabla = await screen.findByRole('table', { name: 'Puestos de votación' });
+        expect(within(tabla).getAllByRole('columnheader').map(c => c.textContent)).toEqual(['Puesto', 'Mesas', 'Habilitados', 'Votaron']);
+        expect(within(tabla).getByRole('rowheader', { name: 'IE INEM SEDE A' }).closest('tr')).toHaveTextContent('IE INEM SEDE A227.9005.100');
+        expect(screen.getByText('Las fichas por puesto las ve quien tiene acceso a Votantes.')).toBeTruthy();
+        expect(screen.queryByText(/Tenemos \d/)).toBeNull();
+        expect(screen.queryByText(/tienen puesto de votación escrito/)).toBeNull();
     });
 
     it('without a chosen reference the rows have no «Referencia»', () => {

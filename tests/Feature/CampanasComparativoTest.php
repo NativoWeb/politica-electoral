@@ -288,7 +288,7 @@ class CampanasComparativoTest extends TestCase
 
     // ---------------------------------------------------------------- R4: puestos
 
-    public function test_tenemos_per_puesto_crosses_the_written_names_with_k_and_the_buckets_add_up(): void
+    public function test_tenemos_per_puesto_crosses_the_written_names_exact_for_view_votantes_and_the_buckets_add_up(): void
     {
         $bga = ['municipio_votacion' => 'BUCARAMANGA'];
         // The same puesto written three ways (official name with dots, lowercase without accents, curated alias).
@@ -313,8 +313,10 @@ class CampanasComparativoTest extends TestCase
 
         $d = $this->puestos($ref, $this->comuna1)->assertOk()->json('data');
         $inem = collect($d['puestos'])->firstWhere('id', $this->inem);
-        $this->assertSame(['votantes' => null, 'lideres' => 0], $inem['tenemos'], '3 fichas: «menos de 5»');
-        $this->assertNull($inem['pct_votaron'], 'Nor its ratio, which would give the 3 away');
+        // view.votantes: exact, no k (a k per cell would be undone by subtracting).
+        $this->assertTrue($d['nuestro']);
+        $this->assertSame(['votantes' => 3, 'lideres' => 0], $inem['tenemos']);
+        $this->assertSame(0.0006, $inem['pct_votaron']);
         $this->assertSame(['mesas' => 22, 'habilitados' => 7900, 'hombres' => null, 'mujeres' => null, 'votaron' => 5100], $inem['valores']);
         $this->assertSame(0.6456, $inem['participacion']);
         $this->assertNull($d['no_cruza'], 'Buckets only for the municipio');
@@ -323,7 +325,7 @@ class CampanasComparativoTest extends TestCase
         $this->fichas(3, ['puesto_votacion' => 'INEM SEDE A', 'cargo' => 'Líder'] + $bga);
         cache()->flush(); // «tenemos» per puesto is cached 5 minutes per group, municipio and catalog
         $inem = collect($this->puestos($ref, $this->comuna1)->json('data.puestos'))->firstWhere('id', $this->inem);
-        $this->assertSame(['votantes' => 6, 'lideres' => null], $inem['tenemos']);
+        $this->assertSame(['votantes' => 6, 'lideres' => 3], $inem['tenemos']);
         $this->assertSame(0.0012, $inem['pct_votaron']);
 
         $m = $this->puestos($ref, $this->bucaramanga)->assertOk()->json('data');
@@ -338,6 +340,36 @@ class CampanasComparativoTest extends TestCase
         $this->assertSame($total, array_sum(array_column($raw['puestos'], 'votantes')) + array_sum(array_column($raw['baldes'], 'votantes')));
         $this->assertSame($total, $raw['total']['votantes']);
         $this->assertSame(['con_puesto' => $total - 7, 'fichas' => $total, 'pct' => round(($total - 7) / $total, 4)], $m['cobertura']);
+        $this->assertSame(['clave' => 'sin_puesto', 'etiqueta' => 'Sin puesto de votación', 'votantes' => 7, 'lideres' => 0], $m['no_cruza'][0]);
+
+        // Without view.votantes: only the reference figures, not one figure of ours per puesto.
+        $v = $this->puestos($ref, $this->bucaramanga, $this->viewer())->assertOk()->json('data');
+        $c1 = $this->puestos($ref, $this->comuna1, $this->viewer())->assertOk()->json('data');
+        foreach ([$v, $c1] as $sin) {
+            $this->assertFalse($sin['nuestro']);
+            $this->assertNull($sin['no_cruza']);
+            $this->assertNull($sin['cobertura']);
+            $this->assertSame('Las fichas por puesto las ve quien tiene acceso a Votantes.', $sin['nota']);
+            foreach ($sin['puestos'] as $p) {
+                $this->assertSame(['id', 'nombre', 'digitado', 'valores', 'participacion'], array_keys($p));
+            }
+        }
+        $inemSin = collect($c1['puestos'])->firstWhere('id', $this->inem);
+        $this->assertSame(5100, $inemSin['valores']['votaron']);
+        $this->assertStringNotContainsString('tenemos', json_encode($c1));
+    }
+
+    public function test_a_jal_gets_no_coverage_of_the_whole_municipio(): void
+    {
+        $jal = $this->campana(['name' => 'JAL Comuna 1', 'cargo' => 'jal', 'scope_level' => 'comuna'], [$this->comuna1]);
+        $this->fichas(8, ['puesto_votacion' => 'INEM SEDE A', 'municipio_votacion' => 'BUCARAMANGA']);
+        $this->fichas(20);
+        $ref = $this->referencia($jal);
+        $d = $this->puestos($ref, $this->comuna1, null, $jal)->assertOk()->json('data');
+        $this->assertTrue($d['nuestro']);
+        $this->assertSame(['votantes' => 8, 'lideres' => 0], collect($d['puestos'])->firstWhere('id', $this->inem)['tenemos']);
+        $this->assertNull($d['cobertura'], 'The coverage would speak of the whole municipio');
+        $this->assertNull($d['no_cruza']);
     }
 
     public function test_puestos_are_seen_only_inside_the_campaign_and_territory_of_the_user(): void

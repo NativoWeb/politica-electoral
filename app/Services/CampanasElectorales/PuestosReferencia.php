@@ -7,6 +7,7 @@ use App\Models\ElectoralCampaignReference;
 use App\Services\Geo\ComunaAssigner;
 use App\Services\Geo\PuestoMatcher;
 use App\Services\Geo\PuestoNormalizer;
+use App\Services\Geo\Trigram;
 use App\Support\EsLider;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -16,7 +17,8 @@ use Illuminate\Support\Facades\DB;
 // municipio are grouped by their written puesto and municipio de votación in SQL; each distinct text goes once through
 // PuestoMatcher (memoized) and the rule of ComunaAssigner::votaEn, so the puesto and the comuna say the same. It counts
 // for a puesto when the matcher gives a puesto_id (assigned, or a puesto without comuna). What does not cross goes into
-// four buckets. Cached per group, municipio and catalog of puestos. Our counts per puesto and per bucket use k.
+// four buckets. Cached per group, municipio and catalog of puestos. Our figures per puesto only go to who has
+// view.votantes, exact (no k): they already see those people in Votantes and in the board's list.
 class PuestosReferencia
 {
     public const BALDES = [
@@ -25,6 +27,8 @@ class PuestosReferencia
         'ambiguo' => 'Puesto ambiguo (se parece a varios)',
         'no_reconocido' => 'Puesto no reconocido',
     ];
+
+    public const SIN_VOTANTES = 'Las fichas por puesto las ve quien tiene acceso a Votantes.';
 
     public const NOTA = 'Tenemos = fichas cuyo puesto de votación escrito coincide con el de la lista y que votan en este municipio. Una comuna cuenta dónde vive la persona; un puesto, dónde vota: no tienen por qué sumar igual.';
 
@@ -37,9 +41,13 @@ class PuestosReferencia
      * The puestos of a visible row: those of its comuna, those of a municipio without comunas, or (a municipio with
      * comunas) its puestos without comuna and the buckets of what does not cross.
      *
+     * $nuestro (the user has view.votantes): our figures per puesto, the buckets and the coverage, exact. Without it,
+     * only the reference figures and SIN_VOTANTES: a k per cell would be undone by subtracting
+     * (fichas − con puesto, total − puestos − buckets).
+     *
      * @return array<string, mixed>
      */
-    public function unidad(ElectoralCampaign $c, ElectoralCampaignReference $ref, array $fila, bool $conComunas): array
+    public function unidad(ElectoralCampaign $c, ElectoralCampaignReference $ref, array $fila, bool $conComunas, bool $nuestro): array
     {
         $municipio = $fila['municipio_id'];
         $esMunicipio = $fila['tipo'] === 'municipality';
@@ -53,8 +61,7 @@ class PuestosReferencia
         $valores = $puestos->isEmpty() ? collect() : DB::table('electoral_campaign_reference_values')
             ->where('electoral_campaign_reference_id', $ref->id)->whereIn('puesto_votacion_id', $puestos->pluck('id')->all())
             ->get(['puesto_votacion_id', ...ComparativoReferencia::CAMPOS])->keyBy('puesto_votacion_id');
-        $tenemos = $this->tenemos((string) $c->campaign_id, $municipio);
-        $k = fn (int $n) => TableroCampana::ocultar($n);
+        $tenemos = $nuestro ? $this->tenemos((string) $c->campaign_id, $municipio) : null;
 
         $filas = [];
         foreach ($puestos as $p) {
@@ -65,40 +72,45 @@ class PuestosReferencia
                     $cifras[$campo] = $v && $v->{$campo} !== null ? (int) $v->{$campo} : null;
                 }
             }
-            $n = $tenemos['puestos'][$p->id] ?? ['votantes' => 0, 'lideres' => 0];
-            $votantes = $k($n['votantes']);
-            $filas[] = [
+            $puesto = [
                 'id' => $p->id,
                 'nombre' => $p->nombre,
                 'digitado' => $p->fuente === ReferenciasService::fuentePuesto(),
                 'valores' => $cifras,
-                'tenemos' => ['votantes' => $votantes, 'lideres' => $k($n['lideres'])],
-                // «2 de 23.000» would give a hidden count away: with 1 to 4 the ratio is not said either.
-                'pct_votaron' => $votantes === null ? null : ComparativoReferencia::razon($votantes, $cifras['votaron']),
                 'participacion' => ComparativoReferencia::razon($cifras['votaron'], $cifras['habilitados']),
             ];
+            if ($tenemos !== null) {
+                $n = $tenemos['puestos'][$p->id] ?? ['votantes' => 0, 'lideres' => 0];
+                $puesto['tenemos'] = $n;
+                $puesto['pct_votaron'] = ComparativoReferencia::razon($n['votantes'], $cifras['votaron']);
+            }
+            $filas[] = $puesto;
         }
 
-        $conPuesto = $tenemos['total']['votantes'] - $tenemos['baldes']['sin_puesto']['votantes'];
-
-        return [
+        $out = [
             'unidad' => ['id' => $fila['id'], 'nombre' => $fila['nombre'], 'tipo' => $fila['tipo']],
+            'nuestro' => $tenemos !== null,
             'puestos' => $filas,
-            'no_cruza' => $esMunicipio ? array_map(fn ($clave, $etiqueta) => [
-                'clave' => $clave, 'etiqueta' => $etiqueta,
-                'votantes' => $k($tenemos['baldes'][$clave]['votantes']), 'lideres' => $k($tenemos['baldes'][$clave]['lideres']),
-            ], array_keys(self::BALDES), self::BALDES) : null,
-            'cobertura' => [
-                'con_puesto' => $k($conPuesto),
-                'fichas' => $tenemos['total']['votantes'],
-                'pct' => $k($conPuesto) === null ? null : ComparativoReferencia::razon($conPuesto, $tenemos['total']['votantes']),
-            ],
-            'nota' => self::NOTA,
+            'no_cruza' => null,
+            'cobertura' => null,
+            'nota' => $tenemos !== null ? self::NOTA : self::SIN_VOTANTES,
         ];
+        if ($tenemos !== null && $esMunicipio) {
+            $out['no_cruza'] = array_map(fn ($clave, $etiqueta) => ['clave' => $clave, 'etiqueta' => $etiqueta] + $tenemos['baldes'][$clave],
+                array_keys(self::BALDES), self::BALDES);
+        }
+        // The coverage speaks of the whole municipio: a JAL (a campaign of one comuna) does not get it.
+        if ($tenemos !== null && $c->scope_level !== ElectoralCampaign::SCOPE_COMUNA) {
+            $conPuesto = $tenemos['total']['votantes'] - $tenemos['baldes']['sin_puesto']['votantes'];
+            $out['cobertura'] = ['con_puesto' => $conPuesto, 'fichas' => $tenemos['total']['votantes'],
+                'pct' => ComparativoReferencia::razon($conPuesto, $tenemos['total']['votantes'])];
+        }
+
+        return $out;
     }
 
     /**
-     * Our fichas of a municipio by puesto (exact; k goes on the way out) and the buckets of what does not cross.
+     * Our fichas of a municipio by puesto (exact) and the buckets of what does not cross.
      *
      * @return array{puestos: array<string, array{votantes: int, lideres: int}>, baldes: array<string, array{votantes: int, lideres: int}>, total: array{votantes: int, lideres: int}}
      */
@@ -108,7 +120,15 @@ class PuestosReferencia
             ->selectRaw('COUNT(*) AS n, MAX(updated_at) AS u')->first();
         $key = 'campanas:puestos:v1:'.$grupo.':'.$municipio.':'.sha1(($catalogo->n ?? 0).'|'.($catalogo->u ?? ''));
 
-        return Cache::remember($key, 60 * (int) config('campanas_electorales.tablero.cache_minutos'), fn () => $this->calcular($grupo, $municipio));
+        return Cache::remember($key, 60 * (int) config('campanas_electorales.tablero.cache_minutos'), function () use ($grupo, $municipio) {
+            try {
+                return $this->calcular($grupo, $municipio);
+            } finally {
+                // Thousands of written puestos went through the memos: give that memory back.
+                Trigram::olvidar();
+                PuestoNormalizer::olvidar();
+            }
+        });
     }
 
     private function calcular(string $grupo, string $municipio): array

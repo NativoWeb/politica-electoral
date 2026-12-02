@@ -161,8 +161,8 @@ class ElectoralCampaignReferenceController extends Controller
     }
 
     // GET /campanas-electorales/{id}/referencias/{refId}/puestos?unidad={uuid} (R4): the puestos of a comuna, or of a
-    // municipio, with the reference figures and what the campaign has in each one (k = 5). A unit the user does not see
-    // in this campaign is a 404.
+    // municipio, with the reference figures and, for who has view.votantes, what the campaign has in each one. A unit
+    // the user does not see in this campaign is a 404.
     public function puestos(Request $request, PuestosReferencia $puestos, string $id, string $refId): JsonResponse
     {
         $c = $this->access->find($id);
@@ -173,7 +173,10 @@ class ElectoralCampaignReferenceController extends Controller
         abort_if($fila === null, 404);
         $conComunas = collect($filas)->contains(fn ($f) => $f['padre_id'] === $fila['id']);
 
-        return response()->json(['success' => true, 'data' => $puestos->unidad($c, $ref, $fila, $conComunas)]);
+        // Our figures per puesto only for who already sees those people (view.votantes), exact.
+        $nuestro = (bool) $request->user()?->hasPermission('view.votantes');
+
+        return response()->json(['success' => true, 'data' => $puestos->unidad($c, $ref, $fila, $conComunas, $nuestro)]);
     }
 
     // The list and the chosen reference, as the Detalle shows them.

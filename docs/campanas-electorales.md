@@ -705,23 +705,30 @@ Sin migraciones. Todo detrás de `feature:campanas`. Huella de caché del tabler
   campaña visible, `{refId}` de esa campaña y `unidad` entre las filas que el usuario ve; si no → 404.
   - Comuna → sus puestos. Municipio sin comunas → sus puestos. Municipio con comunas → sus puestos sin comuna y los
     baldes `no_cruza`.
-  - `{puestos: [{id, nombre, digitado, valores, tenemos: {votantes, lideres}, pct_votaron, participacion}], no_cruza:
-    [{clave, etiqueta, votantes, lideres}] | null, cobertura: {con_puesto, fichas, pct}, nota}`.
+  - `{nuestro, puestos: [{id, nombre, digitado, valores, participacion, tenemos?: {votantes, lideres}, pct_votaron?}],
+    no_cruza: [{clave, etiqueta, votantes, lideres}] | null, cobertura: {con_puesto, fichas, pct} | null, nota}`.
+  - **Lo nuestro por puesto solo con `view.votantes`, exacto y sin k** (decisión 2026-12-01, tras la revisión): un k por
+    celda se despeja restando (`sin_puesto = fichas − con_puesto`; `total − puestos − baldes`), y la supresión
+    secundaria siempre deja un hueco. Quien tiene `view.votantes` ya ve a esas personas en Votantes y en la lista del
+    tablero. Sin ese permiso la respuesta trae solo las cifras de la referencia por puesto (`nuestro: false`, sin
+    `tenemos`, `pct_votaron`, `no_cruza` ni `cobertura`) y la nota «Las fichas por puesto las ve quien tiene acceso a
+    Votantes.».
+  - **JAL:** `cobertura` es `null` (hablaría del municipio entero, fuera del territorio de la campaña); los puestos de
+    su comuna sí traen `tenemos` (quien vota ahí, viva donde viva).
 - «Tenemos» por puesto (`PuestosReferencia`): fichas del grupo dueño, activas y vivas, del municipio, agrupadas en SQL
   por `puesto_votacion` y `municipio_votacion`.
   - Cada texto pasa una vez por `ComunaAssigner::votaEn` (antes `votesHere`, ahora público, misma lógica) y
     `PuestoMatcher`; cuenta si da `puesto_id`.
   - Baldes: sin puesto, vota en otro municipio o no lo dice, ambiguo, no reconocido. Puestos más baldes = fichas del
     municipio.
-  - k = 5 en lo nuestro por puesto y por balde; con 1 a 4 también va `null` el porcentaje. La pantalla dice cuántas
-    fichas tienen puesto escrito.
+  - La pantalla dice cuántas fichas tienen puesto escrito (solo con `view.votantes`).
   - Caché de 5 min por grupo, municipio y huella del catálogo de puestos (un puesto nuevo la invalida; una ficha nueva
     se ve a los 5 min).
 - **Rendimiento:** con 130.000 fichas sintéticas en Bucaramanga y 5.704 textos distintos (PG local):
   - sin caché 1.064 ms; con caché 18 ms (tope 1,5 s / 100 ms);
   - Detalle 96 ms; tablero 107 ms.
-  - Se logró memorizando `Trigram::trigrams` y `PuestoNormalizer::core` (funciones puras, memoria acotada a 20.000);
-    la lógica del matcher no cambia. El plan B (persistir `lideres.puesto_votacion_id`) no hizo falta.
+  - Se logró memorizando `Trigram::trigrams` y `PuestoNormalizer::core` (funciones puras, memoria acotada a 5.000 y
+    vaciada al terminar `PuestosReferencia::calcular` y `geo:asignar-comunas`); la lógica del matcher no cambia. El plan B (persistir `lideres.puesto_votacion_id`) no hizo falta.
 
 ## Cómo deshacer A, R3 y R4
 

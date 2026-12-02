@@ -20,9 +20,15 @@ class Trigram
     }
 
     // Trigrams already worked out (a pure function): the same ~90 names are compared with thousands of texts. Bounded.
-    private const MEMO_MAX = 20000;
+    private const MEMO_MAX = 5000;
 
     private static array $memo = [];
+
+    // Long jobs (the puestos of a reference, geo:asignar-comunas) empty it when they finish.
+    public static function olvidar(): void
+    {
+        self::$memo = [];
+    }
 
     /** @return array<string, true> */
     public static function trigrams(string $text): array

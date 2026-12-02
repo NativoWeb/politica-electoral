@@ -7,6 +7,8 @@ use App\Services\Geo\BarrioMatcher;
 use App\Services\Geo\ComunaAssigner;
 use App\Services\Geo\ComunaCatalog;
 use App\Services\Geo\PuestoMatcher;
+use App\Services\Geo\PuestoNormalizer;
+use App\Services\Geo\Trigram;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -88,6 +90,9 @@ class AsignarComunas extends Command
         } catch (\Throwable $e) {
             DB::rollBack();
             throw $e;
+        } finally {
+            Trigram::olvidar();
+            PuestoNormalizer::olvidar();
         }
 
         $this->printSummary($municipio->canonical_name, $summary, (int) $this->option('detalle'));

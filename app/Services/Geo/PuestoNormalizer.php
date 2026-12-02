@@ -45,7 +45,7 @@ class PuestoNormalizer
             return self::$cores[$norm];
         }
         // A pure function the matcher calls for every puesto against every text: remembered, bounded.
-        if (count(self::$cores) >= 20000) {
+        if (count(self::$cores) >= 5000) {
             self::$cores = [];
         }
         $core = preg_replace('/^((IE|COL|ESC|INST|EDUC|TEC|SEC|CEN) )+/', '', $norm);
@@ -54,6 +54,12 @@ class PuestoNormalizer
     }
 
     private static array $cores = [];
+
+    // Long jobs (the puestos of a reference, geo:asignar-comunas) empty it when they finish.
+    public static function olvidar(): void
+    {
+        self::$cores = [];
+    }
 
     private static function squash(string $s): string
     {

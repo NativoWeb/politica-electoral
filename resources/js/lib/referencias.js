@@ -269,13 +269,15 @@ export const LOTE_REF = LOTE_MAXIMO;
 
 const n = (v) => (v === null || v === undefined || v === '' || Number.isNaN(Number(v)) ? null : Number(v));
 
-// {ok, puestos, noCruza, cobertura, nota} or {ok: false, status}. Our counts of 1 to 4 come as null («menos de 5»).
+// {ok, nuestro, puestos, noCruza, cobertura, nota} or {ok: false, status}. nuestro: the user has view.votantes and our
+// figures per puesto come, exact; without it only the reference figures (and the note says who sees the rest).
 export async function verPuestosReferencia(id, refId, unidad, { signal } = {}) {
     const res = await pedir(ruta(id, `/${encodeURIComponent(refId)}/puestos?unidad=${encodeURIComponent(unidad)}`), { signal });
     if (!res.ok) return res;
     const d = res.body?.data ?? {};
     return {
         ...res,
+        nuestro: d.nuestro === true,
         puestos: (Array.isArray(d.puestos) ? d.puestos : []).map(p => ({
             id: p.id, nombre: texto(p.nombre), digitado: !!p.digitado,
             valores: Object.fromEntries(['mesas', 'habilitados', 'hombres', 'mujeres', 'votaron'].map(c => [c, n(p.valores?.[c])])),

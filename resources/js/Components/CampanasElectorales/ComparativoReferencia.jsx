@@ -1,13 +1,13 @@
 import { useEffect, useState } from 'react';
 import { Boton, Girando } from '@/Components/CampanasElectorales/ui';
-import { TEXTO_MENOS_DE_5, mensajeTablero, numero, porcentaje1, textoSuma } from '@/lib/campanas';
+import { mensajeTablero, numero, porcentaje1, textoSuma } from '@/lib/campanas';
 import { verPuestosReferencia } from '@/lib/referencias';
 
 // The reference election against what the campaign has (ADR-F6, R3 and R4): the cards of the Detalle, the line of
-// figures of one territory with its sentence, and the puestos of a territory with «tenemos» (k = 5).
+// figures of one territory with its sentence, and the puestos of a territory with «tenemos» (exact, only for who has
+// view.votantes; the server leaves our figures out for anyone else).
 
 const cifra = (v) => (v === null || v === undefined ? '—' : numero(v));
-const nuestro = (v) => (v === null ? <span className="text-ink-soft">{TEXTO_MENOS_DE_5}</span> : numero(v));
 
 function Tarjeta({ titulo, valor, children }) {
     return (
@@ -97,7 +97,7 @@ export function PuestosReferencia({ campanaId, refId, unidad, compacto = false }
             </div>
         );
     }
-    const { puestos, noCruza, cobertura, nota } = estado.data;
+    const { nuestro, puestos, noCruza, cobertura, nota } = estado.data;
     return (
         <div className="space-y-2" data-testid={`puestos-${unidad}`}>
             {puestos.length === 0 ? (
@@ -111,9 +111,11 @@ export function PuestosReferencia({ campanaId, refId, unidad, compacto = false }
                                 <th scope="col" className="py-1.5 px-2 font-bold text-right">Mesas</th>
                                 <th scope="col" className="py-1.5 px-2 font-bold text-right">Habilitados</th>
                                 <th scope="col" className="py-1.5 px-2 font-bold text-right">Votaron</th>
-                                <th scope="col" className="py-1.5 px-2 font-bold text-right">Tenemos</th>
-                                <th scope="col" className="py-1.5 px-2 font-bold text-right">% de votaron</th>
-                                <th scope="col" className="py-1.5 pl-2 font-bold text-right">Líderes</th>
+                                {nuestro && <>
+                                    <th scope="col" className="py-1.5 px-2 font-bold text-right">Tenemos</th>
+                                    <th scope="col" className="py-1.5 px-2 font-bold text-right">% de votaron</th>
+                                    <th scope="col" className="py-1.5 pl-2 font-bold text-right">Líderes</th>
+                                </>}
                             </tr>
                         </thead>
                         <tbody>
@@ -123,9 +125,11 @@ export function PuestosReferencia({ campanaId, refId, unidad, compacto = false }
                                     <td className="py-1.5 px-2 text-right">{cifra(p.valores.mesas)}</td>
                                     <td className="py-1.5 px-2 text-right">{cifra(p.valores.habilitados)}</td>
                                     <td className="py-1.5 px-2 text-right">{cifra(p.valores.votaron)}</td>
-                                    <td className="py-1.5 px-2 text-right font-semibold">{nuestro(p.votantes)}</td>
-                                    <td className="py-1.5 px-2 text-right">{porcentaje1(p.pctVotaron)}</td>
-                                    <td className="py-1.5 pl-2 text-right">{nuestro(p.lideres)}</td>
+                                    {nuestro && <>
+                                        <td className="py-1.5 px-2 text-right font-semibold">{cifra(p.votantes)}</td>
+                                        <td className="py-1.5 px-2 text-right">{porcentaje1(p.pctVotaron)}</td>
+                                        <td className="py-1.5 pl-2 text-right">{cifra(p.lideres)}</td>
+                                    </>}
                                 </tr>
                             ))}
                         </tbody>
@@ -135,7 +139,7 @@ export function PuestosReferencia({ campanaId, refId, unidad, compacto = false }
                             <li key={p.id} className="p-2 rounded-md bg-bg text-[13px] tabular-nums">
                                 <p className="font-semibold text-ink break-words">{p.nombre}</p>
                                 <p className="text-ink-soft">Mesas {cifra(p.valores.mesas)} · Habilitados {cifra(p.valores.habilitados)} · Votaron {cifra(p.valores.votaron)}</p>
-                                <p className="text-ink">Tenemos {nuestro(p.votantes)} · {porcentaje1(p.pctVotaron)} de votaron · Líderes {nuestro(p.lideres)}</p>
+                                {nuestro && <p className="text-ink">Tenemos {cifra(p.votantes)} · {porcentaje1(p.pctVotaron)} de votaron · Líderes {cifra(p.lideres)}</p>}
                             </li>
                         ))}
                     </ul>
@@ -145,18 +149,16 @@ export function PuestosReferencia({ campanaId, refId, unidad, compacto = false }
                 <div>
                     <p className="text-[13px] font-semibold text-ink">Fichas del municipio que no se cruzan con un puesto</p>
                     <ul className="mt-0.5 text-[13px] text-ink tabular-nums">
-                        {noCruza.map(b => <li key={b.clave} data-balde={b.clave}>{b.etiqueta}: {nuestro(b.votantes)}</li>)}
+                        {noCruza.map(b => <li key={b.clave} data-balde={b.clave}>{b.etiqueta}: {cifra(b.votantes)}</li>)}
                     </ul>
                 </div>
             )}
             {cobertura && (
                 <p className="text-[13px] text-ink-soft tabular-nums">
-                    {cobertura.conPuesto === null
-                        ? `Menos de 5 de ${numero(cobertura.fichas)} fichas del municipio tienen puesto de votación escrito.`
-                        : `${numero(cobertura.conPuesto)} de ${numero(cobertura.fichas)} fichas del municipio (${porcentaje1(cobertura.pct)}) tienen puesto de votación escrito: «Tenemos» por puesto solo cuenta esas.`}
+                    {`${numero(cobertura.conPuesto)} de ${numero(cobertura.fichas)} fichas del municipio (${porcentaje1(cobertura.pct)}) tienen puesto de votación escrito: «Tenemos» por puesto solo cuenta esas.`}
                 </p>
             )}
-            {nota && <p className="text-xs text-ink-soft text-pretty">{nota}</p>}
+            {nota && <p role={nuestro ? undefined : 'note'} className={`text-xs text-pretty ${nuestro ? 'text-ink-soft' : 'text-ink font-semibold'}`}>{nota}</p>}
         </div>
     );
 }

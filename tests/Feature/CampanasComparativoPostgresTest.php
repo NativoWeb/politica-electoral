@@ -118,6 +118,7 @@ class CampanasComparativoPostgresTest extends TestCase
         $primero = collect($sin['puestos'])->firstWhere('id', $puestos[0]->id);
         $this->assertSame(5100, $primero['valores']['votaron']);
         $this->assertGreaterThan(5, $primero['tenemos']['votantes']);
+        $this->assertSame($raw['puestos'][$puestos[0]->id]['votantes'], $primero['tenemos']['votantes'], 'Exact for view.votantes');
         $this->assertEqualsWithDelta($primero['tenemos']['votantes'] / 5100, $primero['pct_votaron'], 0.0001);
 
         $c1 = $detalle['referencia']['unidades'][$comuna]['comparativo'];
