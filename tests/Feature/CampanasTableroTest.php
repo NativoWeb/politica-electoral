@@ -114,7 +114,10 @@ class CampanasTableroTest extends TestCase
         $this->assertSame(['registrados' => 50, 'meta' => 100, 'meta_calculada' => false, 'pct' => 0.5, 'falta' => 50], $a['votantes']);
         $this->assertSame(['registrados' => 5, 'meta' => 10, 'meta_calculada' => false, 'pct' => 0.5, 'falta' => 5], $a['lideres']);
         $this->assertSame(50, $a['indice']);
-        $this->assertSame(['indice' => 2, 'votantes' => 2, 'lideres' => 2], $a['tramo']);
+        // A1: density by quantiles of the municipios layer (Vélez 7, Girón 50, Bucaramanga 100, Lebrija 220 fichas).
+        $this->assertSame(['indice' => 2, 'votantes' => 2, 'lideres' => 2, 'densidad' => 2, 'votaron' => null], $a['tramo']);
+        $this->assertSame(50, $a['fichas']);
+        $this->assertNull($a['referencia']);
         $this->assertSame('ok', $a['estado']);
     }
 
@@ -125,7 +128,7 @@ class CampanasTableroTest extends TestCase
         $this->assertSame(['registrados' => 220, 'meta' => 200, 'meta_calculada' => true, 'pct' => 1.1, 'falta' => 0], $b['votantes']);
         $this->assertSame(['registrados' => 0, 'meta' => 4, 'meta_calculada' => true, 'pct' => 0, 'falta' => 4], $b['lideres']);
         $this->assertSame(60, $b['indice']);
-        $this->assertSame(['indice' => 2, 'votantes' => 4, 'lideres' => 0], $b['tramo']);
+        $this->assertSame(['indice' => 2, 'votantes' => 4, 'lideres' => 0, 'densidad' => 4, 'votaron' => null], $b['tramo']);
     }
 
     public function test_c_without_goal_is_sin_meta_and_has_no_index(): void
@@ -135,7 +138,8 @@ class CampanasTableroTest extends TestCase
         $this->assertSame('sin_meta', $c['estado']);
         $this->assertNull($c['indice']);
         $this->assertSame(['registrados' => 7, 'meta' => null, 'meta_calculada' => false, 'pct' => null, 'falta' => null], $c['votantes']);
-        $this->assertSame(['indice' => null, 'votantes' => null, 'lideres' => null], $c['tramo']);
+        // No goal: still a colour, by density (the fewest fichas of the layer).
+        $this->assertSame(['indice' => null, 'votantes' => null, 'lideres' => null, 'densidad' => 1, 'votaron' => null], $c['tramo']);
     }
 
     public function test_the_shipped_coverage_minimum_is_30_percent(): void
@@ -160,7 +164,7 @@ class CampanasTableroTest extends TestCase
         $this->assertSame(['votantes' => 20, 'lideres' => null], $bga['otras_comunas']);
         $this->assertSame('sin_meta', $this->t($d, $this->comuna2)['estado']);
         $this->assertSame(1, $d['totales']['territorios']['insuficientes']);
-        $this->assertContains(['tipo' => 'cobertura_comuna', 'texto' => 'Solo 50 de 100 fichas de Bucaramanga (50 %) tienen comuna: las comunas se ven rayadas hasta que haya más datos.'], $d['avisos']);
+        $this->assertContains(['tipo' => 'cobertura_comuna', 'texto' => 'Solo 50 de 100 fichas de Bucaramanga (50 %) tienen comuna: en el mapa sus comunas llevan borde discontinuo y su color puede cambiar cuando haya más datos.'], $d['avisos']);
 
         $sin = DB::table('lideres')->where('geographic_unit_id', $this->bucaramanga)->whereNull('comuna_id')->limit(20)->pluck('id');
         DB::table('lideres')->whereIn('id', $sin)->update(['comuna_id' => $this->comuna1, 'comuna_source' => 'puesto']);
@@ -195,21 +199,28 @@ class CampanasTableroTest extends TestCase
         $this->assertSame([], $d['ranking']['por_apoyar']);
         $this->assertSame('municipios', $d['mapa']['capa']);
         $this->assertSame([['id' => $this->bucaramanga, 'codigo' => '68001', 'nombre' => 'Bucaramanga']], $d['mapa']['con_comunas']);
-        $this->assertSame(['tipo' => 'sin_metas', 'texto' => '1 de 4 territorios no tiene meta: aparece en gris.'],
+        $this->assertSame(['tipo' => 'sin_metas', 'texto' => '1 de 4 territorios no tiene meta: en el mapa se pinta por cantidad de fichas, en otro color.'],
             collect($d['avisos'])->firstWhere('tipo', 'sin_metas') ? ['tipo' => 'sin_metas', 'texto' => collect($d['avisos'])->firstWhere('tipo', 'sin_metas')['texto']] : null);
         $this->assertNull(collect($d['avisos'])->firstWhere('tipo', 'sin_lideres'));
         $this->assertSame($this->c->id, $d['campana']['id']);
         $this->assertNull($d['soloLectura']);
         $this->assertTrue($d['can']['edit']);
         $this->assertSame([], array_values(array_diff(['campana', 'soloLectura', 'can', 'generado_at', 'formula', 'umbrales', 'totales', 'territorios',
-            'ranking', 'evolucion', 'avisos', 'mapa'], array_keys($d))));
+            'ranking', 'evolucion', 'avisos', 'mapa', 'referencia'], array_keys($d))));
+        $this->assertNull($d['referencia'], 'Without references the board says nothing about them');
+        $this->assertSame([5, 10, 15, 20], $d['umbrales']['votaron_tramos']);
+        $this->assertSame([
+            ['tramo' => 1, 'min' => 7, 'max' => 7, 'cuantos' => 1], ['tramo' => 2, 'min' => 50, 'max' => 50, 'cuantos' => 1],
+            ['tramo' => 3, 'min' => 100, 'max' => 100, 'cuantos' => 1], ['tramo' => 4, 'min' => 220, 'max' => 220, 'cuantos' => 1],
+        ], $d['mapa']['densidad']['municipios']);
     }
 
     public function test_one_text_for_a_single_territory_without_comunas_and_a_comunas_layer_for_bucaramanga(): void
     {
         $alc = $this->campana(['name' => 'Alcaldía Girón', 'cargo' => 'alcaldia', 'scope_level' => 'municipality'], [$this->giron]);
         $d = $this->actingAs($this->manager())->getJson("/campanas-electorales/{$alc->id}/tablero")->assertOk()->json('data.mapa');
-        $this->assertSame(['capa' => null, 'con_comunas' => [], 'sin_poligono' => [], 'texto' => 'Esta campaña es de un solo territorio: mira el avance arriba.'], $d);
+        $this->assertSame(['capa' => null, 'con_comunas' => [], 'sin_poligono' => [], 'texto' => 'Esta campaña es de un solo territorio: mira el avance arriba.',
+            'densidad' => ['municipios' => [['tramo' => 4, 'min' => 50, 'max' => 50, 'cuantos' => 1]]]], $d);
 
         $bga = $this->campana(['name' => 'Alcaldía Bga', 'cargo' => 'alcaldia', 'scope_level' => 'municipality'], [$this->bucaramanga]);
         $this->assertSame('comunas', $this->actingAs($this->manager())->getJson("/campanas-electorales/{$bga->id}/tablero")->json('data.mapa.capa'));

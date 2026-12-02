@@ -569,13 +569,23 @@ export const MEDIDAS = [
     { clave: 'indice', etiqueta: 'Índice' },
     { clave: 'votantes', etiqueta: 'Votantes' },
     { clave: 'lideres', etiqueta: 'Líderes' },
+    { clave: 'densidad', etiqueta: 'Densidad' },
+    { clave: 'votaron', etiqueta: '% de los que votaron' },
 ];
+// «% de los que votaron» only when the campaign has a principal reference (R3).
+export const medidasDe = (tablero) => MEDIDAS.filter(m => m.clave !== 'votaron' || !!tablero.referencia);
 
-// Light to dark, one hue: tramo 0 = 0–24 … tramo 4 = 100 or more («Meta cumplida»).
+// Light to dark, one hue each, so «mucho» is never read as «cumplido» (ADR-F8): the goal in blue (tramo 0 = 0–24 …
+// tramo 4 = 100 or more), the density of fichas in violet, «% de los que votaron» in teal.
 export const COLORES_TRAMO = ['#8fb3df', '#6596d0', '#3d74bb', '#1d5394', '#002f5c'];
-export const COLOR_SIN_META = '#e5e7eb';
-export const COLOR_RAYAS = '#9ca3af';
-export const PATRON_RAYAS = 'tablero-rayas-insuficiente';
+export const COLORES_DENSIDAD = ['#ece6f6', '#cdbde8', '#a68bd4', '#7a56b5', '#4b2885'];
+export const COLORES_VOTARON = ['#dcf1ed', '#a3d9ce', '#5bb5a6', '#1f877a', '#0b574e'];
+// Borders: a territory painted by density because it has no goal (or no «votaron») is dotted; a comuna of a municipio
+// with few fichas with comuna is dashed in amber. Never a gray or striped fill.
+export const BORDES = {
+    sin_dato: { color: '#4b5563', dashArray: '2 3', weight: 1.5 },
+    cobertura: { color: '#b45309', dashArray: '6 4', weight: 2 },
+};
 export const MINIMO_EVOLUCION = 50;
 export const SEMANAS_POR_DEFECTO = 26;
 
@@ -629,6 +639,7 @@ const AVISOS_POR_DEFECTO = {
 };
 
 const ETIQUETAS_TRAMO = ['0 a 24 %', '25 a 49 %', '50 a 74 %', '75 a 99 %', 'Meta cumplida'];
+export const CORTES_VOTARON = [5, 10, 15, 20];
 const ETIQUETAS_TRAMO_INDICE = ['0 a 24', '25 a 49', '50 a 74', '75 a 99', 'Meta cumplida'];
 export const etiquetaTramo = (tramo, medida) => (medida === 'indice' ? ETIQUETAS_TRAMO_INDICE : ETIQUETAS_TRAMO)[tramo] ?? '';
 
@@ -645,6 +656,12 @@ export function tramoDe(valor) {
 
 // pct comes as a ratio (0.5 = 50 %), with no cap.
 export const porcentaje = (pct) => (pct === null || pct === undefined ? '' : `${numero(Math.round(Number(pct) * 100))} %`);
+
+// One decimal, like the server's sentences: 0.0869 → «8,7 %», 0.2 → «20 %», null → «—».
+export function porcentaje1(pct) {
+    if (pct === null || pct === undefined || Number.isNaN(Number(pct))) return '—';
+    return `${(Number(pct) * 100).toLocaleString('es-CO', { minimumFractionDigits: 0, maximumFractionDigits: 1 })} %`;
+}
 
 function medidaDe(m) {
     const registrados = num(m?.registrados) ?? 0;
@@ -670,6 +687,42 @@ const cuentaFuera = (v) => {
 };
 const tramoDePct = (pct) => tramoDe(pct === null ? null : pct * 100);
 
+const CAMPOS_REFERENCIA = ['puestos', 'mesas', 'habilitados', 'hombres', 'mujeres', 'votaron'];
+
+// The figures of a reference in one territory (R3): own or added up («calculado») and the comparison with what the
+// campaign has. null when the territory has none.
+export function referenciaTerritorioDe(r) {
+    if (!r || typeof r !== 'object') return null;
+    const v = r.valores && typeof r.valores === 'object' ? Object.fromEntries(CAMPOS_REFERENCIA.map(c => [c, num(r.valores[c])])) : null;
+    const c = r.comparativo ?? {};
+    return {
+        valores: v,
+        calculado: !!r.calculado,
+        parcial: !!r.parcial,
+        suma: r.suma && typeof r.suma === 'object' ? { con: num(r.suma.con) ?? 0, de: num(r.suma.de) ?? 0, nivel: texto(r.suma.nivel) } : null,
+        comparativo: {
+            votaron: num(c.votaron), habilitados: num(c.habilitados), votantes: num(c.votantes) ?? 0, lideres: num(c.lideres) ?? 0,
+            meta: num(c.meta), pctVotaron: num(c.pct_votaron), metaPctVotaron: num(c.meta_pct_votaron), avance: num(c.avance),
+            participacion: num(c.participacion), frase: texto(c.frase),
+        },
+    };
+}
+
+// The cards of a reference: totals of the top territories with data (R3).
+export function tarjetasReferenciaDe(t) {
+    if (!t || typeof t !== 'object') return null;
+    const n = (k) => num(t[k]);
+    return {
+        conDatos: n('con_datos') ?? 0, total: n('total') ?? 0, nivel: texto(t.nivel), mesas: n('mesas'), habilitados: n('habilitados'),
+        hombres: n('hombres'), mujeres: n('mujeres'), pctHombres: n('pct_hombres'), pctMujeres: n('pct_mujeres'), votaron: n('votaron'),
+        participacion: n('participacion'), votantes: n('votantes') ?? 0, lideres: n('lideres') ?? 0, pctVotaron: n('pct_votaron'),
+        meta: n('meta'), metaPctVotaron: n('meta_pct_votaron'), avance: n('avance'), nota: texto(t.nota), frase: texto(t.frase),
+    };
+}
+
+// «Σ 6 de 6 puestos» / «Σ 1 de 3 comunas»: figures added up because the territory has none of its own.
+export const textoSuma = (suma) => (suma ? `Σ ${numero(suma.con)} de ${numero(suma.de)} ${suma.nivel === 'comunas' ? 'comunas' : 'puestos'}` : '');
+
 function territorioDe(r) {
     const votantes = medidaDe(r.votantes);
     const lideres = medidaDe(r.lideres);
@@ -689,9 +742,15 @@ function territorioDe(r) {
             indice: num(tramo.indice) ?? tramoDe(indice),
             votantes: num(tramo.votantes) ?? tramoDePct(votantes.pct),
             lideres: num(tramo.lideres) ?? tramoDePct(lideres.pct),
+            densidad: num(tramo.densidad),
+            votaron: num(tramo.votaron),
         },
         estado: ESTADOS.includes(r.estado) ? r.estado : (votantes.meta === null && lideres.meta === null ? 'sin_meta' : 'ok'),
         motivo: texto(r.motivo),
+        // Few fichas with comuna in its municipio: a dashed border and a line in the panel (A1), with or without a goal.
+        coberturaBaja: !!r.cobertura_baja || r.estado === 'insuficiente',
+        fichas: num(r.fichas) ?? votantes.registrados,
+        referencia: referenciaTerritorioDe(r.referencia),
         // Municipios with goals in their comunas: fichas outside those goals (undefined = not sent, null = 1 to 4).
         sinComuna: cuentaFuera(r.sin_comuna),
         otrasComunas: cuentaFuera(r.otras_comunas),
@@ -786,8 +845,19 @@ export function normalizarTablero(raw = {}) {
         avisos: (Array.isArray(d.avisos) ? d.avisos : [])
             .map(a => ({ tipo: texto(a?.tipo), texto: texto(a?.texto) || AVISOS_POR_DEFECTO[a?.tipo] || '' }))
             .filter(a => a.texto),
+        // R3: the principal reference, its cards, and the cuts of «% de los que votaron».
+        referencia: d.referencia && typeof d.referencia === 'object' && d.referencia.id
+            ? { id: String(d.referencia.id), nombre: texto(d.referencia.nombre), anio: num(d.referencia.anio), tarjetas: tarjetasReferenciaDe(d.referencia.tarjetas) }
+            : null,
+        cortesVotaron: Array.isArray(d.umbrales?.votaron_tramos) && d.umbrales.votaron_tramos.length === 4
+            ? d.umbrales.votaron_tramos.map(Number) : CORTES_VOTARON,
         mapa: {
             capa: ['municipios', 'comunas'].includes(mapa.capa) ? mapa.capa : null,
+            // Real ranges of each density tramo, per layer: [{tramo, min, max, cuantos}].
+            densidad: {
+                municipios: rangosDe(mapa.densidad?.municipios),
+                comunas: rangosDe(mapa.densidad?.comunas),
+            },
             texto: texto(mapa.texto) || TEXTO_UN_TERRITORIO,
             conComunas: (Array.isArray(mapa.con_comunas) ? mapa.con_comunas : []).map(c => ({ id: c.id, codigo: texto(c.codigo), nombre: texto(c.nombre) })),
             sinPoligono: (Array.isArray(mapa.sin_poligono) ? mapa.sin_poligono : []).map(s => sinPoligonoDe(s, territorios)).filter(Boolean),
@@ -798,38 +868,81 @@ export function normalizarTablero(raw = {}) {
 export const sinMetas = (tablero) => tablero.totales.territorios.conMeta === 0
     && tablero.totales.votantes.meta === null && tablero.totales.lideres.meta === null;
 
-// How a territory is painted for one measure. A territory outside the campaign (or the user's territory) is 'fuera'.
-export function pinturaDe(territorio, medida) {
-    if (!territorio) return { clase: 'fuera', tramo: null };
-    if (territorio.estado === 'insuficiente') return { clase: 'insuficiente', tramo: null };
-    const tramo = territorio.tramo[medida];
-    if (territorio.estado === 'sin_meta' || tramo === null || tramo === undefined) return { clase: 'sin_meta', tramo: null };
-    return { clase: 'tramo', tramo };
+function rangosDe(lista) {
+    return (Array.isArray(lista) ? lista : [])
+        .map(r => ({ tramo: num(r?.tramo), min: num(r?.min) ?? 0, max: num(r?.max) ?? 0, cuantos: num(r?.cuantos) ?? 0 }))
+        .filter(r => r.tramo !== null && r.tramo >= 0 && r.tramo <= 4);
 }
+
+// How a territory is painted for one measure (ADR-F8, always a colour): by its goal where it has one; else by density
+// (its fichas in 5 tramos of its layer) with a dotted border; «% de los que votaron» where the reference has «votaron».
+// A comuna with few fichas with comuna keeps its colour with a dashed border. Outside the campaign: 'fuera'.
+export function pinturaDe(territorio, medida) {
+    if (!territorio) return { clase: 'fuera', tramo: null, borde: null };
+    const cobertura = territorio.coberturaBaja ? 'cobertura' : null;
+    const densidad = { clase: 'densidad', tramo: territorio.tramo.densidad ?? 0 };
+    if (medida === 'densidad') return { ...densidad, borde: cobertura };
+    if (medida === 'votaron') {
+        const v = territorio.tramo.votaron;
+        return v === null || v === undefined ? { ...densidad, borde: cobertura ?? 'sin_dato' } : { clase: 'votaron', tramo: v, borde: cobertura };
+    }
+    const tramo = territorio.tramo[medida];
+    if (territorio.estado === 'sin_meta' || tramo === null || tramo === undefined) return { ...densidad, borde: cobertura ?? 'sin_dato' };
+    return { clase: 'tramo', tramo, borde: cobertura };
+}
+
+const PALETAS = { tramo: COLORES_TRAMO, densidad: COLORES_DENSIDAD, votaron: COLORES_VOTARON };
 
 export function colorDe(pintura) {
-    if (pintura.clase === 'tramo') return COLORES_TRAMO[pintura.tramo];
-    if (pintura.clase === 'insuficiente') return `url(#${PATRON_RAYAS})`;
-    if (pintura.clase === 'sin_meta') return COLOR_SIN_META;
-    return '#ffffff';
+    return PALETAS[pintura.clase]?.[pintura.tramo] ?? '#ffffff';
 }
 
-// The legend counts only what the map draws, in a fixed order.
-export function leyendaDe(dibujados, medida) {
-    const tramos = [0, 0, 0, 0, 0];
-    let sinMeta = 0;
-    let insuficiente = 0;
+// «menos de 5 %», «5 a 9 %», …, «20 % o más».
+export function etiquetasVotaron(cortes = CORTES_VOTARON) {
+    const [a, b, c, d] = cortes;
+    return [`menos de ${a} %`, `${a} a ${b - 1} %`, `${b} a ${c - 1} %`, `${c} a ${d - 1} %`, `${d} % o más`];
+}
+
+// «0 a 12 fichas», «45 fichas»: the real range of a density tramo.
+const etiquetaRango = (r) => (r.min === r.max ? cuantos(r.max, 'fichas') : `${numero(r.min)} a ${cuantos(r.max, 'fichas')}`);
+
+/**
+ * The legend counts only what the map draws, in sections: the scale of the chosen measure (always, all its tramos),
+ * the density when something is painted by it (only the tramos with territories, with their real ranges), and the
+ * borders that appear. capa: 'municipios' | 'comunas' (which density ranges).
+ */
+export function leyendaDe(dibujados, medida, { capa = 'municipios', densidad = null, cortesVotaron = CORTES_VOTARON } = {}) {
+    const cuenta = { tramo: [0, 0, 0, 0, 0], densidad: [0, 0, 0, 0, 0], votaron: [0, 0, 0, 0, 0] };
+    const bordes = { sin_dato: 0, cobertura: 0 };
     dibujados.forEach(t => {
         const p = pinturaDe(t, medida);
-        if (p.clase === 'tramo') tramos[p.tramo] += 1;
-        else if (p.clase === 'sin_meta') sinMeta += 1;
-        else if (p.clase === 'insuficiente') insuficiente += 1;
+        if (cuenta[p.clase]) cuenta[p.clase][p.tramo] += 1;
+        if (p.borde) bordes[p.borde] += 1;
     });
-    return [
-        ...tramos.map((cuantos, tramo) => ({ clave: `t${tramo}`, etiqueta: etiquetaTramo(tramo, medida), clase: 'tramo', tramo, cuantos })),
-        { clave: 'sin_meta', etiqueta: 'Sin meta', clase: 'sin_meta', tramo: null, cuantos: sinMeta },
-        { clave: 'insuficiente', etiqueta: TEXTO_INSUFICIENTE, clase: 'insuficiente', tramo: null, cuantos: insuficiente },
-    ];
+    const rangos = Object.fromEntries((densidad?.[capa] ?? []).map(r => [r.tramo, r]));
+    const secciones = [];
+    if (['indice', 'votantes', 'lideres'].includes(medida)) {
+        const titulo = medida === 'indice' ? 'Índice (de 0 a 100)' : `${MEDIDAS.find(m => m.clave === medida).etiqueta}: % de la meta`;
+        secciones.push({ clave: 'tramo', titulo, entradas: cuenta.tramo.map((n, tramo) => ({ clave: `t${tramo}`, etiqueta: etiquetaTramo(tramo, medida), clase: 'tramo', tramo, cuantos: n })) });
+    }
+    if (medida === 'votaron') {
+        const etiquetas = etiquetasVotaron(cortesVotaron);
+        secciones.push({ clave: 'votaron', titulo: '% de los que votaron (fichas / votaron en la referencia)', entradas: cuenta.votaron.map((n, tramo) => ({ clave: `v${tramo}`, etiqueta: etiquetas[tramo], clase: 'votaron', tramo, cuantos: n })) });
+    }
+    const totalDensidad = cuenta.densidad.reduce((a, b) => a + b, 0);
+    if (medida === 'densidad' || totalDensidad > 0) {
+        const titulo = medida === 'densidad' ? 'Densidad: cantidad de fichas'
+            : (medida === 'votaron' ? 'Sin dato de votaron: color por cantidad de fichas' : 'Sin meta: color por cantidad de fichas');
+        const entradas = cuenta.densidad.map((n, tramo) => ({
+            clave: `d${tramo}`, etiqueta: rangos[tramo] ? etiquetaRango(rangos[tramo]) : `Tramo ${tramo + 1} de 5`, clase: 'densidad', tramo, cuantos: n,
+        })).filter(e => e.cuantos > 0 || (medida === 'densidad' && rangos[e.tramo]));
+        secciones.push({ clave: 'densidad', titulo, entradas });
+    }
+    const lineas = [];
+    if (bordes.sin_dato > 0) lineas.push({ clave: 'borde_sin_dato', etiqueta: medida === 'votaron' ? 'Borde punteado: sin dato de votaron' : 'Borde punteado: sin meta', borde: 'sin_dato', cuantos: bordes.sin_dato });
+    if (bordes.cobertura > 0) lineas.push({ clave: 'borde_cobertura', etiqueta: `Borde discontinuo: ${TEXTO_INSUFICIENTE.toLowerCase()}`, borde: 'cobertura', cuantos: bordes.cobertura });
+    if (lineas.length) secciones.push({ clave: 'bordes', titulo: 'Bordes', entradas: lineas });
+    return secciones;
 }
 
 export function textoEstado(t) {
@@ -940,9 +1053,16 @@ export function estadoPersonasDe(search = '') {
     };
 }
 
-// The query string of that state: empty values out, so a clean board has a clean URL.
-export function queryPersonas(e) {
+// The territory open in the board's side panel (?sel=), apart from the people list (?t=).
+export function territorioElegidoDe(search = '') {
+    const v = new URLSearchParams(search).get('sel');
+    return v && UUID.test(v) ? v : null;
+}
+
+// The query string of that state: empty values out, so a clean board has a clean URL. sel: the panel's territory.
+export function queryPersonas(e, sel = null) {
     const q = new URLSearchParams();
+    if (sel) q.set('sel', sel);
     if (e.t) q.set('t', e.t);
     if (e.t && e.tipo) q.set('tipo', e.tipo);
     if (e.t && e.estado) q.set('estado', e.estado);

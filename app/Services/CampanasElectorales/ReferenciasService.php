@@ -37,6 +37,7 @@ class ReferenciasService
     public function __construct(
         private readonly ElectoralCampaignAccess $access,
         private readonly PuestoMatcher $matcher,
+        private readonly ComparativoReferencia $comparativo,
     ) {}
 
     public static function fuentePuesto(): string
@@ -294,7 +295,8 @@ class ReferenciasService
 
     /**
      * What the Detalle gets: the list of references and the chosen one (?referencia=, else the principal) with its
-     * figures per visible territory and the consistency warnings. No puestos here.
+     * figures per visible territory, the consistency warnings and the comparison with what the campaign has (R3).
+     * The puestos come apart (PuestosReferencia, R4).
      */
     public function paraDetalle(ElectoralCampaign $c, array $filas, mixed $refId = null): array
     {
@@ -315,9 +317,17 @@ class ReferenciasService
             }
         }
 
+        $comparativo = $this->comparativo->calcular($c, $sel, $filas);
+
         return [
             'referencias' => $refs->map(fn ($r) => self::cabecera($r))->values()->all(),
-            'referencia' => self::cabecera($sel) + ['filas_por_unidad' => (object) $porUnidad, 'avisos' => $this->avisos($sel, $filas)],
+            'referencia' => self::cabecera($sel) + [
+                'filas_por_unidad' => (object) $porUnidad,
+                'avisos' => $this->avisos($sel, $filas),
+                // R3: per visible territory its figures (own or added up, «calculado») and the comparison, and the cards.
+                'unidades' => (object) $comparativo['unidades'],
+                'tarjetas' => $comparativo['tarjetas'],
+            ],
         ];
     }
 

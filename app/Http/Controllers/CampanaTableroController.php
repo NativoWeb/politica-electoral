@@ -225,18 +225,21 @@ class CampanaTableroController extends Controller
                 ['Índice (0 a 100)', $t['indice']],
                 ['Territorios', $t['territorios']['total']],
                 ['Territorios con meta', $t['territorios']['con_meta']],
+                ...self::resumenReferencia($data['referencia'] ?? null),
                 [],
                 ['Cómo se calcula', $data['formula']['texto']],
                 [],
                 [self::FUENTE],
             ] as $fila) {
-                $esPct = in_array($fila[0] ?? null, ['Avance votantes', 'Avance líderes'], true);
+                $esPct = in_array($fila[0] ?? null, ['Avance votantes', 'Avance líderes', ...self::FILAS_PCT_REFERENCIA], true);
                 $writer->addRow(Row::fromValues($fila, $esPct ? $pct : null));
             }
 
             $writer->addNewSheetAndMakeItCurrent()->setName('Territorios');
+            $conReferencia = ($data['referencia'] ?? null) !== null;
             $writer->addRow(Row::fromValues(['Municipio', 'Comuna', 'Meta votantes', 'Registrados', '%', 'Faltan', 'Meta líderes', 'Líderes', '%',
-                'Faltan', 'Confirmados', 'Líderes confirmados', 'Índice', 'Estado', 'Meta calculada'], $header));
+                'Faltan', 'Confirmados', 'Líderes confirmados', 'Índice', 'Estado', 'Meta calculada',
+                ...($conReferencia ? ['Habilitados (referencia)', 'Votaron (referencia)', 'Fichas', '% de los que votaron', 'Referencia sumada'] : [])], $header));
             $nombres = array_column($data['territorios'], 'nombre', 'id');
             $comunas = $this->access->territorio()->comunas();
             foreach ($data['territorios'] as $f) {
@@ -251,7 +254,11 @@ class CampanaTableroController extends Controller
                     $f['confirmados']['total'], $f['confirmados']['lideres'],
                     $f['indice'], self::ESTADOS[$f['estado']] ?? $f['estado'],
                     $v['meta_calculada'] || $l['meta_calculada'] ? 'Sí' : 'No',
-                ], null, [4 => $pct, 8 => $pct]));
+                    ...($conReferencia ? [
+                        $f['referencia']['valores']['habilitados'] ?? null, $f['referencia']['valores']['votaron'] ?? null, $f['fichas'],
+                        $f['referencia']['comparativo']['pct_votaron'] ?? null, ($f['referencia']['calculado'] ?? false) ? 'Sí' : 'No',
+                    ] : []),
+                ], null, [4 => $pct, 8 => $pct] + ($conReferencia ? [18 => $pct] : [])));
             }
             $writer->addRow(Row::fromValues([]));
             $writer->addRow(Row::fromValues([self::FUENTE]));
@@ -271,6 +278,34 @@ class CampanaTableroController extends Controller
             'Content-Disposition' => 'attachment; filename="'.self::archivo($c, 'xlsx').'"',
             'Cache-Control' => 'no-store',
         ]);
+    }
+
+    private const FILAS_PCT_REFERENCIA = ['Participación', 'Registrados / votaron', 'Meta / votaron', 'Avance contra la meta (territorios con votaron)'];
+
+    // The reference rows of the Resumen sheet (R3): the same cards as the screen, only aggregated figures.
+    private static function resumenReferencia(?array $r): array
+    {
+        if ($r === null) {
+            return [];
+        }
+        $t = $r['tarjetas'];
+
+        return [
+            [],
+            ['Elección de referencia', self::texto($r['nombre'].' ('.$r['anio'].')')],
+            ['Territorios con datos de referencia', $t['con_datos'].' de '.$t['total']],
+            ['Mesas', $t['mesas']],
+            ['Habilitados', $t['habilitados']],
+            ['Hombres', $t['hombres']],
+            ['Mujeres', $t['mujeres']],
+            ['Votaron', $t['votaron']],
+            ['Participación', $t['participacion']],
+            ['Fichas en territorios con votaron', $t['votantes']],
+            ['Registrados / votaron', $t['pct_votaron']],
+            ['Meta de votantes en territorios con votaron', $t['meta']],
+            ['Meta / votaron', $t['meta_pct_votaron']],
+            ['Avance contra la meta (territorios con votaron)', $t['avance']],
+        ];
     }
 
     // A cell never starts with a formula sign.

@@ -10,19 +10,22 @@ use App\Services\CampanasElectorales\DetalleCampana;
 use App\Services\CampanasElectorales\ElectoralCampaignAccess;
 use App\Services\CampanasElectorales\MetasInvalidas;
 use App\Services\CampanasElectorales\PlantillaReferencia;
+use App\Services\CampanasElectorales\PuestosReferencia;
 use App\Services\CampanasElectorales\ReferenciasService;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
-// Elecciones de referencia of an electoral campaign (docs/campanas-electorales.md, ADR-F6). Every route here writes or
-// prepares a write: manage.campanas on the route, own group, no territory and an active campaign in
-// ElectoralCampaignAccess; a {refId} of another campaign is a 404.
+// Elecciones de referencia of an electoral campaign (docs/campanas-electorales.md, ADR-F6). Every route here but
+// `puestos` writes or prepares a write: manage.campanas on the route, own group, no territory and an active campaign in
+// ElectoralCampaignAccess; a {refId} of another campaign is a 404. `puestos` only reads (view|manage, the campaign
+// visible and the territory inside the user's).
 class ElectoralCampaignReferenceController extends Controller
 {
     private const CONCURRENTE = 'Otra persona guardó un puesto con ese nombre al mismo tiempo. Intenta de nuevo.';
@@ -155,6 +158,25 @@ class ElectoralCampaignReferenceController extends Controller
 
         return response()->json(['success' => true, 'message' => self::mensaje($r['cambiadas'], $r['puestos_creados'], 'El archivo no traía cifras nuevas', true),
             'data' => $r + $this->referencias->pantalla($c, $ref->fresh(), $filas)]);
+    }
+
+    // GET /campanas-electorales/{id}/referencias/{refId}/puestos?unidad={uuid} (R4): the puestos of a comuna, or of a
+    // municipio, with the reference figures and, for who has view.votantes, what the campaign has in each one. A unit
+    // the user does not see in this campaign is a 404.
+    public function puestos(Request $request, PuestosReferencia $puestos, string $id, string $refId): JsonResponse
+    {
+        $c = $this->access->find($id);
+        $ref = $this->referencias->find($c, $refId);
+        $unidad = $request->query('unidad');
+        $filas = $this->detalle->filas($c);
+        $fila = is_string($unidad) && Str::isUuid($unidad) ? collect($filas)->firstWhere('id', $unidad) : null;
+        abort_if($fila === null, 404);
+        $conComunas = collect($filas)->contains(fn ($f) => $f['padre_id'] === $fila['id']);
+
+        // Our figures per puesto only for who already sees those people (view.votantes), exact.
+        $nuestro = (bool) $request->user()?->hasPermission('view.votantes');
+
+        return response()->json(['success' => true, 'data' => $puestos->unidad($c, $ref, $fila, $conComunas, $nuestro)]);
     }
 
     // The list and the chosen reference, as the Detalle shows them.

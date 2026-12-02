@@ -2,14 +2,16 @@ import { useEffect, useState } from 'react';
 import { router } from '@inertiajs/react';
 import { AvisoError, Boton, Dialogo, Girando, IconoMas, LinkBoton, tarjetaCls, tituloSeccionCls } from '@/Components/CampanasElectorales/ui';
 import FormReferencia from '@/Components/CampanasElectorales/FormReferencia';
+import { TarjetasReferencia } from '@/Components/CampanasElectorales/ComparativoReferencia';
 import { showGlobalToast } from '@/lib/api';
 import {
     borrarReferencia, mensajeDe, normalizarReferencia, normalizarReferencias, resumenReferencia, urlEditarReferencia,
 } from '@/lib/referencias';
 
-// The elecciones de referencia of the campaign in the Detalle: which ones there are, the chosen one, and (with
-// can.edit) add, edit, delete and «Editar datos». The comparison with the goals comes in a later phase.
-export default function ReferenciasCampana({ campanaId, referencias: refsProps, referencia: refProps, puedeEditar }) {
+// The elecciones de referencia of the campaign in the Detalle: which ones there are, the chosen one with its cards
+// against what the campaign has (R3), and (with can.edit) add, edit, delete and «Editar datos». onElegida tells the
+// page the chosen one, so each row of the goals table can open its figures.
+export default function ReferenciasCampana({ campanaId, referencias: refsProps, referencia: refProps, puedeEditar, onElegida }) {
     const [lista, setLista] = useState(() => normalizarReferencias(refsProps));
     const [elegida, setElegida] = useState(() => normalizarReferencia(refProps));
     const [form, setForm] = useState(null);
@@ -18,6 +20,7 @@ export default function ReferenciasCampana({ campanaId, referencias: refsProps, 
     const [error, setError] = useState('');
 
     useEffect(() => { setLista(normalizarReferencias(refsProps)); setElegida(normalizarReferencia(refProps)); }, [refsProps, refProps]);
+    useEffect(() => { onElegida?.(elegida); }, [elegida, onElegida]);
 
     function aplicar(data) {
         if (!data) return;
@@ -93,6 +96,7 @@ export default function ReferenciasCampana({ campanaId, referencias: refsProps, 
                     )}
                 </div>
             )}
+            {elegida?.tarjetas && <TarjetasReferencia tarjetas={elegida.tarjetas} />}
             {elegida?.avisos?.length > 0 && (
                 <ul role="note" className="mt-2 p-2.5 rounded-md border border-accent bg-accent/15 text-[13px] text-ink list-disc pl-6 space-y-0.5">
                     {elegida.avisos.slice(0, 5).map((a, i) => <li key={i}>{a}</li>)}

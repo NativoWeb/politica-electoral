@@ -1,14 +1,11 @@
-import { useEffect, useId, useRef, useState } from 'react';
-import { Boton, Girando, IconoX, focoCls } from '@/Components/CampanasElectorales/ui';
+import { useEffect, useId, useState } from 'react';
+import { Boton, Girando, IconoChevron, IconoX, focoCls } from '@/Components/CampanasElectorales/ui';
 import { Avance } from '@/Components/CampanasElectorales/TarjetaAvance';
 import { MiniSemanas } from '@/Components/CampanasElectorales/GraficoSemanal';
-import useDialogFocus from '@/lib/useDialogFocus';
-import useEscapeKey from '@/lib/useEscapeKey';
-import { useEsMovil } from '@/lib/useMediaQuery';
-import { MINIMO_EVOLUCION, TEXTO_MENOS_DE_5, TEXTO_POCOS, fichasDe, mensajeTablero, numero, textoEstado, textoFueraDeMeta, verTerritorioTablero } from '@/lib/campanas';
+import { CifrasReferencia, PuestosReferencia } from '@/Components/CampanasElectorales/ComparativoReferencia';
+import { MINIMO_EVOLUCION, TEXTO_MENOS_DE_5, TEXTO_POCOS, cuantos, fichasDe, mensajeTablero, numero, textoEstado, textoFueraDeMeta, verTerritorioTablero } from '@/lib/campanas';
 
 const TIPOS = { municipality: 'Municipio', comuna: 'Comuna', corregimiento: 'Corregimiento' };
-const DESLIZAR_PARA_CERRAR = 80;
 
 // por_origen only exists for comunas; null puesto = 1 to 4 (hidden). The detail's por_puesto_texto wins when it comes.
 function TextoPuesto({ porOrigen, texto }) {
@@ -18,7 +15,6 @@ function TextoPuesto({ porOrigen, texto }) {
 }
 
 function Semanas({ estado, pocos, onReintentar }) {
-
     if (pocos) return <p className="text-sm text-ink-soft">{estado.pocosTexto || TEXTO_POCOS}</p>;
     if (estado.cargando) return <p className="flex items-center gap-2 text-sm text-ink-soft"><Girando className="w-4 h-4" />Cargando semanas…</p>;
     if (estado.error) {
@@ -47,90 +43,112 @@ function useDetalle(campanaId, unitId) {
             setEstado(res.ok
                 ? { cargando: false, error: '', semanas: res.semanas, pocos: res.pocosRegistros, pocosTexto: res.pocosTexto, porPuestoTexto: res.porPuestoTexto }
                 : { cargando: false, error: res.status === 404 ? 'Este territorio ya no está en tu tablero.' : mensajeTablero(res, 'No pudimos cargar las semanas.'), ...SIN_DETALLE });
-        }).catch(() => { /* aborted: the panel closed */ });
+        }).catch(() => { /* aborted: another territory was chosen */ });
         return () => ctrl.abort();
     }, [campanaId, unitId, intento]);
     return [estado, () => setIntento(i => i + 1)];
 }
 
-// What one territory carries, opened from the map, the ranking or the table: a bottom sheet on a phone, a side panel
-// on a desktop. Escape, the backdrop, «Cerrar» and swiping the sheet down close it.
-export default function DetalleTerritorio({ campanaId, territorio, tieneComunas = false, pocosRegistros = MINIMO_EVOLUCION, onVerComunas, onCerrar }) {
-    const ref = useRef(null);
-    const id = useId();
-    const movil = useEsMovil();
-    const inicioToque = useRef(null);
-    useDialogFocus(ref);
-    useEscapeKey(onCerrar, ref);
+function Bloque({ titulo, children }) {
+    return (
+        <div className="space-y-2">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-ink-soft">{titulo}</h3>
+            {children}
+        </div>
+    );
+}
 
+// Nothing chosen yet: the panel says how to fill it.
+export function PanelVacio() {
+    return (
+        <section aria-label="Datos del territorio" className="bg-panel border border-dashed border-line-strong rounded-lg p-4">
+            <p className="text-sm text-ink-soft">Toca una comuna o un municipio en el mapa, el ranking o la tabla para ver sus datos aquí.</p>
+        </section>
+    );
+}
+
+// What one territory carries (A2), in a fixed panel beside the map on a desktop and right under it on a phone: the
+// goal, what the campaign has, the principal reference with its puestos (R3, R4) and the weeks. Choosing another
+// territory replaces it; «Cerrar» empties it.
+export default function DetalleTerritorio({
+    campanaId, territorio, referencia = null, tieneComunas = false, pocosRegistros = MINIMO_EVOLUCION, puedeVerPersonas = false,
+    onVerComunas, onVerPersonas, onCerrar,
+}) {
+    const id = useId();
     const t = territorio;
     const tipo = TIPOS[t.tipo] ?? 'Territorio';
     const [detalle, reintentar] = useDetalle(campanaId, t.id);
+    const [verPuestos, setVerPuestos] = useState(false);
     const pocos = detalle.pocos ?? (fichasDe(t) ?? 0) < pocosRegistros;
-
-    const alTocar = (e) => { inicioToque.current = e.touches?.[0]?.clientY ?? null; };
-    const alSoltar = (e) => {
-        const fin = e.changedTouches?.[0]?.clientY;
-        if (inicioToque.current !== null && fin !== undefined && fin - inicioToque.current > DESLIZAR_PARA_CERRAR) onCerrar();
-        inicioToque.current = null;
-    };
+    const textoFuera = textoFueraDeMeta(t);
 
     return (
-        <>
-            <div className="fixed inset-0 z-50 bg-ink/50" onClick={onCerrar} aria-hidden="true" />
-            <div
-                ref={ref}
-                role="dialog"
-                aria-modal="true"
-                aria-labelledby={`${id}-t`}
-                data-forma={movil ? 'hoja' : 'panel'}
-                className={movil
-                    ? 'fixed z-50 inset-x-0 bottom-0 max-h-[88dvh] overflow-y-auto bg-panel rounded-t-2xl shadow-2xl pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))]'
-                    : 'fixed z-50 inset-y-0 right-0 w-[400px] max-w-full overflow-y-auto bg-panel shadow-2xl border-l border-line'}
-            >
-                <div onTouchStart={alTocar} onTouchEnd={alSoltar} className="sticky top-0 z-10 bg-panel px-4 sm:px-5 pt-3 pb-3 border-b border-line">
-                    {movil && <div aria-hidden="true" className="mx-auto mb-3 h-1.5 w-12 rounded-full bg-line-strong" />}
-                    <div className="flex items-start gap-2">
-                        <div className="flex-1 min-w-0">
-                            <p className="text-xs font-semibold uppercase tracking-wider text-ink-soft">{tipo}</p>
-                            <h2 id={`${id}-t`} className="font-heading text-lg font-bold text-ink break-words">{t.nombre}</h2>
-                        </div>
-                        <button type="button" onClick={onCerrar} aria-label="Cerrar el detalle" className={`flex-shrink-0 w-11 h-11 sm:w-9 sm:h-9 inline-flex items-center justify-center rounded-md text-ink hover:bg-bg ${focoCls}`}>
-                            <IconoX className="w-5 h-5" />
-                        </button>
-                    </div>
+        <section aria-labelledby={`${id}-t`} data-panel="territorio" className="bg-panel border border-line rounded-lg">
+            <div className="px-4 pt-3 pb-3 border-b border-line flex items-start gap-2">
+                <div className="flex-1 min-w-0">
+                    <p className="text-xs font-semibold uppercase tracking-wider text-ink-soft">{tipo}</p>
+                    <h2 id={`${id}-t`} className="font-heading text-lg font-bold text-ink break-words">{t.nombre}</h2>
                 </div>
+                <button type="button" onClick={onCerrar} aria-label="Cerrar el detalle" className={`flex-shrink-0 w-11 h-11 sm:w-9 sm:h-9 inline-flex items-center justify-center rounded-md text-ink hover:bg-bg ${focoCls}`}>
+                    <IconoX className="w-5 h-5" />
+                </button>
+            </div>
 
-                <div className="px-4 sm:px-5 py-4 space-y-4">
-                    <div className="flex items-center gap-3 p-3 rounded-lg bg-bg">
-                        <p className="font-heading text-3xl font-bold text-primary tabular-nums">{t.indice === null ? '—' : numero(t.indice)}</p>
+            <div className="px-4 py-3 space-y-4">
+                {t.motivo && <p role="note" className="p-2.5 rounded-md border border-[#b45309] bg-[#FFF8D6] text-[13px] text-ink">{t.motivo}: el color de sus comunas puede cambiar cuando haya más datos.</p>}
+
+                <Bloque titulo="Meta">
+                    <div className="flex items-center gap-3 p-2.5 rounded-md bg-bg">
+                        <p className="font-heading text-2xl font-bold text-primary tabular-nums">{t.indice === null ? '—' : numero(t.indice)}</p>
                         <div>
                             <p className="text-sm font-semibold text-ink">{t.indice === null ? 'Sin índice' : 'de 100 en el índice'}</p>
                             <p className="text-[13px] text-ink-soft">Estado: {textoEstado(t)}</p>
                         </div>
                     </div>
-                    {t.motivo && <p role="note" className="p-3 rounded-md border border-line-strong text-sm text-ink">{t.motivo}</p>}
-
                     <Avance titulo="Votantes registrados" medida={t.votantes} unidad="votantes" />
-                    {textoFueraDeMeta(t) && <p className="text-sm text-ink text-pretty">{textoFueraDeMeta(t)}</p>}
+                    {textoFuera && <p className="text-sm text-ink text-pretty">{textoFuera}</p>}
                     <Avance titulo="Líderes" medida={t.lideres} unidad="lideres" />
-                    <TextoPuesto porOrigen={t.porOrigen} texto={detalle.porPuestoTexto} />
+                </Bloque>
+
+                <Bloque titulo="Lo nuestro">
+                    <p className="text-sm text-ink tabular-nums">
+                        <span className="font-semibold">{cuantos(t.fichas, 'fichas')}</span>
+                        <span className="text-ink-soft"> en este territorio</span>
+                    </p>
                     <p className="text-sm text-ink tabular-nums">
                         <span className="font-semibold">Confirmados:</span> {numero(t.confirmados.total)}
                         {t.confirmados.lideres > 0 && <span className="text-ink-soft"> · {numero(t.confirmados.lideres)} {t.confirmados.lideres === 1 ? 'líder' : 'líderes'}</span>}
                     </p>
+                    <TextoPuesto porOrigen={t.porOrigen} texto={detalle.porPuestoTexto} />
+                </Bloque>
 
-                    <div>
-                        <h3 className="text-sm font-semibold text-ink">Confirmados por semana</h3>
-                        <div className="mt-1"><Semanas estado={detalle} pocos={pocos} onReintentar={reintentar} /></div>
-                    </div>
+                {referencia && (
+                    <Bloque titulo={`Referencia · ${referencia.nombre}`}>
+                        <CifrasReferencia r={t.referencia} nombreReferencia={referencia.nombre} />
+                        <button
+                            type="button"
+                            aria-expanded={verPuestos}
+                            onClick={() => setVerPuestos(v => !v)}
+                            className={`inline-flex items-center gap-1.5 min-h-11 sm:min-h-8 px-1 text-sm font-semibold text-primary rounded-md hover:underline underline-offset-4 ${focoCls}`}
+                        >
+                            <IconoChevron abierto={verPuestos} className="w-4 h-4" />
+                            {verPuestos ? 'Ocultar puestos' : 'Ver puestos de votación'}
+                        </button>
+                        {verPuestos && <PuestosReferencia campanaId={campanaId} refId={referencia.id} unidad={t.id} compacto />}
+                    </Bloque>
+                )}
 
-                    <div className="flex flex-col gap-2">
+                <Bloque titulo="Confirmados por semana">
+                    <Semanas estado={detalle} pocos={pocos} onReintentar={reintentar} />
+                </Bloque>
+
+                {(tieneComunas || puedeVerPersonas) && (
+                    <div className="flex flex-col sm:flex-row lg:flex-col xl:flex-row gap-2">
                         {tieneComunas && <Boton onClick={() => onVerComunas(t)}>Ver comunas</Boton>}
-                        <Boton variante="secundario" onClick={onCerrar}>Cerrar</Boton>
+                        {puedeVerPersonas && <Boton variante="secundario" onClick={() => onVerPersonas(t)}>Ver personas</Boton>}
                     </div>
-                </div>
+                )}
             </div>
-        </>
+        </section>
     );
 }

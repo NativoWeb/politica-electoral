@@ -7,17 +7,17 @@ import {
     tituloSeccionCls,
 } from '@/Components/CampanasElectorales/ui';
 import { TarjetaAvance, TarjetaConfirmados, TarjetaIndice } from '@/Components/CampanasElectorales/TarjetaAvance';
-import MapaCalor, { PatronRayas } from '@/Components/CampanasElectorales/MapaCalor';
+import MapaCalor from '@/Components/CampanasElectorales/MapaCalor';
 import RankingTerritorios from '@/Components/CampanasElectorales/RankingTerritorios';
 import TablaTerritorios, { BotonPersonas } from '@/Components/CampanasElectorales/TablaTerritorios';
 import GraficoSemanal from '@/Components/CampanasElectorales/GraficoSemanal';
-import DetalleTerritorio from '@/Components/CampanasElectorales/DetalleTerritorio';
+import DetalleTerritorio, { PanelVacio } from '@/Components/CampanasElectorales/DetalleTerritorio';
 import PersonasTerritorio from '@/Components/CampanasElectorales/PersonasTerritorio';
 import FichaPersona from '@/Components/Reportes/FichaPersona';
 import { apiFetch, showGlobalToast } from '@/lib/api';
 import {
     BASE, TEXTO_RANKING, TEXTO_SIN_METAS, aplicarConfirmacion, estadoPersonasDe, etiquetaTramo, horaDe, mensajeTablero, normalizarTablero,
-    queryPersonas, sinMetas, urlExportarTablero, verTablero,
+    numero, porcentaje1, queryPersonas, sinMetas, territorioElegidoDe, urlExportarTablero, verTablero,
 } from '@/lib/campanas';
 
 const ES_COMUNA = (t) => t.tipo === 'comuna' || t.tipo === 'corregimiento';
@@ -31,6 +31,41 @@ function personasIniciales(tablero) {
     return e.t && tablero.porId[e.t] ? e : { ...SIN_FILTROS, t: null, ficha: e.ficha };
 }
 const AVISOS_INFORMATIVOS = ['territorio_usuario', 'archivada'];
+
+// The territory of the side panel from the URL (?sel=), when the user still sees it.
+function elegidoInicial(tablero) {
+    const sel = typeof window === 'undefined' ? null : territorioElegidoDe(window.location.search);
+    return sel && tablero.porId[sel] ? sel : null;
+}
+
+// R3 on the board: the principal reference against what the campaign has, in one line (totals of the territories with
+// «votaron»).
+function TarjetaReferencia({ referencia }) {
+    const t = referencia.tarjetas;
+    return (
+        <section aria-label="Elección de referencia" className="h-full bg-panel border border-line rounded-lg px-4 py-3">
+            <p className="text-sm text-ink">
+                <span className="font-semibold">Referencia: {referencia.nombre}</span>
+                {t?.nota && <span className="text-ink-soft"> · {t.nota}</span>}
+            </p>
+            {t && t.conDatos > 0 ? (
+                <>
+                    <p className="mt-0.5 text-[15px] font-semibold text-ink tabular-nums">{t.frase || 'Aún no hay cifras de cuántos votaron.'}</p>
+                    <p className="text-[13px] text-ink-soft tabular-nums">
+                        {[
+                            t.habilitados !== null && `Habilitados ${numero(t.habilitados)}`,
+                            t.pctHombres !== null && `H ${porcentaje1(t.pctHombres)} · M ${porcentaje1(t.pctMujeres)}`,
+                            t.participacion !== null && `participación ${porcentaje1(t.participacion)}`,
+                            t.meta !== null && `la meta es el ${porcentaje1(t.metaPctVotaron)} de los que votaron`,
+                        ].filter(Boolean).join(' · ')}
+                    </p>
+                </>
+            ) : (
+                <p className="mt-0.5 text-[13px] text-ink-soft">Esta referencia aún no tiene cifras en tus territorios.</p>
+            )}
+        </section>
+    );
+}
 
 const IconoInfo = ({ className = 'w-5 h-5' }) => (
     <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className={className}>
@@ -64,7 +99,8 @@ function ComoSeCalcula({ formula }) {
             </summary>
             <div className="px-4 pb-4 space-y-2 text-sm text-ink text-pretty">
                 <p>{formula}</p>
-                <p>Los colores del mapa van por tramos: {[0, 1, 2, 3].map(t => etiquetaTramo(t, 'votantes')).join(', ')} y {etiquetaTramo(4, 'votantes').toLowerCase()} (100 % o más). Un territorio sin meta se ve gris; uno rayado tiene pocas fichas con comuna todavía.</p>
+                <p>Los colores del mapa van por tramos: {[0, 1, 2, 3].map(t => etiquetaTramo(t, 'votantes')).join(', ')} y {etiquetaTramo(4, 'votantes').toLowerCase()} (100 % o más). Un territorio sin meta se pinta en otro color según cuántas fichas tiene (5 tramos, de menos a más entre los territorios del mapa) y lleva borde punteado. Las comunas de un municipio con pocas fichas con comuna llevan borde discontinuo: su color puede cambiar cuando haya más datos.</p>
+                <p>«% de los que votaron» compara las fichas registradas con los que votaron en la elección de referencia principal.</p>
                 <p>Si la campaña solo tiene votos meta, la meta de votantes y la de líderes salen de los factores de la campaña.</p>
                 <p>{TEXTO_RANKING} Para cuidar la privacidad, las cifras de 1 a 4 se muestran como «menos de 5».</p>
             </div>
@@ -78,7 +114,8 @@ export default function CampanaTablero(props) {
     const [tablero, setTablero] = useState(() => normalizarTablero(datosProps));
     const [medida, setMedida] = useState('indice');
     const [municipioComunas, setMunicipioComunas] = useState(null);
-    const [elegidoId, setElegidoId] = useState(null);
+    const [elegidoId, setElegidoId] = useState(() => elegidoInicial(tablero));
+    const panelRef = useRef(null);
     const [actualizando, setActualizando] = useState(false);
     const [error, setError] = useState('');
     const [personas, setPersonas] = useState(() => personasIniciales(tablero));
@@ -100,6 +137,8 @@ export default function CampanaTablero(props) {
 
     const { campana, territorios, porId, mapa, totales } = tablero;
     const id = campana.id;
+    // Without a reference there is no «% de los que votaron» to paint.
+    const medidaVista = medida === 'votaron' && !tablero.referencia ? 'indice' : medida;
 
     const actualizar = useCallback(async () => {
         if (pidiendo.current) return;
@@ -146,11 +185,26 @@ export default function CampanaTablero(props) {
         setTimeout(() => mapaRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }), 0);
     }, [mapa.conComunas]);
 
-    // The URL follows the people list without a request (reload and «Volver» from the ficha land in the same place).
+    // The URL follows the people list and the panel without a request (reload and «Volver» land in the same place).
     useEffect(() => {
-        const url = `${window.location.pathname}${queryPersonas(personas)}`;
+        const url = `${window.location.pathname}${queryPersonas(personas, elegidoId)}`;
         if (url !== `${window.location.pathname}${window.location.search}`) window.history.replaceState(window.history.state, '', url);
-    }, [personas]);
+    }, [personas, elegidoId]);
+
+    // A comuna chosen from the URL in a departmental board shows the comunas of its municipio on the map.
+    useEffect(() => {
+        const t = elegidoId ? porId[elegidoId] : null;
+        if (t && t.padreId && porId[t.padreId] && mapa.capa === 'municipios') {
+            const padre = porId[t.padreId];
+            setMunicipioComunas(m => m ?? { id: padre.id, nombre: padre.nombre, codigo: padre.codigo });
+        }
+    }, []);
+
+    // From the ranking or the table the panel may be out of sight: bring it in (beside the map, or under it on a phone).
+    const elegir = useCallback((unitId, desdeMapa = false) => {
+        setElegidoId(unitId);
+        if (!desdeMapa) setTimeout(() => panelRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' }), 0);
+    }, []);
 
     // Opened from the URL: a comuna shows the comunas of its municipio, and the row scrolls into view.
     const abiertoAlCargar = useRef(personas.t);
@@ -176,6 +230,17 @@ export default function CampanaTablero(props) {
     }, []);
 
     const abrirPersonas = useCallback((unitId) => setPersonas(e => ({ ...e, ...SIN_FILTROS, t: unitId })), []);
+    // «Ver personas» from the panel: opens its row in the table (the comunas of its municipio first) and goes there.
+    const verPersonasDe = useCallback((t) => {
+        if (t.padreId && porId[t.padreId] && mapa.capa === 'municipios' && municipioComunas?.id !== t.padreId) {
+            const padre = porId[t.padreId];
+            setMunicipioComunas({ id: padre.id, nombre: padre.nombre, codigo: padre.codigo });
+        } else if (!t.padreId && municipioComunas && t.id !== municipioComunas.id) {
+            setMunicipioComunas(null);
+        }
+        abrirPersonas(t.id);
+        setTimeout(() => document.getElementById(`personas-${t.id}`)?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }), 50);
+    }, [porId, mapa.capa, municipioComunas, abrirPersonas]);
     const cambiarFiltros = useCallback((cambio) => setPersonas(e => ({ ...e, ...cambio })), []);
     const alConfirmar = useCallback((antes, despues, conteos) => setTablero(tb => aplicarConfirmacion(tb, antes, despues, conteos)), []);
     const abrirFicha = useCallback((liderId) => setPersonas(e => ({ ...e, ficha: liderId })), []);
@@ -204,7 +269,6 @@ export default function CampanaTablero(props) {
     return (
         <AppLayout title={`Tablero · ${nombre}`}>
             <Head title={`Tablero · ${nombre}`} />
-            <PatronRayas />
             <div className="max-w-7xl mx-auto px-4 lg:px-6 pt-4 lg:pt-6 pb-10 text-[15px] text-ink">
                 <LinkBoton variante="secundario" href={`${BASE}/${id}`} className="-ml-2 px-2 text-[13px] border-transparent">← Volver a la campaña</LinkBoton>
 
@@ -251,20 +315,38 @@ export default function CampanaTablero(props) {
                             <TarjetaConfirmados confirmados={totales.confirmados} />
                             <TarjetaIndice indice={totales.indice} totales={totales} />
                         </div>
+                        {tablero.referencia && <div className="lg:col-span-12"><TarjetaReferencia referencia={tablero.referencia} /></div>}
 
                         <div ref={mapaRef} className="lg:col-span-8 scroll-mt-4">
                             <MapaCalor
                                 tablero={tablero}
-                                medida={medida}
+                                medida={medidaVista}
                                 onMedida={setMedida}
                                 municipioComunas={municipioComunas}
                                 onVerComunas={verComunas}
                                 onVolverMunicipios={() => { setMunicipioComunas(null); setPersonas(e => ({ ...e, ...SIN_FILTROS, t: null })); }}
-                                onElegir={setElegidoId}
+                                onElegir={(unitId) => elegir(unitId, true)}
+                                elegidoId={elegidoId}
                                 usaPuestos={usaPuestos}
                             />
                         </div>
-                        <div className="lg:col-span-4"><RankingTerritorios tablero={tablero} onElegir={setElegidoId} apilado /></div>
+                        <div ref={panelRef} className="lg:col-span-4 lg:sticky lg:top-4 lg:self-start lg:max-h-[calc(100dvh-2rem)] lg:overflow-y-auto scroll-mt-4">
+                            {elegido ? (
+                                <DetalleTerritorio
+                                    key={elegido.id}
+                                    campanaId={id}
+                                    territorio={elegido}
+                                    referencia={tablero.referencia}
+                                    tieneComunas={puedeVerComunas(elegido)}
+                                    pocosRegistros={tablero.pocosRegistros}
+                                    puedeVerPersonas={tablero.puedeVerPersonas}
+                                    onVerComunas={verComunas}
+                                    onVerPersonas={verPersonasDe}
+                                    onCerrar={() => setElegidoId(null)}
+                                />
+                            ) : <PanelVacio />}
+                        </div>
+                        <div className="lg:col-span-12"><RankingTerritorios tablero={tablero} onElegir={elegir} /></div>
 
                         {tablero.puedeVerPersonas && municipioDeCapa && (
                             <section aria-label={`Personas de todo ${municipioDeCapa.nombre}`} className="lg:col-span-12 bg-panel border border-line rounded-lg p-4">
@@ -283,7 +365,7 @@ export default function CampanaTablero(props) {
                             <TablaTerritorios
                                 territorios={enTabla}
                                 titulo={municipioComunas ? `Comunas de ${municipioComunas.nombre}` : 'Todos los territorios'}
-                                onElegir={setElegidoId}
+                                onElegir={elegir}
                                 accion={municipioComunas ? <Boton variante="secundario" onClick={() => { setMunicipioComunas(null); setPersonas(e => ({ ...e, ...SIN_FILTROS, t: null })); }}>← Volver a los municipios</Boton> : null}
                                 puedeVerPersonas={tablero.puedeVerPersonas}
                                 abierto={personas.t}
@@ -298,18 +380,6 @@ export default function CampanaTablero(props) {
 
                 <div className="mt-4"><ComoSeCalcula formula={tablero.formula} /></div>
             </div>
-
-            {elegido && (
-                <DetalleTerritorio
-                    key={elegido.id}
-                    campanaId={id}
-                    territorio={elegido}
-                    tieneComunas={puedeVerComunas(elegido)}
-                    pocosRegistros={tablero.pocosRegistros}
-                    onVerComunas={verComunas}
-                    onCerrar={() => setElegidoId(null)}
-                />
-            )}
 
             {personas.ficha && tablero.puedeVerPersonas && (
                 <FichaPersona

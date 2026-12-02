@@ -1,5 +1,6 @@
-import { memo } from 'react';
+import { memo, useState } from 'react';
 import { Boton, IconoChevron, focoCls, tactilCls } from '@/Components/CampanasElectorales/ui';
+import { CifrasReferencia, PuestosReferencia } from '@/Components/CampanasElectorales/ComparativoReferencia';
 import { FUENTE_PUESTOS } from '@/lib/comunas';
 import { CAMPOS_META, TEXTO_MENOS_DE_5, contarComunas, modoMunicipio, numero, plural, sugerenciaDe, validarMeta, valorMunicipio } from '@/lib/campanas';
 
@@ -97,7 +98,35 @@ export function FuentePuestos() {
     );
 }
 
-function FilaMeta({ fila, borrador, errores, factores, soloLectura, abierto, onAbrir, onCambio, onUsar, nivel = 0 }) {
+// «Referencia ▸» of one row (R3, R4): its figures, the sentence against what the campaign has and the goal, and its
+// puestos asked when opened. Read only: it never touches the goals draft.
+function PanelReferencia({ fila, campanaId, referencia }) {
+    const [abierto, setAbierto] = useState(false);
+    const idPanel = `ref-${fila.id}`;
+    return (
+        <div>
+            <button
+                type="button"
+                aria-expanded={abierto}
+                aria-controls={idPanel}
+                aria-label={`Referencia de ${fila.nombre}`}
+                onClick={() => setAbierto(a => !a)}
+                className={`inline-flex items-center gap-1.5 min-h-11 sm:min-h-8 px-1 text-sm font-semibold text-primary rounded-md hover:underline underline-offset-4 ${focoCls}`}
+            >
+                <IconoChevron abierto={abierto} className="w-4 h-4" />
+                Referencia
+            </button>
+            {abierto && (
+                <div id={idPanel} className="mt-1 p-3 rounded-md border border-line bg-bg space-y-2">
+                    <CifrasReferencia r={referencia.unidades?.[fila.id] ?? null} nombreReferencia={referencia.nombre} />
+                    <PuestosReferencia campanaId={campanaId} refId={referencia.id} unidad={fila.id} />
+                </div>
+            )}
+        </div>
+    );
+}
+
+function FilaMeta({ fila, borrador, errores, factores, soloLectura, abierto, onAbrir, onCambio, onUsar, campanaId, referencia = null, nivel = 0 }) {
     const celdas = borrador[fila.id] ?? {};
     const modo = modoMunicipio(fila, borrador);
     const bloqueadaPorComunas = modo === 'comunas';
@@ -133,6 +162,7 @@ function FilaMeta({ fila, borrador, errores, factores, soloLectura, abierto, onA
             <div className="mt-2 space-y-2">
                 {bloqueadaPorComunas && <p className="text-[13px] text-ink-soft">Las metas de {fila.nombre} son la suma de sus comunas.</p>}
                 <LineaSugerido fila={fila} sugerencia={sugerencia} soloLectura={fijo} onUsar={onUsar} />
+                {referencia && campanaId && <PanelReferencia key={referencia.id} fila={fila} campanaId={campanaId} referencia={referencia} />}
 
                 {fila.hijos.length > 0 && (
                     <button
@@ -166,6 +196,8 @@ function FilaMeta({ fila, borrador, errores, factores, soloLectura, abierto, onA
                                 soloLectura={soloLectura || padreConMetaPropia}
                                 onCambio={onCambio}
                                 onUsar={onUsar}
+                                campanaId={campanaId}
+                                referencia={referencia}
                                 nivel={1}
                             />
                         ))}

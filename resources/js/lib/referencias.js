@@ -1,5 +1,5 @@
 import { apiFetch, getCsrfToken } from '@/lib/api';
-import { BASE, LOTE_MAXIMO, TEXTO_PESO, mensajeDe, numero, validarMeta } from '@/lib/campanas';
+import { BASE, LOTE_MAXIMO, TEXTO_PESO, mensajeDe, numero, referenciaTerritorioDe, tarjetasReferenciaDe, validarMeta } from '@/lib/campanas';
 
 // Elecciones de referencia (docs/campanas-electorales.md, ADR-F6): the backend contract of the reference header, the
 // typing screen and its Excel. Pages only see the shapes built here.
@@ -36,6 +36,11 @@ export function normalizarReferencia(r) {
         principal: !!r.es_principal,
         conDatos: r.filas_por_unidad && typeof r.filas_por_unidad === 'object' ? Object.keys(r.filas_por_unidad).length : null,
         avisos: Array.isArray(r.avisos) ? r.avisos.map(a => texto(a?.mensaje)).filter(Boolean) : [],
+        // R3: the comparison per visible territory and the cards (only in the chosen reference of the Detalle).
+        tarjetas: tarjetasReferenciaDe(r.tarjetas),
+        unidades: r.unidades && typeof r.unidades === 'object'
+            ? Object.fromEntries(Object.entries(r.unidades).map(([id, u]) => [id, referenciaTerritorioDe(u)]))
+            : {},
     };
 }
 
@@ -259,3 +264,27 @@ export function erroresDeDatos(body, enviados) {
 }
 
 export const LOTE_REF = LOTE_MAXIMO;
+
+/* ── Puestos of one territory (R4): GET /{id}/referencias/{refId}/puestos?unidad= ── */
+
+const n = (v) => (v === null || v === undefined || v === '' || Number.isNaN(Number(v)) ? null : Number(v));
+
+// {ok, nuestro, puestos, noCruza, cobertura, nota} or {ok: false, status}. nuestro: the user has view.votantes and our
+// figures per puesto come, exact; without it only the reference figures (and the note says who sees the rest).
+export async function verPuestosReferencia(id, refId, unidad, { signal } = {}) {
+    const res = await pedir(ruta(id, `/${encodeURIComponent(refId)}/puestos?unidad=${encodeURIComponent(unidad)}`), { signal });
+    if (!res.ok) return res;
+    const d = res.body?.data ?? {};
+    return {
+        ...res,
+        nuestro: d.nuestro === true,
+        puestos: (Array.isArray(d.puestos) ? d.puestos : []).map(p => ({
+            id: p.id, nombre: texto(p.nombre), digitado: !!p.digitado,
+            valores: Object.fromEntries(['mesas', 'habilitados', 'hombres', 'mujeres', 'votaron'].map(c => [c, n(p.valores?.[c])])),
+            votantes: n(p.tenemos?.votantes), lideres: n(p.tenemos?.lideres), pctVotaron: n(p.pct_votaron), participacion: n(p.participacion),
+        })),
+        noCruza: Array.isArray(d.no_cruza) ? d.no_cruza.map(b => ({ clave: texto(b.clave), etiqueta: texto(b.etiqueta), votantes: n(b.votantes), lideres: n(b.lideres) })) : null,
+        cobertura: d.cobertura ? { conPuesto: n(d.cobertura.con_puesto), fichas: n(d.cobertura.fichas) ?? 0, pct: n(d.cobertura.pct) } : null,
+        nota: texto(d.nota),
+    };
+}
