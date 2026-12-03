@@ -600,9 +600,45 @@ se importan de `electoral_results` ni de `turnout_metrics`. El comparativo con l
   `electoral_campaign_reference_values` (una fila por territorio **o** por puesto, CHECK de exclusión; `puestos` solo
   en territorio; cifras enteras ≥ 0 o NULL). Vacío = sin dato = NULL, nunca 0. Una fila con las 6 cifras vacías se borra.
 - **Reglas que bloquean (422):** `hombres + mujeres = habilitados` (si las tres tienen valor) y `votaron ≤ habilitados`
-  (si las dos), sobre los valores finales (lo guardado más lo que llega). **Solo avisan** (`avisos[]`): comunas que no
-  suman el municipio y puestos que no suman su comuna (o su municipio sin comunas), cuando todos los hijos tienen la
-  cifra o ya la pasan.
+  (si las dos), sobre los valores finales (lo guardado más lo que llega) de lo que se digita (puestos y territorios que
+  no son suma).
+- **Suma de abajo hacia arriba (cambia el ADR el 2026-12-03, pedido de Marly: «que todo concuerde»; antes las sumas
+  que no cuadraban solo avisaban):**
+  - Una **comuna** (o un **municipio sin comunas**) con cifras en al menos uno de sus puestos **es la suma de sus
+    puestos**; un **municipio con comunas** con cifras en alguna comuna **es la suma de sus comunas**. Cada campo suma
+    solo los hijos que lo tienen (`null` si ninguno); `puestos` = puestos con alguna cifra (el municipio suma el
+    `puestos` de sus comunas). Sin hijos con cifras, el territorio se digita directo, como antes.
+  - Misma regla en `SumasReferencia` (PHP) y en `sumasPantalla` (`lib/referencias.js`, en vivo).
+  - **Persistencia:** `guardarDatos` recalcula y guarda las filas de suma en la **misma transacción** del lote
+    (todas las de la campaña, así un guardado arregla también filas viejas que no cuadraban). Una comuna que deja de
+    ser suma (se vaciaron sus puestos) y no se digita en ese lote pierde la suma vieja; la suma vieja nunca vuelve como
+    «digitado». Así Detalle, comparativo, tablero, Excel y PDF leen cifras que cuadran (el comparativo además usa
+    `SumasReferencia` al leer, con `calculado`, `suma {con, de, nivel, campos}` y `parcial` como en R3).
+  - **422** si un lote escribe a mano una comuna o municipio que es suma con otra cifra: «Comuna 1 - Norte suma 22
+    mesas en sus puestos, no 98. Esa fila se calcula sola: deja vacía la casilla o corrige los puestos.» Repetir la suma
+    no es error. Un puesto **sin comuna** en un municipio **con** comunas no suma en ninguna: **cambiarle** cifras →
+    422; las que ya tuviera se pueden dejar igual o quitar («Quitar cifras» en pantalla) y la plantilla no las trae
+    (hoy hay 0 en producción y en local).
+  - **Votaron exige habilitados (QA 2026-12-03, BUG-02):** una fila digitada (puesto o territorio) con `votaron` debe
+    traer `habilitados` o hombres y mujeres; si no → 422 «Escribe los habilitados (o hombres y mujeres) para poder
+    escribir los que votaron.» (pantalla en vivo, API y «Fila N: …» en Excel). Red de seguridad: una suma con votaron >
+    habilitados → 422 general «Comuna X: la suma de los que votaron (…) pasa la de habilitados (…)».
+  - **Participación con su denominador (BUG-01):** cuando no todas las filas con habilitados tienen votaron, la tarjeta
+    y la fila dicen `participacion_texto` «participación 65,7 % en 2 de 3 puestos con habilitados y votaron (6.500 de
+    9.900)»; un solo municipio sumado de parte de sus comunas lleva la nota «en 1 de 20 comunas de Bucaramanga con datos».
+  - **Excel con sumas viejas (OBS-10):** las filas de suma que no coinciden dan un solo mensaje «La plantilla está
+    desactualizada: descárgala de nuevo. Las filas …», no un error por fila.
+  - **Habilitados = hombres + mujeres en el servidor:** si una fila (API, Excel o pantalla) queda con hombres y mujeres
+    y sin habilitados, se guarda la suma. No se puede dejar habilitados vacío mientras haya hombres y mujeres.
+  - Datos existentes (revisado el 2026-12-03): producción tiene 1 referencia y **0 cifras**; no hubo que migrar nada.
+- **Pantalla guiada:** la fila de una suma queda bloqueada con «Se calcula sola: suma de N puestos/comunas» y, si algún
+  campo suma solo parte, «Σ parcial: 5 de 7 puestos con mesas»; progreso «5 de 7 puestos con datos» / «12 de 20
+  comunas con datos»; «puestos» escrito distinto a los de la lista → aviso con «Agregar puesto»; con hombres y mujeres
+  los habilitados se calculan solos (si ya había otro número, dice cuánto sobra o falta); votaron > habilitados en
+  rojo y no deja guardar; al guardar con errores abre la sección y pone el foco en el primero; un municipio o comuna
+  con cifras escritas a mano que pasa a ser suma lo avisa antes de guardar («Bucaramanga tenía 1.450 mesas escritas a
+  mano; al digitar comunas pasa a ser la suma de sus comunas.»). Todo en vivo; una sola región `aria-live` anuncia la
+  suma del territorio de la fila con el foco.
 - **Puestos nuevos:** van a la lista común `puestos_votacion` (la ven todos los grupos y ayuda a asignar comunas) con
   `fuente = 'digitado campañas'` y `anio` de la referencia; quién lo creó queda en `audit_logs`
   (`electoral_campaign.reference.puesto_created`, con `puesto_id`). En un municipio con comunas la comuna es
@@ -630,18 +666,24 @@ se importan de `electoral_results` ni de `turnout_metrics`. El comparativo con l
 ## Contrato de referencias
 
 - **Detalle:** `referencias: [{id, nombre, anio, fecha, fuente, es_principal, updated_at}]` (principal primero) y
-  `referencia: {…cabecera, filas_por_unidad: {unitId: {puestos, mesas, habilitados, hombres, mujeres, votaron}}, avisos:
-  [{unidad, campo, mensaje}]}` o `null`. Solo filas visibles; sin puestos.
+  `referencia: {…cabecera, filas_por_unidad: {unitId: {puestos, mesas, habilitados, hombres, mujeres, votaron}}}` o
+  `null`. Solo filas visibles; sin puestos. (`avisos` se quitó el 2026-12-03: las sumas ya cuadran.)
 - **Digitación** (props, y `data` del 200 de `/datos` e `/importar`): `campana`, `referencia`, `referencias`,
-  `filas: [{id, nombre, tipo, codigo, padre_id, municipio_id, con_comunas, valores|null}]`,
-  `puestos: [{id, nombre, municipio_id, comuna_id, digitado, valores|null}]`, `avisos`, `limites`; el 200 suma
-  `cambiadas` y `puestos_creados`.
+  `filas: [{id, nombre, tipo, codigo, padre_id, municipio_id, con_comunas, valores|null, calculado, suma|null}]` (en
+  una suma, `valores` es la suma), `puestos: [{id, nombre, municipio_id, comuna_id, digitado, valores|null}]`,
+  `limites`; el 200 suma `cambiadas`, `recalculadas` (sumas que cambiaron) y `puestos_creados`.
 - **Excel** (hoja «Datos»): `NIVEL` (MUNICIPIO / COMUNA / PUESTO) · `CÓDIGO` (DANE del municipio, `68001-C05` de la
   comuna; en un puesto, el de su comuna o su municipio) · `MUNICIPIO` · `TERRITORIO / PUESTO` · `PUESTOS` · `MESAS` ·
-  `HABILITADOS` · `HOMBRES` · `MUJERES` · `VOTARON`. Celda vacía = sin cambio. Un PUESTO que no está en la lista se crea
-  con las reglas de arriba.
+  `HABILITADOS` · `HOMBRES` · `MUJERES` · `VOTARON` · `NOTA`. Celda vacía = sin cambio. Un PUESTO que no está en la lista
+  se crea con las reglas de arriba. Las filas que son suma salen en gris con su suma y la NOTA «Se calcula sola: suma de
+  N puestos…»; al cargar, una fila de comuna o municipio que es suma solo puede traer la suma nueva o la suma vigente
+  antes de la carga (sin cambiar nada); otra cifra → «Fila N: Comuna 1 - Norte suma 22 mesas en sus puestos, no 30. …» y no se
+  guarda nada. No se usan fórmulas SUM: una suma de celdas vacías daría 0 y vacío no es 0. `NOTA` se ignora al leer.
 - **Historial:** «Referencia creada / editada / borrada», «Datos de referencia guardados / cargados desde Excel» y
   «Puesto de votación agregado a la lista común», cada una con « · <referencia>».
+
+Reversa de la suma de abajo hacia arriba (2026-12-03, sin migraciones): `git revert` del commit. Las filas de suma ya
+guardadas quedan como cifras digitadas (cuadran con sus hijos); no hay que corregir datos.
 
 Reversa: `git revert` + `php artisan migrate:rollback --step=1` (con `pg_dump` de las 2 tablas antes). Los puestos
 creados se quedan; quitarlos es aparte y con aprobación: revertir antes las comunas que tomaron
@@ -751,8 +793,9 @@ Sin migraciones. Todo detrás de `feature:campanas`. Huella de caché del tabler
 
 ## R3 — Comparativo con la referencia (Detalle y tablero)
 
-- `ComparativoReferencia` calcula por territorio visible: cifras propias o, si no tiene, la **suma** de sus comunas o
-  puestos (`calculado: true`, `suma: {con, de, nivel}` → «Σ 1 de 3 comunas»), y el comparativo contra lo nuestro
+- `ComparativoReferencia` calcula por territorio visible: la **suma** de sus comunas o puestos cuando alguno tiene
+  cifras (`calculado: true`, `suma: {con, de, nivel, campos}` → «Σ 1 de 3 comunas»; desde 2026-12-03 manda la suma
+  aunque haya una fila propia, ver ADR-F6) o, si no, sus cifras propias, y el comparativo contra lo nuestro
   (fichas de `AvanceCampana`) y la meta efectiva de votantes del tablero.
 - Frase: «En Comuna 5 votaron 23.000; tenemos 2.000 votantes → 8,7 %; la meta es 10.000 → vamos en 20 %.» Porcentajes
   con un decimal; denominador nulo o 0 → `null` («—»), nunca 0.

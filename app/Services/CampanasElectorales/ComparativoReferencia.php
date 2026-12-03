@@ -58,89 +58,39 @@ class ComparativoReferencia
                 $nombre .= ' (comunas con dato: '.count($con).' de '.$e['suma']['de'].')';
                 $e['parcial'] = true;
             }
-            $unidades[$f['id']] = $e + ['parcial' => false, 'comparativo' => self::comparar($nombre, $e['valores'], $votantes, $lideres, $meta, $e['pares'], $conMeta)];
+            $unidades[$f['id']] = $e + ['parcial' => false, 'comparativo' => self::comparar($nombre, $e['valores'], $votantes, $lideres, $meta, $e['pares'], $conMeta, $e['cuenta'])];
         }
 
         return ['unidades' => $unidades, 'tarjetas' => $this->tarjetas($filas, $unidades)];
     }
 
     /**
-     * The figures of each row: its own row of values, or else the sum of its comunas (a municipio with comunas) or of
-     * its puestos (a comuna, or a municipio without comunas), each field over the children that have it.
+     * The figures of each row (SumasReferencia, the same rules the save uses): the sum of its puestos (a comuna, or a
+     * municipio without comunas) or of its comunas (a municipio with comunas) when any of them has figures, each field
+     * over the children that have it; else what was typed in it. Since 2026-12-03 the saved row of a sum is that sum.
      *
      * «pares»: votaron and habilitados added up only over what has both, so the participation never mixes a
      * territory with habilitados and no «votaron».
      *
-     * @return array<string, array{valores: ?array<string, ?int>, calculado: bool, suma: ?array{con: int, de: int, nivel: string}, pares: ?array{votaron: int, habilitados: int}}>
+     * @return array<string, array{valores: ?array<string, ?int>, calculado: bool, suma: ?array{con: int, de: int, nivel: string, campos: array<string, int>}, pares: ?array{votaron: int, habilitados: int}}>
      */
     public function efectivas(ElectoralCampaign $c, ElectoralCampaignReference $ref, array $filas): array
     {
-        $valores = $ref->values()->get();
         $porUnidad = [];
         $porPuesto = [];
-        foreach ($valores as $v) {
-            $fila = $v->only(self::CAMPOS);
+        foreach ($ref->values()->get() as $v) {
             if ($v->geographic_unit_id !== null) {
-                $porUnidad[$v->geographic_unit_id] = $fila;
+                $porUnidad[$v->geographic_unit_id] = $v->only(self::CAMPOS);
             } else {
-                $porPuesto[$v->puesto_votacion_id] = $fila;
+                $porPuesto[$v->puesto_votacion_id] = $v->only(self::CAMPOS);
             }
         }
-
-        $hijas = TableroCampana::hijasDe($filas);
-        $ids = array_flip(array_column($filas, 'id'));
         $municipios = array_values(array_unique(array_column($filas, 'municipio_id')));
-        $puestosDe = [];
-        if ($municipios !== []) {
-            foreach (DB::table('puestos_votacion')->whereIn('municipio_id', $municipios)->get(['id', 'municipio_id', 'comuna_unit_id']) as $p) {
-                // A puesto counts for its comuna, or for its municipio when it has none and the municipio has no comunas.
-                $dueno = $p->comuna_unit_id ?? (isset($hijas[$p->municipio_id]) ? null : $p->municipio_id);
-                if ($dueno !== null && isset($ids[$dueno])) {
-                    $puestosDe[$dueno][] = $p->id;
-                }
-            }
-        }
+        $puestos = $municipios === [] ? [] : DB::table('puestos_votacion')->whereIn('municipio_id', $municipios)
+            ->get(['id', 'municipio_id', 'comuna_unit_id'])
+            ->map(fn ($p) => ['id' => $p->id, 'municipio_id' => $p->municipio_id, 'comuna_id' => $p->comuna_unit_id])->all();
 
-        $out = [];
-        // Comunas first, so a municipio adds up what its comunas end up with.
-        $orden = array_merge(array_filter($filas, fn ($f) => ! isset($hijas[$f['id']])), array_filter($filas, fn ($f) => isset($hijas[$f['id']])));
-        foreach ($orden as $f) {
-            $propios = $porUnidad[$f['id']] ?? null;
-            if ($propios !== null && array_filter($propios, fn ($v) => $v !== null) !== []) {
-                $v = self::enteros($propios);
-                $out[$f['id']] = ['valores' => $v, 'calculado' => false, 'suma' => null, 'pares' => self::par($v)];
-
-                continue;
-            }
-            if (isset($hijas[$f['id']])) {
-                $hijos = array_map(fn ($id) => $out[$id]['valores'] ?? null, $hijas[$f['id']]);
-                $pares = array_map(fn ($id) => $out[$id]['pares'] ?? null, $hijas[$f['id']]);
-                $nivel = 'comunas';
-            } else {
-                $hijos = array_map(fn ($id) => $porPuesto[$id] ?? null, $puestosDe[$f['id']] ?? []);
-                $pares = array_map(fn ($h) => $h === null ? null : self::par(self::enteros($h)), $hijos);
-                $nivel = 'puestos';
-            }
-            $con = array_values(array_filter($hijos, fn ($h) => $h !== null && array_filter($h, fn ($v) => $v !== null) !== []));
-            if ($con === []) {
-                $out[$f['id']] = ['valores' => null, 'calculado' => false, 'suma' => null, 'pares' => null];
-
-                continue;
-            }
-            $suma = [];
-            foreach (self::CAMPOS as $campo) {
-                $vals = array_values(array_filter(array_map(fn ($h) => $h[$campo] ?? null, $con), fn ($v) => $v !== null));
-                $suma[$campo] = $vals === [] ? null : array_sum(array_map('intval', $vals));
-            }
-            if ($nivel === 'puestos' && $suma['puestos'] === null) {
-                $suma['puestos'] = count($con);
-            }
-            $pares = array_values(array_filter($pares));
-            $out[$f['id']] = ['valores' => $suma, 'calculado' => true, 'suma' => ['con' => count($con), 'de' => count($hijos), 'nivel' => $nivel],
-                'pares' => $pares === [] ? null : ['votaron' => array_sum(array_column($pares, 'votaron')), 'habilitados' => array_sum(array_column($pares, 'habilitados'))]];
-        }
-
-        return $out;
+        return SumasReferencia::calcular($filas, $puestos, $porUnidad, $porPuesto);
     }
 
     /**
@@ -150,7 +100,8 @@ class ComparativoReferencia
      *
      * @return array<string, mixed>
      */
-    public static function comparar(string $nombre, ?array $v, int $votantes, int $lideres, ?int $meta, ?array $pares = null, ?int $votantesConMeta = null): array
+    public static function comparar(string $nombre, ?array $v, int $votantes, int $lideres, ?int $meta, ?array $pares = null, ?int $votantesConMeta = null,
+        ?array $cuenta = null): array
     {
         $votaron = $v['votaron'] ?? null;
         $habilitados = $v['habilitados'] ?? null;
@@ -167,9 +118,31 @@ class ComparativoReferencia
             'avance' => $meta === null ? null : self::razon($votantesConMeta, $meta),
             'participacion' => $pares === null ? null : self::razon($pares['votaron'], $pares['habilitados']),
         ];
+        $out['participacion_texto'] = self::textoParticipacion($out['participacion'], $pares, $cuenta);
         $out['frase'] = self::frase($nombre, $out);
 
         return $out;
+    }
+
+    /**
+     * «participación 65,7 %», or with its denominator when it does not cover every row with habilitados:
+     * «participación 65,7 % en 3 de 4 puestos con habilitados y votaron (6.500 de 9.900)». null without participation.
+     *
+     * @param  array{votaron: int, habilitados: int}|null  $pares
+     * @param  array{con: int, de: int, unidad: ?string}|null  $cuenta
+     */
+    public static function textoParticipacion(?float $participacion, ?array $pares, ?array $cuenta): ?string
+    {
+        if ($participacion === null || $pares === null) {
+            return null;
+        }
+        $texto = 'participación '.self::porcentaje($participacion);
+        if ($cuenta === null || $cuenta['con'] >= $cuenta['de']) {
+            return $texto;
+        }
+
+        return $texto.' en '.TerritorioCampana::miles($cuenta['con']).' de '.TerritorioCampana::miles($cuenta['de']).' '.($cuenta['unidad'] ?? 'territorios')
+            .' con habilitados y votaron ('.TerritorioCampana::miles($pares['votaron']).' de '.TerritorioCampana::miles($pares['habilitados']).')';
     }
 
     // «En Comuna 5 votaron 23.000; tenemos 2.000 votantes → 8,7 %; la meta es 10.000 → vamos en 20 %.»
@@ -272,9 +245,20 @@ class ComparativoReferencia
             'meta_pct_votaron' => self::razon($meta, $votaronConMeta),
             'avance' => self::razon($votantesConMeta, $meta),
         ];
-        $out['nota'] = $out['total'] > 1 || $out['con_datos'] < $out['total']
-            ? 'en '.TerritorioCampana::miles($out['con_datos']).' de '.TerritorioCampana::miles($out['total']).' '.$out['nivel'].' con datos'
-            : null;
+        $pares = $conAmbos ? ['votaron' => array_sum(array_map(fn ($f) => $unidades[$f['id']]['pares']['votaron'], $conAmbos)),
+            'habilitados' => array_sum(array_map(fn ($f) => $unidades[$f['id']]['pares']['habilitados'], $conAmbos))] : null;
+        $out['participacion_texto'] = self::textoParticipacion($out['participacion'], $pares,
+            SumasReferencia::sumarCuentas(array_map(fn ($f) => $unidades[$f['id']]['cuenta'], $top)));
+        $solo = count($conDatos) === 1 && $out['total'] === 1 ? $unidades[$conDatos[0]['id']] : null;
+        if ($out['total'] > 1 || $out['con_datos'] < $out['total']) {
+            $out['nota'] = 'en '.TerritorioCampana::miles($out['con_datos']).' de '.TerritorioCampana::miles($out['total']).' '.$out['nivel'].' con datos';
+        } elseif ($solo !== null && $solo['calculado'] && $solo['suma']['con'] < $solo['suma']['de']) {
+            // One territory added up from only part of its comunas or puestos: say it too.
+            $out['nota'] = 'en '.TerritorioCampana::miles($solo['suma']['con']).' de '.TerritorioCampana::miles($solo['suma']['de']).' '
+                .$solo['suma']['nivel'].' de '.$conDatos[0]['nombre'].' con datos';
+        } else {
+            $out['nota'] = null;
+        }
         $out['frase'] = $votaron === null ? null
             : 'Votaron '.TerritorioCampana::miles($votaron).' · tenemos '.TerritorioCampana::miles($votantes).' → '.self::porcentaje($out['pct_votaron'])
                 .($meta === null ? '' : ' · meta '.TerritorioCampana::miles($meta).' → '.self::porcentaje($out['avance']).self::cuentaConMeta($out, 'los territorios'));
@@ -293,15 +277,5 @@ class ComparativoReferencia
         }
 
         return 'territorios';
-    }
-
-    private static function par(array $v): ?array
-    {
-        return $v['votaron'] !== null && $v['habilitados'] !== null ? ['votaron' => $v['votaron'], 'habilitados' => $v['habilitados']] : null;
-    }
-
-    private static function enteros(array $v): array
-    {
-        return array_map(fn ($x) => $x === null ? null : (int) $x, $v);
     }
 }

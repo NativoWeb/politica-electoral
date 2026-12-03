@@ -131,29 +131,36 @@ class CampanasReferenciasPostgresTest extends TestCase
         $res = $this->actingAs($this->user)->get("/campanas-electorales/{$c->id}/referencias/{$ref}/plantilla")->assertOk();
         $rows = $this->leer($res->streamedContent());
         $this->assertCount(1 + 1 + $comunas + $puestos, $rows);
-        $this->assertSame(['NIVEL', 'CÓDIGO', 'MUNICIPIO', 'TERRITORIO / PUESTO', 'PUESTOS', 'MESAS', 'HABILITADOS', 'HOMBRES', 'MUJERES', 'VOTARON'], $rows[0]);
+        $this->assertSame(['NIVEL', 'CÓDIGO', 'MUNICIPIO', 'TERRITORIO / PUESTO', 'PUESTOS', 'MESAS', 'HABILITADOS', 'HOMBRES', 'MUJERES', 'VOTARON', 'NOTA'], $rows[0]);
 
-        // Five cells typed in five rows (municipio, two comunas, two puestos), the rest untouched.
-        $cambiadas = 0;
-        foreach ($rows as $i => &$r) {
-            if ($i === 0 || $cambiadas >= 5) {
-                continue;
-            }
-            if ($r[0] === 'MUNICIPIO' || ($r[0] === 'COMUNA' && $cambiadas < 3) || ($r[0] === 'PUESTO' && $cambiadas >= 3)) {
-                $r[5] = 10 + $i;
-                $cambiadas++;
-            }
-        }
-        unset($r);
+        // Two puestos of the first comuna with puestos and one comuna of another code typed, the rest untouched.
+        $puestos = array_keys(array_filter($rows, fn ($r) => $r[0] === 'PUESTO' && str_contains((string) $r[1], '-')));
+        [$a, $b] = array_values(array_filter($puestos, fn ($i) => $rows[$i][1] === $rows[$puestos[0]][1]))
+            + [1 => null];
+        $this->assertNotNull($b, 'the first comuna with puestos has at least two');
+        $codigo = $rows[$a][1];
+        $otra = collect($rows)->search(fn ($r) => $r[0] === 'COMUNA' && $r[1] !== $codigo);
+        $rows[$a][5] = 12;
+        $rows[$b][5] = 8;
+        $rows[$otra][5] = 30;
+        $comuna = DB::table('geographic_units')->where('official_code', $codigo)->value('id');
+
         $this->actingAs($this->user)->post("/campanas-electorales/{$c->id}/referencias/{$ref}/importar", ['archivo' => $this->xlsx($rows)], ['Accept' => 'application/json'])
-            ->assertOk()->assertJsonPath('data.cambiadas', 5)->assertJsonPath('message', 'Se cargaron 5 filas.');
-        $this->assertSame(5, DB::table('electoral_campaign_reference_values')->where('electoral_campaign_reference_id', $ref)->count());
+            ->assertOk()->assertJsonPath('data.cambiadas', 3)->assertJsonPath('data.recalculadas', 2)
+            ->assertJsonPath('message', 'Se cargaron 3 filas. Se actualizaron 2 sumas.');
+        $fila = fn (string $unidad) => DB::table('electoral_campaign_reference_values')->where('electoral_campaign_reference_id', $ref)->where('geographic_unit_id', $unidad)->first();
+        $this->assertSame([2, 20], [(int) $fila($comuna)->puestos, (int) $fila($comuna)->mesas], 'the comuna is the sum of its two puestos');
+        $this->assertSame(50, (int) $fila($this->bucaramanga)->mesas, 'Bucaramanga is the sum of its comunas');
         $this->assertSame(0, DB::table('electoral_campaign_reference_values')->where('electoral_campaign_reference_id', $ref)->whereNotNull('votaron')->count(),
             'nothing typed is NULL, never 0');
 
-        // The same file again changes nothing.
+        // The same file again changes nothing, and neither does a fresh template with its sums uploaded as it is.
         $this->actingAs($this->user)->post("/campanas-electorales/{$c->id}/referencias/{$ref}/importar", ['archivo' => $this->xlsx($rows)], ['Accept' => 'application/json'])
-            ->assertOk()->assertJsonPath('data.cambiadas', 0);
+            ->assertOk()->assertJsonPath('data.cambiadas', 0)->assertJsonPath('data.recalculadas', 0);
+        $nueva = $this->leer($this->actingAs($this->user)->get("/campanas-electorales/{$c->id}/referencias/{$ref}/plantilla")->assertOk()->streamedContent());
+        $this->assertSame(20, $nueva[collect($nueva)->search(fn ($r) => $r[0] === 'COMUNA' && $r[1] === $codigo)][5]);
+        $this->actingAs($this->user)->post("/campanas-electorales/{$c->id}/referencias/{$ref}/importar", ['archivo' => $this->xlsx($nueva)], ['Accept' => 'application/json'])
+            ->assertOk()->assertJsonPath('data.cambiadas', 0)->assertJsonPath('data.recalculadas', 0);
     }
 
     public function test_a_new_puesto_joins_the_common_list_and_the_matcher_finds_it_in_its_comuna(): void
@@ -186,7 +193,7 @@ class CampanasReferenciasPostgresTest extends TestCase
         $c = $this->campana(['name' => 'PG Ref Gobernación '.Str::random(4), 'cargo' => 'gobernacion', 'scope_level' => 'department']);
         $ref = $this->referencia($c, 'Gobernación 2023');
         $this->actingAs($this->user)->putJson("/campanas-electorales/{$c->id}/referencias/{$ref}/datos", ['datos' => [
-            ['geographic_unit_id' => $this->giron, 'votaron' => 50000], ['geographic_unit_id' => $this->bucaramanga, 'votaron' => 260000],
+            ['geographic_unit_id' => $this->giron, 'habilitados' => 90000, 'votaron' => 50000], ['geographic_unit_id' => $this->bucaramanga, 'habilitados' => 470000, 'votaron' => 260000],
         ]])->assertOk();
 
         $giron = $this->usuario(['view.mapa', 'view.campanas'], [$this->giron]);
@@ -200,7 +207,7 @@ class CampanasReferenciasPostgresTest extends TestCase
     {
         $c = $this->alcaldia();
         $ref = $this->referencia($c);
-        $this->actingAs($this->user)->putJson("/campanas-electorales/{$c->id}/referencias/{$ref}/datos", ['datos' => [['geographic_unit_id' => $this->bucaramanga, 'votaron' => 1]]])
+        $this->actingAs($this->user)->putJson("/campanas-electorales/{$c->id}/referencias/{$ref}/datos", ['datos' => [['geographic_unit_id' => $this->bucaramanga, 'habilitados' => 2, 'votaron' => 1]]])
             ->assertOk();
         $migration = require database_path('migrations/2026_12_02_000001_create_electoral_campaign_references_tables.php');
 

@@ -97,12 +97,6 @@ export default function ReferenciasCampana({ campanaId, referencias: refsProps, 
                 </div>
             )}
             {elegida?.tarjetas && <TarjetasReferencia tarjetas={elegida.tarjetas} />}
-            {elegida?.avisos?.length > 0 && (
-                <ul role="note" className="mt-2 p-2.5 rounded-md border border-accent bg-accent/15 text-[13px] text-ink list-disc pl-6 space-y-0.5">
-                    {elegida.avisos.slice(0, 5).map((a, i) => <li key={i}>{a}</li>)}
-                    {elegida.avisos.length > 5 && <li>y {elegida.avisos.length - 5} más (míralos en «Editar datos»).</li>}
-                </ul>
-            )}
 
             {form && (
                 <FormReferencia

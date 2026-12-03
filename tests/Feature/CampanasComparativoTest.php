@@ -136,7 +136,8 @@ class CampanasComparativoTest extends TestCase
         $b = $r['unidades'][$this->bucaramanga];
         $this->assertTrue($b['calculado']);
         $this->assertTrue($b['parcial']);
-        $this->assertSame(['con' => 1, 'de' => 3, 'nivel' => 'comunas'], $b['suma']);
+        $this->assertSame(['con' => 1, 'de' => 3, 'nivel' => 'comunas',
+            'campos' => ['mesas' => 1, 'habilitados' => 1, 'hombres' => 1, 'mujeres' => 1, 'votaron' => 1, 'puestos' => 0]], $b['suma']);
         $this->assertSame(23000, $b['valores']['votaron']);
         $this->assertSame(2000, $b['comparativo']['votantes']);
 
@@ -144,7 +145,7 @@ class CampanasComparativoTest extends TestCase
         $this->assertSame('Votaron 23.000 · tenemos 2.000 → 8,7 % · meta 10.000 → 20 %', $t['frase']);
         $this->assertSame([1, 1, 31000, 23000, 98, 0.7419, 0.4677, 0.5323], [$t['con_datos'], $t['total'], $t['habilitados'], $t['votaron'], $t['mesas'],
             $t['participacion'], $t['pct_hombres'], $t['pct_mujeres']]);
-        $this->assertNull($t['nota'], 'One municipio with data: nothing to say about coverage');
+        $this->assertSame('en 1 de 3 comunas de Bucaramanga con datos', $t['nota'], 'One municipio added up from part of its comunas says so');
 
         // The same in the board, and the map can paint «% de los que votaron» (8,7 % is the 5 to 9 tramo).
         $d = $this->tablero();
@@ -171,7 +172,8 @@ class CampanasComparativoTest extends TestCase
 
         $c1 = $r['unidades'][$this->comuna1];
         $this->assertTrue($c1['calculado']);
-        $this->assertSame(['con' => 1, 'de' => 1, 'nivel' => 'puestos'], $c1['suma']);
+        $this->assertSame(['con' => 1, 'de' => 1, 'nivel' => 'puestos',
+            'campos' => ['mesas' => 1, 'habilitados' => 1, 'hombres' => 1, 'mujeres' => 1, 'votaron' => 1, 'puestos' => 1]], $c1['suma']);
         $this->assertSame(['puestos' => 1, 'mesas' => 22, 'habilitados' => 7900, 'hombres' => 3700, 'mujeres' => 4200, 'votaron' => 5100], $c1['valores']);
         $this->assertNull($r['unidades'][$this->corregimiento1]['valores']);
         // Bucaramanga adds 7.900 + 5.000 habilitados, but its participation only uses what has «votaron» too.
@@ -186,7 +188,7 @@ class CampanasComparativoTest extends TestCase
         $dep = $this->campana(['name' => 'Gobernación', 'cargo' => 'gobernacion', 'scope_level' => 'department']);
         $this->meta($this->giron, ['votantes_meta' => 100], $dep);
         $ref = $this->referencia($dep);
-        $this->datos($ref, [['geographic_unit_id' => $this->giron, 'votaron' => 1000], ['geographic_unit_id' => $this->bucaramanga, 'votaron' => 50000]], $dep);
+        $this->datos($ref, [['geographic_unit_id' => $this->giron, 'habilitados' => 5000, 'votaron' => 1000], ['geographic_unit_id' => $this->bucaramanga, 'habilitados' => 90000, 'votaron' => 50000]], $dep);
         $this->assertSame(51000, $this->tablero(null, $dep)['referencia']['tarjetas']['votaron']);
 
         $this->datos($ref, [['geographic_unit_id' => $this->giron, 'votaron' => 2000]], $dep);
@@ -287,6 +289,68 @@ class CampanasComparativoTest extends TestCase
         $this->assertStringStartsWith('%PDF', $pdf->getContent());
     }
 
+    public function test_a_participation_over_part_of_the_habilitados_says_its_denominator(): void
+    {
+        $otro = $this->puesto('Colegio La Salle', $this->comuna1);
+        $tercero = $this->puesto('Escuela Norte Bajo', $this->comuna1);
+        $ref = $this->referencia();
+        $this->datos($ref, [
+            ['puesto_votacion_id' => $this->inem, 'habilitados' => 5000, 'votaron' => 3500],
+            ['puesto_votacion_id' => $otro, 'habilitados' => 4900, 'votaron' => 3000],
+            ['puesto_votacion_id' => $tercero, 'habilitados' => 4500],
+        ]);
+
+        $r = $this->detalle()['referencia'];
+        $texto = 'participación 65,7 % en 2 de 3 puestos con habilitados y votaron (6.500 de 9.900)';
+        $this->assertSame(14400, $r['tarjetas']['habilitados']);
+        $this->assertSame($texto, $r['tarjetas']['participacion_texto']);
+        $this->assertSame($texto, $r['unidades'][$this->comuna1]['comparativo']['participacion_texto']);
+        $this->assertSame('en 1 de 3 comunas de Bucaramanga con datos', $r['tarjetas']['nota']);
+        $this->assertSame($texto, $this->tablero()['referencia']['tarjetas']['participacion_texto']);
+
+        // Every row with habilitados has votaron: the plain percentage.
+        $this->datos($ref, [['puesto_votacion_id' => $tercero, 'votaron' => 3000]]);
+        $this->assertSame('participación 66 %', $this->detalle()['referencia']['tarjetas']['participacion_texto']);
+    }
+
+    public function test_the_detail_the_board_and_the_excel_use_the_sums_of_the_puestos(): void
+    {
+        $this->fichas(100, ['comuna_id' => $this->comuna1]);
+        $otro = $this->puesto('Colegio La Salle', $this->comuna1);
+        $ref = $this->referencia();
+        $this->datos($ref, [
+            ['puesto_votacion_id' => $this->inem, 'habilitados' => 7900, 'votaron' => 5100],
+            ['puesto_votacion_id' => $otro, 'habilitados' => 2100, 'votaron' => 900],
+        ]);
+
+        $u = $this->detalle()['referencia']['unidades'];
+        $this->assertSame([10000, 6000, true], [$u[$this->comuna1]['valores']['habilitados'], $u[$this->comuna1]['valores']['votaron'], $u[$this->comuna1]['calculado']]);
+        $this->assertSame([10000, 6000], [$u[$this->bucaramanga]['valores']['habilitados'], $u[$this->bucaramanga]['valores']['votaron']]);
+
+        $t = $this->tablero();
+        $this->assertSame([10000, 6000], [$t['referencia']['tarjetas']['habilitados'], $t['referencia']['tarjetas']['votaron']]);
+
+        $res = $this->actingAs($this->user)->get("/campanas-electorales/{$this->bga->id}/tablero/exportar.xlsx")->assertOk();
+        $path = tempnam(sys_get_temp_dir(), 'cmp').'.xlsx';
+        file_put_contents($path, $res->streamedContent());
+        $reader = new Reader;
+        $reader->open($path);
+        $territorios = [];
+        foreach ($reader->getSheetIterator() as $sheet) {
+            if ($sheet->getName() === 'Territorios') {
+                foreach ($sheet->getRowIterator() as $row) {
+                    $territorios[] = $row->toArray();
+                }
+            }
+        }
+        $reader->close();
+        @unlink($path);
+        $c1 = collect($territorios)->first(fn ($f) => ($f[1] ?? null) === 'Comuna 1 - Norte');
+        $bga = collect($territorios)->first(fn ($f) => in_array('Bucaramanga', array_slice($f, 0, 2), true) && ($f[1] ?? null) !== 'Comuna 1 - Norte');
+        $this->assertSame([10000, 6000], array_slice($c1, 15, 2));
+        $this->assertSame([10000, 6000], array_slice($bga, 15, 2));
+    }
+
     // ---------------------------------------------------------------- R4: puestos
 
     public function test_tenemos_per_puesto_crosses_the_written_names_exact_for_view_votantes_and_the_buckets_add_up(): void
@@ -352,7 +416,7 @@ class CampanasComparativoTest extends TestCase
             $this->assertNull($sin['cobertura']);
             $this->assertSame('Las fichas por puesto las ve quien tiene acceso a Votantes.', $sin['nota']);
             foreach ($sin['puestos'] as $p) {
-                $this->assertSame(['id', 'nombre', 'digitado', 'valores', 'participacion'], array_keys($p));
+                $this->assertSame(['id', 'nombre', 'digitado', 'sin_suma', 'valores', 'participacion'], array_keys($p));
             }
         }
         $inemSin = collect($c1['puestos'])->firstWhere('id', $this->inem);
@@ -526,7 +590,7 @@ class CampanasComparativoTest extends TestCase
 
         $this->fichas(6, ['comuna_id' => $this->comuna1]);
         $ref = $this->referencia();
-        $this->datos($ref, [['geographic_unit_id' => $this->comuna1, 'votaron' => 23000]]);
+        $this->datos($ref, [['geographic_unit_id' => $this->comuna1, 'habilitados' => 31000, 'votaron' => 23000]]);
         $c1 = $this->detalle()['referencia']['unidades'][$this->comuna1]['comparativo'];
         $this->assertSame('En Comuna 1 - Norte votaron 23.000; tenemos 6 votantes → menos de 0,1 %.', $c1['frase']);
     }

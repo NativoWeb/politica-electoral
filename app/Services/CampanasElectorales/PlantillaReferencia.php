@@ -22,7 +22,9 @@ use Throwable;
 // saved: every problem comes back as «Fila N: …».
 class PlantillaReferencia
 {
-    public const COLUMNAS = ['NIVEL', 'CÓDIGO', 'MUNICIPIO', 'TERRITORIO / PUESTO', 'PUESTOS', 'MESAS', 'HABILITADOS', 'HOMBRES', 'MUJERES', 'VOTARON'];
+    public const COLUMNAS = ['NIVEL', 'CÓDIGO', 'MUNICIPIO', 'TERRITORIO / PUESTO', 'PUESTOS', 'MESAS', 'HABILITADOS', 'HOMBRES', 'MUJERES', 'VOTARON', 'NOTA'];
+
+    public const SIN_COMUNA = 'Sin comuna en la lista: no suma en ninguna comuna, no se digita.';
 
     private const NIVELES = ['MUNICIPIO' => 'municipio', 'COMUNA' => 'comuna', 'CORREGIMIENTO' => 'comuna', 'PUESTO' => 'puesto'];
 
@@ -34,16 +36,18 @@ class PlantillaReferencia
 
         return new StreamedResponse(function () use ($pantalla) {
             $options = new Options;
-            foreach ([1 => 13, 2 => 13, 3 => 22, 4 => 48, 5 => 11, 6 => 11, 7 => 14, 8 => 12, 9 => 12, 10 => 12] as $col => $width) {
+            foreach ([1 => 13, 2 => 13, 3 => 22, 4 => 48, 5 => 11, 6 => 11, 7 => 14, 8 => 12, 9 => 12, 10 => 12, 11 => 60] as $col => $width) {
                 $options->setColumnWidth($width, $col);
             }
             $writer = new Writer($options);
             $writer->openToFile('php://output');
             $writer->getCurrentSheet()->setName('Datos');
             $header = (new Style)->setFontBold()->setFontColor(Color::WHITE)->setBackgroundColor('003B71');
+            // A sum is gray: it is read, not typed.
+            $suma = (new Style)->setFontItalic()->setFontColor('595959')->setBackgroundColor('EDEDED');
             $writer->addRow(Row::fromValues(self::COLUMNAS, $header));
             foreach (self::filas($pantalla) as $r) {
-                $writer->addRow(Row::fromValues($r));
+                $writer->addRow(Row::fromValues($r, str_starts_with((string) $r[10], 'Se calcula sola') ? $suma : null));
             }
             $writer->close();
         }, 200, [
@@ -68,15 +72,37 @@ class PlantillaReferencia
         $out = [];
         foreach ($pantalla['filas'] as $f) {
             $esMunicipio = $f['tipo'] === 'municipality';
+            $conComunas = $esMunicipio && ($f['con_comunas'] ?? false);
             $out[] = [$esMunicipio ? 'MUNICIPIO' : 'COMUNA', (string) $f['codigo'], PlantillaMetas::texto($esMunicipio ? $f['nombre'] : $municipioDe($f)),
-                PlantillaMetas::texto($f['nombre']), ...$cifras($f['valores'], false)];
+                PlantillaMetas::texto($f['nombre']), ...$cifras($f['valores'], false), self::nota($f, $conComunas, count($puestosDe[$f['id']] ?? []))];
             foreach ($puestosDe[$f['id']] ?? [] as $p) {
+                // A puesto without comuna in a municipio with comunas sums nowhere: its figures are not offered to type.
+                $suelto = $conComunas && $p['comuna_id'] === null;
                 $out[] = ['PUESTO', (string) ($codigoDe[$p['comuna_id'] ?? $p['municipio_id']] ?? $codigoDe[$p['municipio_id']] ?? ''),
-                    PlantillaMetas::texto($nombreDe[$p['municipio_id']] ?? ''), PlantillaMetas::texto($p['nombre']), ...$cifras($p['valores'], true)];
+                    PlantillaMetas::texto($nombreDe[$p['municipio_id']] ?? ''), PlantillaMetas::texto($p['nombre']), ...$cifras($suelto ? null : $p['valores'], true),
+                    $suelto ? self::SIN_COMUNA : ''];
             }
         }
 
         return $out;
+    }
+
+    // What the NOTA column says of a territory: a sum is worked out alone; one with puestos below may be typed only
+    // while its puestos are empty.
+    private static function nota(array $f, bool $conComunas, int $puestos): string
+    {
+        if ($f['calculado'] ?? false) {
+            $n = (int) ($f['suma']['con'] ?? 0);
+            $de = $f['suma']['nivel'] === 'comunas' ? ($n === 1 ? 'comuna' : 'comunas') : ($n === 1 ? 'puesto' : 'puestos');
+
+            return "Se calcula sola: suma de {$n} {$de}. Si cambias sus ".($f['suma']['nivel'] === 'comunas' ? 'comunas' : 'puestos')
+                .', deja esta fila como está o vacía.';
+        }
+        if ($conComunas) {
+            return 'Se calcula sola si escribes sus comunas o puestos; si no, escríbela aquí.';
+        }
+
+        return $puestos > 0 ? 'Se calcula sola si escribes sus puestos; si no, escríbela aquí.' : '';
     }
 
     /**

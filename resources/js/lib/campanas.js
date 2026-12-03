@@ -705,7 +705,7 @@ export function referenciaTerritorioDe(r) {
         comparativo: {
             votaron: num(c.votaron), habilitados: num(c.habilitados), votantes: num(c.votantes) ?? 0, lideres: num(c.lideres) ?? 0,
             meta: num(c.meta), pctVotaron: num(c.pct_votaron), metaPctVotaron: num(c.meta_pct_votaron), avance: num(c.avance),
-            participacion: num(c.participacion), frase: texto(c.frase),
+            participacion: num(c.participacion), participacionTexto: texto(c.participacion_texto), frase: texto(c.frase),
         },
     };
 }
@@ -717,7 +717,7 @@ export function tarjetasReferenciaDe(t) {
     return {
         conDatos: n('con_datos') ?? 0, total: n('total') ?? 0, nivel: texto(t.nivel), mesas: n('mesas'), habilitados: n('habilitados'),
         hombres: n('hombres'), mujeres: n('mujeres'), pctHombres: n('pct_hombres'), pctMujeres: n('pct_mujeres'), votaron: n('votaron'),
-        participacion: n('participacion'), votantes: n('votantes') ?? 0, lideres: n('lideres') ?? 0, pctVotaron: n('pct_votaron'),
+        participacion: n('participacion'), participacionTexto: texto(t.participacion_texto), votantes: n('votantes') ?? 0, lideres: n('lideres') ?? 0, pctVotaron: n('pct_votaron'),
         meta: n('meta'), metaPctVotaron: n('meta_pct_votaron'), avance: n('avance'), nota: texto(t.nota), frase: texto(t.frase),
     };
 }

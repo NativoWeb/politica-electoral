@@ -225,7 +225,7 @@ export default function CampanaDetalle(props) {
     return (
         <AppLayout title={campana.nombre || 'Campaña electoral'}>
             <Head title={campana.nombre || 'Campaña electoral'} />
-            <div className="max-w-6xl mx-auto px-4 lg:px-6 pt-4 lg:pt-6 pb-10 text-[15px] text-ink">
+            <div className="max-w-6xl mx-auto px-4 lg:px-6 pt-4 lg:pt-6 pb-24 text-[15px] text-ink [&_:is(a,button,input,select,textarea)]:scroll-mb-36">
                 <LinkBoton variante="secundario" href={BASE} className="-ml-2 px-2 text-[13px] border-transparent">← Campañas electorales</LinkBoton>
 
                 <header className="mt-2 flex flex-col lg:flex-row lg:items-end lg:justify-between gap-3">
@@ -321,7 +321,8 @@ export default function CampanaDetalle(props) {
 
 
                 {!soloLectura && filas.length > 0 && (
-                    <div data-barra-inferior className="sticky bottom-[calc(72px+env(safe-area-inset-bottom,0px))] lg:bottom-0 z-20 mt-4 -mx-4 lg:mx-0 px-4 py-2.5 bg-panel border-t lg:border border-line-strong lg:rounded-t-lg shadow-[0_-8px_24px_rgba(0,27,60,0.12)]">
+                    // Stuck to the bottom only while there is something to save or say: at rest it does not cover the page.
+                    <div data-barra-inferior className={`${hayCambios || aviso ? 'sticky bottom-[calc(72px+env(safe-area-inset-bottom,0px))] lg:bottom-0 z-20 shadow-[0_-8px_24px_rgba(0,27,60,0.12)]' : ''} mt-4 -mx-4 lg:mx-0 px-4 py-2.5 bg-panel border-t lg:border border-line-strong lg:rounded-t-lg`}>
                         {aviso?.tipo === 'error' && (
                             <p role="alert" className="mb-2 flex items-start gap-2 p-2.5 rounded-md border border-danger bg-danger-light text-sm font-semibold text-ink">
                                 <IconoAlerta className="w-5 h-5 flex-shrink-0 text-danger" />{aviso.texto}

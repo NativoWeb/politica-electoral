@@ -31,7 +31,7 @@ export function TarjetasReferencia({ tarjetas: t }) {
                     {t.mesas !== null && <p>{numero(t.mesas)} mesas</p>}
                 </Tarjeta>
                 <Tarjeta titulo="Votaron" valor={cifra(t.votaron)}>
-                    <p>participación {porcentaje1(t.participacion)}</p>
+                    <p>{t.participacionTexto || `participación ${porcentaje1(t.participacion)}`}</p>
                 </Tarjeta>
                 <Tarjeta titulo="Tenemos" valor={numero(t.votantes)}>
                     <p>{porcentaje1(t.pctVotaron)} de los que votaron</p>
@@ -54,11 +54,11 @@ export function CifrasReferencia({ r, nombreReferencia = '' }) {
     }
     const v = r.valores;
     const partes = [
-        v.puestos !== null && `${numero(v.puestos)} puestos`,
+        v.puestos !== null && `${numero(v.puestos)} ${v.puestos === 1 ? 'puesto' : 'puestos'}`,
         v.mesas !== null && `${numero(v.mesas)} mesas`,
         v.habilitados !== null && `${numero(v.habilitados)} habilitados${v.hombres !== null && v.mujeres !== null ? ` (H ${numero(v.hombres)} · M ${numero(v.mujeres)})` : ''}`,
         v.votaron !== null && `votaron ${numero(v.votaron)}`,
-        r.comparativo.participacion !== null && `participación ${porcentaje1(r.comparativo.participacion)}`,
+        r.comparativo.participacion !== null && (r.comparativo.participacionTexto || `participación ${porcentaje1(r.comparativo.participacion)}`),
     ].filter(Boolean);
     return (
         <div className="space-y-1">
@@ -121,7 +121,7 @@ export function PuestosReferencia({ campanaId, refId, unidad, compacto = false }
                         <tbody>
                             {puestos.map(p => (
                                 <tr key={p.id} className="border-b border-line last:border-0">
-                                    <th scope="row" className="py-1.5 pr-2 text-left font-normal text-ink break-words">{p.nombre}{p.digitado && <span className="ml-1 text-xs text-ink-soft">(agregado por el equipo)</span>}</th>
+                                    <th scope="row" className="py-1.5 pr-2 text-left font-normal text-ink break-words">{p.nombre}{p.digitado && <span className="ml-1 text-xs text-ink-soft">(agregado por el equipo)</span>}{p.sinSuma && <span className="ml-1 text-xs text-ink-soft">(sin comuna: no suma en ninguna comuna)</span>}</th>
                                     <td className="py-1.5 px-2 text-right">{cifra(p.valores.mesas)}</td>
                                     <td className="py-1.5 px-2 text-right">{cifra(p.valores.habilitados)}</td>
                                     <td className="py-1.5 px-2 text-right">{cifra(p.valores.votaron)}</td>
@@ -137,7 +137,7 @@ export function PuestosReferencia({ campanaId, refId, unidad, compacto = false }
                     <ul aria-label="Puestos de votación" className={`${compacto ? '' : 'sm:hidden'} space-y-1.5`}>
                         {puestos.map(p => (
                             <li key={p.id} className="p-2 rounded-md bg-bg text-[13px] tabular-nums">
-                                <p className="font-semibold text-ink break-words">{p.nombre}</p>
+                                <p className="font-semibold text-ink break-words">{p.nombre}{p.sinSuma && <span className="ml-1 text-xs font-normal text-ink-soft">(sin comuna: no suma en ninguna comuna)</span>}</p>
                                 <p className="text-ink-soft">Mesas {cifra(p.valores.mesas)} · Habilitados {cifra(p.valores.habilitados)} · Votaron {cifra(p.valores.votaron)}</p>
                                 {nuestro && <p className="text-ink">Tenemos {cifra(p.votantes)} · {porcentaje1(p.pctVotaron)} de votaron · Líderes {cifra(p.lideres)}</p>}
                             </li>

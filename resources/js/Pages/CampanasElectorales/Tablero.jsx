@@ -58,7 +58,7 @@ function TarjetaReferencia({ referencia }) {
                         {[
                             t.habilitados !== null && `Habilitados ${numero(t.habilitados)}`,
                             t.pctHombres !== null && `H ${porcentaje1(t.pctHombres)} · M ${porcentaje1(t.pctMujeres)}`,
-                            t.participacion !== null && `participación ${porcentaje1(t.participacion)}`,
+                            t.participacion !== null && (t.participacionTexto || `participación ${porcentaje1(t.participacion)}`),
                             t.meta !== null && `la meta es ${/^\d/.test(porcentaje1(t.metaPctVotaron)) ? 'el ' : ''}${porcentaje1(t.metaPctVotaron)} de los que votaron`,
                         ].filter(Boolean).join(' · ')}
                     </p>

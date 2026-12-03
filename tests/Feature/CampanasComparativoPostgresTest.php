@@ -85,7 +85,7 @@ class CampanasComparativoPostgresTest extends TestCase
             ->assertCreated()->json('data.referencia.id');
         $comuna = (string) $puestos[0]->comuna_unit_id;
         $this->actingAs($this->user)->putJson("/campanas-electorales/{$c->id}/referencias/{$ref}/datos", ['datos' => [
-            ['geographic_unit_id' => $comuna, 'habilitados' => 31000, 'votaron' => 23000],
+            // The comuna is the sum of its puestos (bottom-up, 2026-12-03): only the puesto is typed.
             ['puesto_votacion_id' => $puestos[0]->id, 'habilitados' => 7900, 'votaron' => 5100],
         ]])->assertOk();
         $this->actingAs($this->user)->putJson("/campanas-electorales/{$c->id}/metas", ['metas' => [['geographic_unit_id' => $this->bucaramanga, 'votantes_meta' => 50000]]])->assertOk();
@@ -122,9 +122,9 @@ class CampanasComparativoPostgresTest extends TestCase
         $this->assertEqualsWithDelta($primero['tenemos']['votantes'] / 5100, $primero['pct_votaron'], 0.0001);
 
         $c1 = $detalle['referencia']['unidades'][$comuna]['comparativo'];
-        $this->assertSame(23000, $c1['votaron']);
+        $this->assertSame(5100, $c1['votaron']);
         $this->assertStringStartsWith('En ', $c1['frase']);
-        $this->assertSame(23000, $tablero['referencia']['tarjetas']['votaron']);
+        $this->assertSame(5100, $tablero['referencia']['tarjetas']['votaron']);
         $this->assertSame('comunas', $tablero['mapa']['capa']);
         $this->assertNotNull(collect($tablero['territorios'])->firstWhere('id', $comuna)['tramo']['densidad']);
     }
@@ -153,7 +153,7 @@ class CampanasComparativoPostgresTest extends TestCase
         $ref = $this->actingAs($this->user)->postJson("/campanas-electorales/{$id}/referencias", ['nombre' => 'Alcaldía 2023', 'anio' => 2023])
             ->assertCreated()->json('data.referencia.id');
         $this->actingAs($this->user)->putJson("/campanas-electorales/{$id}/referencias/{$ref}/datos", ['datos' => [
-            ['geographic_unit_id' => $this->bucaramanga, 'votaron' => 100000],
+            ['geographic_unit_id' => $this->bucaramanga, 'habilitados' => 470000, 'votaron' => 100000],
         ]])->assertOk();
 
         $d = $this->actingAs($this->user)->getJson("/campanas-electorales/{$id}/tablero?actualizar=1")->assertOk()->json('data');

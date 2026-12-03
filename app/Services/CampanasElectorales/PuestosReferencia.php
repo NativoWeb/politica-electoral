@@ -76,6 +76,8 @@ class PuestosReferencia
                 'id' => $p->id,
                 'nombre' => $p->nombre,
                 'digitado' => $p->fuente === ReferenciasService::fuentePuesto(),
+                // Under a municipio with comunas these are the puestos without comuna: they are in no sum.
+                'sin_suma' => $esMunicipio && $conComunas,
                 'valores' => $cifras,
                 'participacion' => ComparativoReferencia::razon($cifras['votaron'], $cifras['habilitados']),
             ];

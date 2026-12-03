@@ -38,7 +38,6 @@ return [
         'max' => 10,
         'anio' => ['min' => 2000, 'max' => 2040],
         'fuente_puesto' => 'digitado campañas',
-        'avisos_max' => 200,
     ],
 
     // Tablero (Fase 5): how progress is measured and shown.

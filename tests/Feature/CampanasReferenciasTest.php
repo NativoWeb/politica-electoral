@@ -6,6 +6,7 @@ use App\Models\ElectoralCampaign;
 use App\Models\ElectoralCampaignReference;
 use App\Models\User;
 use App\Services\CampanasElectorales\ElectoralCampaignAccess;
+use App\Services\CampanasElectorales\PlantillaReferencia;
 use App\Services\Geo\PuestoNormalizer;
 use App\Support\CurrentCampaign;
 use Illuminate\Http\UploadedFile;
@@ -154,7 +155,7 @@ class CampanasReferenciasTest extends TestCase
     public function test_missing_key_keeps_null_clears_and_all_empty_deletes_the_row(): void
     {
         $ref = $this->crear();
-        $this->datos($ref, [['geographic_unit_id' => $this->comuna1, 'mesas' => 0, 'votaron' => 100]])->assertOk();
+        $this->datos($ref, [['geographic_unit_id' => $this->comuna1, 'mesas' => 0, 'habilitados' => 500, 'votaron' => 100]])->assertOk();
         $this->assertSame(0, (int) $this->fila($ref, 'geographic_unit_id', $this->comuna1)['mesas'], 'a 0 written is kept');
 
         $this->datos($ref, [['geographic_unit_id' => $this->comuna1, 'votaron' => 120]])->assertOk();
@@ -164,14 +165,14 @@ class CampanasReferenciasTest extends TestCase
         $this->datos($ref, [['geographic_unit_id' => $this->comuna1, 'mesas' => null]])->assertOk();
         $this->assertNull($this->fila($ref, 'geographic_unit_id', $this->comuna1)['mesas']);
 
-        $this->datos($ref, [['geographic_unit_id' => $this->comuna1, 'votaron' => null]])->assertOk();
+        $this->datos($ref, [['geographic_unit_id' => $this->comuna1, 'habilitados' => null, 'votaron' => null]])->assertOk();
         $this->assertNull($this->fila($ref, 'geographic_unit_id', $this->comuna1));
     }
 
     public function test_the_same_batch_twice_is_one_row_and_one_audit(): void
     {
         $ref = $this->crear();
-        $lote = [['geographic_unit_id' => $this->bucaramanga, 'puestos' => 88, 'votaron' => 260000]];
+        $lote = [['geographic_unit_id' => $this->bucaramanga, 'puestos' => 88, 'habilitados' => 470000, 'votaron' => 260000]];
         $this->datos($ref, $lote)->assertOk()->assertJsonPath('data.cambiadas', 1);
         $this->datos($ref, $lote)->assertOk()->assertJsonPath('data.cambiadas', 0);
         $this->assertCount(1, $this->valores($ref));
@@ -213,21 +214,21 @@ class CampanasReferenciasTest extends TestCase
     public function test_one_bad_row_among_ten_saves_nothing(): void
     {
         $ref = $this->crear();
-        $lote = [];
-        foreach ([$this->bucaramanga, $this->comuna1, $this->comuna2, $this->corregimiento1] as $u) {
-            $lote[] = ['geographic_unit_id' => $u, 'mesas' => 10];
-        }
-        $lote[] = ['puesto_votacion_id' => $this->inem, 'mesas' => 5];
-        $lote[] = ['puesto_votacion_id' => $this->sinComuna, 'mesas' => 5];
-        $lote[] = ['puesto_nuevo' => ['nombre' => 'Escuela Normal Superior', 'municipio_id' => $this->bucaramanga, 'comuna_id' => $this->comuna2], 'mesas' => 3];
-        $lote[] = ['geographic_unit_id' => $this->giron, 'mesas' => 1];
-        $this->datos($ref, $lote)->assertStatus(422)->assertJsonPath('errors', fn ($e) => ($e['datos.7.geographic_unit_id'][0] ?? null) === 'Ese territorio no es de esta campaña.');
+        $lote = [
+            ['geographic_unit_id' => $this->corregimiento1, 'mesas' => 10],
+            ['puesto_votacion_id' => $this->inem, 'mesas' => 5],
+            ['puesto_nuevo' => ['nombre' => 'Escuela Normal Superior', 'municipio_id' => $this->bucaramanga, 'comuna_id' => $this->comuna2], 'mesas' => 3],
+            ['geographic_unit_id' => $this->giron, 'mesas' => 1],
+        ];
+        $this->datos($ref, $lote)->assertStatus(422)->assertJsonPath('errors', fn ($e) => ($e['datos.3.geographic_unit_id'][0] ?? null) === 'Ese territorio no es de esta campaña.');
         $this->assertSame([], $this->valores($ref));
         $this->assertSame(0, DB::table('puestos_votacion')->where('fuente', 'digitado campañas')->count());
 
         array_pop($lote);
-        $this->datos($ref, $lote)->assertOk()->assertJsonPath('data.cambiadas', 7);
-        $this->assertCount(7, $this->valores($ref));
+        $this->datos($ref, $lote)->assertOk()->assertJsonPath('data.cambiadas', 3)->assertJsonPath('data.recalculadas', 3)
+            ->assertJsonPath('message', 'Se guardaron 3 filas (1 puesto nuevo: ESCUELA NORMAL SUPERIOR). Se actualizaron 3 sumas.');
+        $this->assertCount(6, $this->valores($ref), '3 typed + comuna 1, comuna 2 and Bucaramanga worked out');
+        $this->assertSame(18, (int) $this->fila($ref, 'geographic_unit_id', $this->bucaramanga)['mesas']);
     }
 
     // ---------------------------------------------------------------- puestos
@@ -238,7 +239,7 @@ class CampanasReferenciasTest extends TestCase
         $res = $this->datos($ref, [['puesto_nuevo' => ['nombre' => 'Colegio Nuevo Sol', 'municipio_id' => $this->bucaramanga, 'comuna_id' => $this->comuna1],
             'mesas' => 4, 'habilitados' => 1200, 'hombres' => 560, 'mujeres' => 640, 'votaron' => 700]])->assertOk()
             ->assertJsonPath('data.puestos_creados', ['COLEGIO NUEVO SOL'])
-            ->assertJsonPath('message', 'Se guardó 1 fila (1 puesto nuevo: COLEGIO NUEVO SOL).');
+            ->assertJsonPath('message', 'Se guardó 1 fila (1 puesto nuevo: COLEGIO NUEVO SOL). Se actualizaron 2 sumas.');
 
         $p = DB::table('puestos_votacion')->where('nombre_normalizado', PuestoNormalizer::normalize('Colegio Nuevo Sol'))->first();
         $this->assertSame('digitado campañas', $p->fuente);
@@ -336,7 +337,7 @@ class CampanasReferenciasTest extends TestCase
     {
         $primera = $this->crear();
         $segunda = $this->crear(['nombre' => 'Atípica 2025', 'anio' => 2025]);
-        $this->datos($segunda, [['geographic_unit_id' => $this->comuna1, 'votaron' => 77]])->assertOk();
+        $this->datos($segunda, [['geographic_unit_id' => $this->comuna1, 'habilitados' => 100, 'votaron' => 77]])->assertOk();
 
         $json = array_keys($this->actingAs($this->user)->getJson("/campanas-electorales/{$this->bga->id}")->json('data'));
         $this->actingAs($this->user)->get("/campanas-electorales/{$this->bga->id}")->assertOk()
@@ -376,26 +377,137 @@ class CampanasReferenciasTest extends TestCase
         $this->datos($ref, [['puesto_nuevo' => ['nombre' => 'Nuevo de la dos', 'municipio_id' => $this->bucaramanga, 'comuna_id' => $this->comuna2], 'mesas' => 1]], null, $jal)
             ->assertStatus(422)->assertJsonPath('errors', fn ($e) => ($e['datos.0.puesto_nuevo'][0] ?? null) === 'Esa comuna no es de esta campaña.');
         $this->datos($ref, [['geographic_unit_id' => $this->bucaramanga, 'mesas' => 1]], null, $jal)->assertStatus(422);
-        $this->datos($ref, [['puesto_votacion_id' => $this->inem, 'mesas' => 7], ['geographic_unit_id' => $this->comuna1, 'mesas' => 9]], null, $jal)->assertOk();
+        // The comuna of a JAL is the sum of its puestos too: it may repeat the sum, never write another figure.
+        $this->datos($ref, [['puesto_votacion_id' => $this->inem, 'mesas' => 7], ['geographic_unit_id' => $this->comuna1, 'mesas' => 9]], null, $jal)
+            ->assertStatus(422)->assertJsonPath('errors', ['datos.1.mesas' => ['Comuna 1 - Norte suma 7 mesas en sus puestos, no 9. Esa fila se calcula sola: deja vacía la casilla o corrige los puestos.']]);
+        $this->datos($ref, [['puesto_votacion_id' => $this->inem, 'mesas' => 7], ['geographic_unit_id' => $this->comuna1, 'mesas' => 7]], null, $jal)->assertOk();
+        $this->assertSame(['puestos' => 1, 'mesas' => 7], array_map('intval', array_intersect_key($this->fila($ref, 'geographic_unit_id', $this->comuna1), ['puestos' => 0, 'mesas' => 0])));
     }
 
-    public function test_sums_between_levels_only_warn(): void
+    // ---------------------------------------------------------------- bottom-up sums (2026-12-03)
+
+    public function test_three_puestos_make_their_comuna_and_the_comunas_make_the_municipio(): void
     {
+        $p2 = $this->puesto('Colegio La Salle', $this->comuna1);
+        $p3 = $this->puesto('Escuela Norte Bajo', $this->comuna1);
         $ref = $this->crear();
         $this->datos($ref, [
-            ['geographic_unit_id' => $this->comuna1, 'votaron' => 23000],
-            ['puesto_votacion_id' => $this->inem, 'votaron' => 22410],
-        ])->assertOk()->assertJsonPath('data.avisos.0.mensaje', 'Comuna 1 - Norte: los puestos suman 22.410 en votaron; la comuna dice 23.000 (diferencia 590).');
+            ['puesto_votacion_id' => $this->inem, 'mesas' => 22, 'habilitados' => 7900, 'hombres' => 3700, 'mujeres' => 4200, 'votaron' => 5100],
+            ['puesto_votacion_id' => $p2, 'mesas' => 10, 'habilitados' => 3000, 'votaron' => 2000],
+            ['puesto_votacion_id' => $p3, 'mesas' => 8],
+            ['geographic_unit_id' => $this->comuna2, 'mesas' => 40, 'habilitados' => 12000, 'votaron' => 9000],
+        ])->assertOk()->assertJsonPath('data.cambiadas', 4)->assertJsonPath('data.recalculadas', 2);
 
-        // Comunas of a municipio: only when all of them have the figure (or they already pass it).
-        $this->datos($ref, [['geographic_unit_id' => $this->bucaramanga, 'mesas' => 100], ['geographic_unit_id' => $this->comuna2, 'mesas' => 40]])->assertOk();
-        $avisos = $this->actingAs($this->user)->getJson("/campanas-electorales/{$this->bga->id}")->json('data.referencia.avisos');
-        $this->assertSame(['votaron'], array_column($avisos, 'campo'));
-        $avisos = $this->datos($ref, [['geographic_unit_id' => $this->comuna2, 'mesas' => 140]])->assertOk()->json('data.avisos');
-        $this->assertSame([
-            'Bucaramanga: las comunas suman 140 en mesas; el municipio dice 100 (diferencia 40).',
-            'Comuna 1 - Norte: los puestos suman 22.410 en votaron; la comuna dice 23.000 (diferencia 590).',
-        ], array_column($avisos, 'mensaje'));
+        // In the database, in the same transaction: the comuna is the sum of its 3 puestos (each field over those that
+        // have it) and Bucaramanga the sum of its comunas; «puestos» counts the puestos with figures.
+        $c1 = $this->fila($ref, 'geographic_unit_id', $this->comuna1);
+        $this->assertSame([3, 40, 10900, 3700, 4200, 7100], array_map(fn ($c) => $c1[$c] === null ? null : (int) $c1[$c], ['puestos', 'mesas', 'habilitados', 'hombres', 'mujeres', 'votaron']));
+        $bga = $this->fila($ref, 'geographic_unit_id', $this->bucaramanga);
+        $this->assertSame([3, 80, 22900, 16100], array_map(fn ($c) => (int) $bga[$c], ['puestos', 'mesas', 'habilitados', 'votaron']));
+
+        // The screen and the Detalle say the same, marked as sums.
+        $pantalla = $this->actingAs($this->user)->get($this->url($this->bga, "/{$ref}/editar"))->assertOk();
+        $pantalla->assertInertia(fn (AssertableInertia $p) => $p->where('filas', function ($filas) {
+            $c1 = collect($filas)->firstWhere('id', $this->comuna1);
+            $c2 = collect($filas)->firstWhere('id', $this->comuna2);
+
+            return $c1['calculado'] === true && $c1['valores']['mesas'] === 40 && $c1['suma']['campos']['habilitados'] === 2
+                && $c1['suma']['de'] === 3 && $c2['calculado'] === false && $c2['valores']['mesas'] === 40;
+        })->etc());
+        $u = $this->actingAs($this->user)->getJson("/campanas-electorales/{$this->bga->id}")->assertOk()->json('data.referencia');
+        $this->assertSame(80, $u['filas_por_unidad'][$this->bucaramanga]['mesas']);
+        $this->assertSame(80, $u['unidades'][$this->bucaramanga]['valores']['mesas']);
+        $this->assertArrayNotHasKey('avisos', $u);
+
+        // Changing a puesto moves both sums; emptying every puesto of the comuna removes its sum (vacío, never 0).
+        $this->datos($ref, [['puesto_votacion_id' => $p3, 'mesas' => 18]])->assertOk()->assertJsonPath('data.recalculadas', 2);
+        $this->assertSame(90, (int) $this->fila($ref, 'geographic_unit_id', $this->bucaramanga)['mesas']);
+        $this->datos($ref, [
+            ['puesto_votacion_id' => $this->inem, 'mesas' => null, 'habilitados' => null, 'hombres' => null, 'mujeres' => null, 'votaron' => null],
+            ['puesto_votacion_id' => $p2, 'mesas' => null, 'habilitados' => null, 'votaron' => null],
+            ['puesto_votacion_id' => $p3, 'mesas' => null],
+        ])->assertOk();
+        $this->assertNull($this->fila($ref, 'geographic_unit_id', $this->comuna1));
+        $bga = $this->fila($ref, 'geographic_unit_id', $this->bucaramanga);
+        $this->assertSame([null, 40, 12000, 9000], array_map(fn ($c) => $bga[$c] === null ? null : (int) $bga[$c], ['puestos', 'mesas', 'habilitados', 'votaron']));
+        // Now the comuna has no puesto with figures: it is typed again.
+        $this->datos($ref, [['geographic_unit_id' => $this->comuna1, 'mesas' => 30]])->assertOk();
+        $this->assertSame(70, (int) $this->fila($ref, 'geographic_unit_id', $this->bucaramanga)['mesas']);
+        $this->assertNull($this->fila($ref, 'geographic_unit_id', $this->comuna1)['votaron'], 'the old sum does not come back as typed');
+    }
+
+    public function test_writing_a_sum_by_hand_is_a_422_and_saves_nothing(): void
+    {
+        $ref = $this->crear();
+        $this->datos($ref, [['puesto_votacion_id' => $this->inem, 'mesas' => 22, 'habilitados' => 7900, 'votaron' => 5100]])->assertOk();
+        $antes = $this->valores($ref);
+
+        $this->datos($ref, [['geographic_unit_id' => $this->comuna1, 'mesas' => 98, 'votaron' => 5100]])->assertStatus(422)
+            ->assertJsonPath('errors', ['datos.0.mesas' => ['Comuna 1 - Norte suma 22 mesas en sus puestos, no 98. Esa fila se calcula sola: deja vacía la casilla o corrige los puestos.']]);
+        $this->datos($ref, [['geographic_unit_id' => $this->comuna1, 'hombres' => 9000]])->assertStatus(422)
+            ->assertJsonPath('errors', ['datos.0.hombres' => ['Comuna 1 - Norte se calcula de sus puestos y ninguno tiene hombres: deja vacía esa casilla o escribe la cifra en sus puestos.']]);
+        $this->datos($ref, [['geographic_unit_id' => $this->comuna1, 'votaron' => null]])->assertStatus(422)
+            ->assertJsonValidationErrors('datos.0.votaron');
+        $this->datos($ref, [['geographic_unit_id' => $this->bucaramanga, 'votaron' => 6000]])->assertStatus(422)
+            ->assertJsonPath('errors', ['datos.0.votaron' => ['Bucaramanga suma 5.100 que votaron en sus comunas, no 6.000. Esa fila se calcula sola: deja vacía la casilla o corrige las comunas.']]);
+        // A comuna typed in the same batch as its puestos: the puestos win, the comuna figure is refused.
+        $this->datos($ref, [['puesto_votacion_id' => $this->inem, 'mesas' => 30], ['geographic_unit_id' => $this->comuna1, 'mesas' => 22]])->assertStatus(422)
+            ->assertJsonValidationErrors('datos.1.mesas');
+        $this->assertSame($antes, $this->valores($ref));
+
+        // Repeating the sum is no change.
+        $this->datos($ref, [['geographic_unit_id' => $this->comuna1, 'mesas' => 22, 'puestos' => 1]])->assertOk()->assertJsonPath('data.cambiadas', 0);
+        $this->assertSame($antes, $this->valores($ref));
+
+        // Emptying its puestos and typing the comuna in the same batch: only what is typed stays (never the old sum).
+        $this->datos($ref, [['puesto_votacion_id' => $this->inem, 'mesas' => null, 'habilitados' => null, 'votaron' => null], ['geographic_unit_id' => $this->comuna1, 'mesas' => 30]])->assertOk();
+        $c1 = $this->fila($ref, 'geographic_unit_id', $this->comuna1);
+        $this->assertSame([null, 30, null], [$c1['puestos'], (int) $c1['mesas'], $c1['votaron']]);
+        $this->assertSame(30, (int) $this->fila($ref, 'geographic_unit_id', $this->bucaramanga)['mesas']);
+    }
+
+    public function test_a_puesto_without_comuna_in_a_municipio_with_comunas_belongs_to_no_sum(): void
+    {
+        $ref = $this->crear();
+        $this->datos($ref, [['puesto_votacion_id' => $this->sinComuna, 'mesas' => 5]])->assertStatus(422)
+            ->assertJsonPath('errors', ['datos.0.puesto_votacion_id' => ['El puesto «CÁRCEL MODELO» no tiene comuna en la lista común: sus cifras no sumarían en ninguna comuna. Escríbelas en el puesto de su comuna.']]);
+        $this->assertSame([], $this->valores($ref));
+
+        // Figures saved on it before the rule: kept as they are, never changed, can be removed; the template does not offer them.
+        DB::table('electoral_campaign_reference_values')->insert(['id' => (string) Str::uuid(), 'electoral_campaign_reference_id' => $ref,
+            'puesto_votacion_id' => $this->sinComuna, 'mesas' => 5, 'created_at' => now(), 'updated_at' => now()]);
+        $this->datos($ref, [['puesto_votacion_id' => $this->sinComuna, 'mesas' => 5]])->assertOk()->assertJsonPath('data.cambiadas', 0);
+        $this->datos($ref, [['puesto_votacion_id' => $this->sinComuna, 'mesas' => 6]])->assertStatus(422)->assertJsonValidationErrors('datos.0.puesto_votacion_id');
+        $rows = $this->leerXlsx($this->actingAs($this->user)->get($this->url($this->bga, "/{$ref}/plantilla"))->assertOk()->streamedContent());
+        $this->assertSame(['PUESTO', '68001', 'Bucaramanga', 'CÁRCEL MODELO', '', '', '', '', '', '', PlantillaReferencia::SIN_COMUNA], $rows[2]);
+        $this->datos($ref, [['puesto_votacion_id' => $this->sinComuna, 'mesas' => null]])->assertOk()->assertJsonPath('data.cambiadas', 1);
+        $this->assertSame([], $this->valores($ref));
+
+        // A municipio without comunas adds up its puestos.
+        $giron = $this->campana(['name' => 'Alcaldía Girón', 'cargo' => 'alcaldia', 'scope_level' => 'municipality'], [$this->giron]);
+        $refG = $this->crear([], $giron);
+        $p = $this->puesto('Colegio Gironés', null, [], $this->giron);
+        $this->datos($refG, [['puesto_votacion_id' => $p, 'mesas' => 12]], null, $giron)->assertOk()->assertJsonPath('data.recalculadas', 1);
+        $this->assertSame([1, 12], [(int) $this->fila($refG, 'geographic_unit_id', $this->giron)['puestos'], (int) $this->fila($refG, 'geographic_unit_id', $this->giron)['mesas']]);
+    }
+
+    public function test_a_save_mends_an_old_row_that_did_not_add_up(): void
+    {
+        $ref = $this->crear();
+        // Saved before the bottom-up rule: a comuna that says 23.000 while its puesto says 22.410.
+        foreach ([['geographic_unit_id' => $this->comuna1, 'votaron' => 23000], ['puesto_votacion_id' => $this->inem, 'votaron' => 22410]] as $v) {
+            DB::table('electoral_campaign_reference_values')->insert($v + ['id' => (string) Str::uuid(), 'electoral_campaign_reference_id' => $ref,
+                'created_at' => now(), 'updated_at' => now()]);
+        }
+        // What is read already adds up.
+        $u = $this->actingAs($this->user)->getJson("/campanas-electorales/{$this->bga->id}")->assertOk()->json('data.referencia.unidades');
+        $this->assertSame(22410, $u[$this->comuna1]['valores']['votaron']);
+        $this->assertSame(22410, $u[$this->bucaramanga]['valores']['votaron']);
+
+        // Any save writes the sums.
+        $this->datos($ref, [['geographic_unit_id' => $this->corregimiento1, 'mesas' => 3]])->assertOk()->assertJsonPath('data.recalculadas', 2);
+        $this->assertSame(22410, (int) $this->fila($ref, 'geographic_unit_id', $this->comuna1)['votaron']);
+        $this->assertSame(22410, (int) $this->fila($ref, 'geographic_unit_id', $this->bucaramanga)['votaron']);
     }
 
     // ---------------------------------------------------------------- access
@@ -467,7 +579,7 @@ class CampanasReferenciasTest extends TestCase
     {
         $dep = $this->campana(['name' => 'Gobernación', 'cargo' => 'gobernacion', 'scope_level' => 'department']);
         $ref = $this->crear([], $dep);
-        $this->datos($ref, [['geographic_unit_id' => $this->giron, 'votaron' => 10], ['geographic_unit_id' => $this->comuna1, 'votaron' => 20]], null, $dep)->assertOk();
+        $this->datos($ref, [['geographic_unit_id' => $this->giron, 'habilitados' => 50, 'votaron' => 10], ['geographic_unit_id' => $this->comuna1, 'habilitados' => 50, 'votaron' => 20]], null, $dep)->assertOk();
 
         $giron = $this->viewer($this->cd, [$this->giron]);
         $filas = $this->actingAs($giron)->getJson("/campanas-electorales/{$dep->id}")->assertOk()->json('data.referencia.filas_por_unidad');
@@ -490,19 +602,22 @@ class CampanasReferenciasTest extends TestCase
     public function test_the_history_says_what_changed(): void
     {
         $ref = $this->crear();
-        $this->datos($ref, [['geographic_unit_id' => $this->comuna1, 'votaron' => 23000],
+        $this->datos($ref, [['geographic_unit_id' => $this->comuna2, 'habilitados' => 31000, 'votaron' => 23000],
             ['puesto_nuevo' => ['nombre' => 'Colegio Nuevo Sol', 'municipio_id' => $this->bucaramanga, 'comuna_id' => $this->comuna1], 'mesas' => 4]])->assertOk();
         $h = collect($this->actingAs($this->user)->getJson("/campanas-electorales/{$this->bga->id}/historial")->assertOk()->json('data'));
 
         $this->assertNotNull($h->firstWhere('accion_label', 'Referencia creada · Alcaldía 2023'));
         $guardados = $h->firstWhere('accion_label', 'Datos de referencia guardados · Alcaldía 2023');
-        $this->assertContains(['territorio' => 'Comuna 1 - Norte', 'campo' => 'votaron', 'campo_label' => 'Votaron', 'antes' => null, 'despues' => 23000], $guardados['cambios']);
+        $this->assertContains(['territorio' => 'Comuna 2 - Nororiental', 'campo' => 'votaron', 'campo_label' => 'Votaron', 'antes' => null, 'despues' => 23000], $guardados['cambios']);
         $this->assertContains(['territorio' => 'Puesto COLEGIO NUEVO SOL', 'campo' => 'mesas', 'campo_label' => 'Mesas', 'antes' => null, 'despues' => 4], $guardados['cambios']);
+        // The sums the save worked out are in the history too.
+        $this->assertContains(['territorio' => 'Comuna 1 - Norte', 'campo' => 'mesas', 'campo_label' => 'Mesas', 'antes' => null, 'despues' => 4], $guardados['cambios']);
+        $this->assertContains(['territorio' => 'Bucaramanga', 'campo' => 'votaron', 'campo_label' => 'Votaron', 'antes' => null, 'despues' => 23000], $guardados['cambios']);
         $this->assertNotNull($h->firstWhere('accion_label', 'Puesto de votación agregado a la lista común · Alcaldía 2023'));
 
         $this->actingAs($this->user)->deleteJson($this->url($this->bga, "/{$ref}"))->assertOk();
         $borrado = DB::table('audit_logs')->where('action', 'electoral_campaign.reference.deleted')->sole();
-        $this->assertCount(2, json_decode($borrado->before_state, true)['valores']);
+        $this->assertCount(4, json_decode($borrado->before_state, true)['valores'], 'comuna 2, the new puesto and the sums of comuna 1 and Bucaramanga');
         $this->assertSame(0, DB::table('electoral_campaign_reference_values')->count());
         $this->assertSame(1, DB::table('puestos_votacion')->where('fuente', 'digitado campañas')->count(), 'the created puesto stays in the common list');
     }
@@ -510,7 +625,7 @@ class CampanasReferenciasTest extends TestCase
     public function test_the_typing_screen_has_territories_and_puestos(): void
     {
         $ref = $this->crear();
-        $this->datos($ref, [['puesto_votacion_id' => $this->inem, 'votaron' => 5]])->assertOk();
+        $this->datos($ref, [['puesto_votacion_id' => $this->inem, 'habilitados' => 10, 'votaron' => 5]])->assertOk();
         $this->actingAs($this->user)->get($this->url($this->bga, "/{$ref}/editar"))->assertOk()
             ->assertInertia(fn (AssertableInertia $p) => $p->component('CampanasElectorales/Referencia')
                 ->where('referencia.id', $ref)
@@ -526,16 +641,19 @@ class CampanasReferenciasTest extends TestCase
     public function test_the_template_has_every_territory_and_puesto_with_the_saved_figures(): void
     {
         $ref = $this->crear();
-        $this->datos($ref, [['geographic_unit_id' => $this->bucaramanga, 'puestos' => 88, 'votaron' => 260000], ['puesto_votacion_id' => $this->inem, 'mesas' => 22]])->assertOk();
+        $this->datos($ref, [['geographic_unit_id' => $this->comuna2, 'habilitados' => 12000, 'votaron' => 9000], ['puesto_votacion_id' => $this->inem, 'mesas' => 22]])->assertOk();
         $res = $this->actingAs($this->user)->get($this->url($this->bga, "/{$ref}/plantilla"))->assertOk();
         $rows = $this->leerXlsx($res->streamedContent());
 
-        $this->assertSame(['NIVEL', 'CÓDIGO', 'MUNICIPIO', 'TERRITORIO / PUESTO', 'PUESTOS', 'MESAS', 'HABILITADOS', 'HOMBRES', 'MUJERES', 'VOTARON'], $rows[0]);
+        $this->assertSame(['NIVEL', 'CÓDIGO', 'MUNICIPIO', 'TERRITORIO / PUESTO', 'PUESTOS', 'MESAS', 'HABILITADOS', 'HOMBRES', 'MUJERES', 'VOTARON', 'NOTA'], $rows[0]);
         $this->assertCount(1 + 1 + 3 + 3, $rows, 'header + municipio + 2 comunas and 1 corregimiento + 3 puestos');
-        $this->assertSame(['MUNICIPIO', '68001', 'Bucaramanga', 'Bucaramanga', 88, '', '', '', '', 260000], $rows[1]);
-        $this->assertSame(['PUESTO', '68001', 'Bucaramanga', 'CÁRCEL MODELO'], array_slice($rows[2], 0, 4));
-        $this->assertSame(['COMUNA', '68001-C01', 'Bucaramanga', 'Comuna 1 - Norte'], array_slice($rows[3], 0, 4));
+        $this->assertSame(['MUNICIPIO', '68001', 'Bucaramanga', 'Bucaramanga', 1, 22, 12000, '', '', 9000,
+            'Se calcula sola: suma de 2 comunas. Si cambias sus comunas, deja esta fila como está o vacía.'], $rows[1]);
+        $this->assertSame(['PUESTO', '68001', 'Bucaramanga', 'CÁRCEL MODELO', '', '', '', '', '', '', PlantillaReferencia::SIN_COMUNA], $rows[2]);
+        $this->assertSame(['COMUNA', '68001-C01', 'Bucaramanga', 'Comuna 1 - Norte', 1, 22], array_slice($rows[3], 0, 6));
         $this->assertSame(['PUESTO', '68001-C01', 'Bucaramanga', 'IE INEM CUSTODIO GARCÍA ROVIRA SEDE A', '', 22], array_slice($rows[4], 0, 6));
+        $this->assertSame(['COMUNA', '68001-C02', 'Bucaramanga', 'Comuna 2 - Nororiental', '', '', 12000, '', '', 9000,
+            'Se calcula sola si escribes sus puestos; si no, escríbela aquí.'], $rows[5]);
         $this->assertTrue(DB::table('audit_logs')->where('action', 'electoral_campaign.reference.template_downloaded')->exists());
 
         $this->actingAs($this->viewer())->get($this->url($this->bga, "/{$ref}/plantilla"))->assertRedirect('/');
@@ -545,23 +663,108 @@ class CampanasReferenciasTest extends TestCase
     {
         $ref = $this->crear();
         $archivo = $this->xlsx([
-            ['NIVEL', 'CÓDIGO', 'MUNICIPIO', 'TERRITORIO / PUESTO', 'PUESTOS', 'MESAS', 'HABILITADOS', 'HOMBRES', 'MUJERES', 'VOTARON'],
-            ['MUNICIPIO', '68001', 'Bucaramanga', 'Bucaramanga', 88, 1450, 470000, 220000, 250000, 260000],
-            ['COMUNA', '68001-C01', 'Bucaramanga', 'Comuna 1 - Norte', 6, 98, 31000, 14500, 16500, 23000],
+            ['NIVEL', 'CÓDIGO', 'MUNICIPIO', 'TERRITORIO / PUESTO', 'PUESTOS', 'MESAS', 'HABILITADOS', 'HOMBRES', 'MUJERES', 'VOTARON', 'NOTA'],
+            ['MUNICIPIO', '68001', 'Bucaramanga', 'Bucaramanga', null, null, null, null, null, null, 'Se calcula sola si escribes sus comunas o puestos'],
+            ['COMUNA', '68001-C01', 'Bucaramanga', 'Comuna 1 - Norte', null, null, null, null, null, null],
             ['PUESTO', '68001-C01', 'Bucaramanga', 'IE INEM Custodio García Rovira Sede A', null, 22, 7900, 3700, 4200, 5100],
-            ['PUESTO', '68001-C02', 'Bucaramanga', 'Puesto nuevo escrito por el equipo', null, 4, 1200, 560, 640, 700],
-            ['COMUNA', '68001-C02', 'Bucaramanga', 'Comuna 2 - Nororiental', null, null, null, null, null, null],
+            ['PUESTO', '68001-C01', 'Bucaramanga', 'Puesto nuevo escrito por el equipo', null, 4, 1200, 560, 640, 700],
+            ['COMUNA', '68001-C02', 'Bucaramanga', 'Comuna 2 - Nororiental', 1, 40, 12000, null, null, 9000],
         ]);
         $this->actingAs($this->user)->post($this->url($this->bga, "/{$ref}/importar"), ['archivo' => $archivo], ['Accept' => 'application/json'])
-            ->assertOk()->assertJsonPath('data.cambiadas', 4)
-            ->assertJsonPath('message', 'Se cargaron 4 filas (1 puesto nuevo: PUESTO NUEVO ESCRITO POR EL EQUIPO).');
+            ->assertOk()->assertJsonPath('data.cambiadas', 3)
+            ->assertJsonPath('message', 'Se cargaron 3 filas (1 puesto nuevo: PUESTO NUEVO ESCRITO POR EL EQUIPO). Se actualizaron 2 sumas.');
 
-        $this->assertSame(260000, (int) $this->fila($ref, 'geographic_unit_id', $this->bucaramanga)['votaron']);
         $this->assertSame(5100, (int) $this->fila($ref, 'puesto_votacion_id', $this->inem)['votaron']);
+        $this->assertSame([2, 26, 5800], array_map('intval', array_values(array_intersect_key($this->fila($ref, 'geographic_unit_id', $this->comuna1), ['puestos' => 0, 'mesas' => 0, 'votaron' => 0]))));
+        $this->assertSame(14800, (int) $this->fila($ref, 'geographic_unit_id', $this->bucaramanga)['votaron']);
         $nuevo = DB::table('puestos_votacion')->where('fuente', 'digitado campañas')->sole();
-        $this->assertSame($this->comuna2, $nuevo->comuna_unit_id);
-        $this->assertNull($this->fila($ref, 'geographic_unit_id', $this->comuna2), 'an empty row changes nothing');
+        $this->assertSame($this->comuna1, $nuevo->comuna_unit_id);
         $this->assertSame(1, DB::table('audit_logs')->where('action', 'electoral_campaign.reference.data.imported')->count());
+    }
+
+    public function test_votaron_needs_habilitados_in_the_api_and_the_excel_and_a_sum_never_passes_them(): void
+    {
+        $ref = $this->crear();
+        $this->datos($ref, [['puesto_votacion_id' => $this->inem, 'mesas' => 3, 'votaron' => 999999]])->assertStatus(422)
+            ->assertJsonPath('errors', ['datos.0.votaron' => ['Escribe los habilitados (o hombres y mujeres) para poder escribir los que votaron.']]);
+        $this->datos($ref, [['geographic_unit_id' => $this->corregimiento1, 'votaron' => 10]])->assertStatus(422)->assertJsonValidationErrors('datos.0.votaron');
+        // Hombres and mujeres are enough: habilitados is their sum.
+        $this->datos($ref, [['geographic_unit_id' => $this->corregimiento1, 'hombres' => 6, 'mujeres' => 6, 'votaron' => 10]])->assertOk();
+
+        $archivo = $this->xlsx([
+            ['NIVEL', 'CÓDIGO', 'MUNICIPIO', 'TERRITORIO / PUESTO', 'PUESTOS', 'MESAS', 'HABILITADOS', 'HOMBRES', 'MUJERES', 'VOTARON'],
+            ['PUESTO', '68001-C01', 'Bucaramanga', 'IE INEM Custodio García Rovira Sede A', null, 3, null, null, null, 999999],
+        ]);
+        $this->actingAs($this->user)->post($this->url($this->bga, "/{$ref}/importar"), ['archivo' => $archivo], ['Accept' => 'application/json'])
+            ->assertStatus(422)->assertJsonPath('errors.archivo', ['Fila 2: Escribe los habilitados (o hombres y mujeres) para poder escribir los que votaron.']);
+        $this->assertNull($this->fila($ref, 'puesto_votacion_id', $this->inem));
+
+        // Safety net: rows saved before the rule (votaron without habilitados) cannot make a sum with more votaron.
+        $otro = $this->puesto('Colegio La Salle', $this->comuna1);
+        DB::table('electoral_campaign_reference_values')->insert(['id' => (string) Str::uuid(), 'electoral_campaign_reference_id' => $ref,
+            'puesto_votacion_id' => $this->inem, 'votaron' => 999999, 'created_at' => now(), 'updated_at' => now()]);
+        $this->datos($ref, [['puesto_votacion_id' => $otro, 'habilitados' => 100, 'votaron' => 50]])->assertStatus(422)
+            ->assertJsonPath('errors.datos.0', 'Comuna 1 - Norte: la suma de los que votaron (1.000.049) pasa la de habilitados (100). Revisa sus puestos.');
+    }
+
+    public function test_an_old_row_with_hombres_and_mujeres_but_no_habilitados_sums_them_and_does_not_block(): void
+    {
+        $ref = $this->crear();
+        // Saved before the server filled habilitados = hombres + mujeres.
+        DB::table('electoral_campaign_reference_values')->insert(['id' => (string) Str::uuid(), 'electoral_campaign_reference_id' => $ref,
+            'puesto_votacion_id' => $this->inem, 'hombres' => 50, 'mujeres' => 50, 'votaron' => 90, 'created_at' => now(), 'updated_at' => now()]);
+        $otro = $this->puesto('Colegio La Salle', $this->comuna1);
+
+        // The safety net reads it as 100 habilitados: another puesto of the comuna saves.
+        $this->datos($ref, [['puesto_votacion_id' => $otro, 'habilitados' => 10, 'votaron' => 5]])->assertOk();
+        $comuna = $this->fila($ref, 'geographic_unit_id', $this->comuna1);
+        $this->assertSame(110, (int) $comuna['habilitados']);
+        $this->assertSame(95, (int) $comuna['votaron']);
+    }
+
+    public function test_hombres_and_mujeres_without_habilitados_save_their_sum_from_the_api_and_the_excel(): void
+    {
+        $ref = $this->crear();
+        $this->datos($ref, [['geographic_unit_id' => $this->corregimiento1, 'hombres' => 40, 'mujeres' => 60, 'votaron' => 90]])->assertOk();
+        $this->assertSame(100, (int) $this->fila($ref, 'geographic_unit_id', $this->corregimiento1)['habilitados']);
+
+        $archivo = $this->xlsx([
+            ['NIVEL', 'CÓDIGO', 'MUNICIPIO', 'TERRITORIO / PUESTO', 'PUESTOS', 'MESAS', 'HABILITADOS', 'HOMBRES', 'MUJERES', 'VOTARON'],
+            ['PUESTO', '68001-C01', 'Bucaramanga', 'IE INEM Custodio García Rovira Sede A', null, 22, null, 3700, 4200, 5100],
+        ]);
+        $this->actingAs($this->user)->post($this->url($this->bga, "/{$ref}/importar"), ['archivo' => $archivo], ['Accept' => 'application/json'])->assertOk();
+        $this->assertSame(7900, (int) $this->fila($ref, 'puesto_votacion_id', $this->inem)['habilitados']);
+        $this->assertSame(7900, (int) $this->fila($ref, 'geographic_unit_id', $this->comuna1)['habilitados'], 'and the sum of the comuna counts it');
+        // A habilitados that does not match is still refused.
+        $this->datos($ref, [['puesto_votacion_id' => $this->inem, 'habilitados' => 8000]])->assertStatus(422)->assertJsonValidationErrors('datos.0.habilitados');
+    }
+
+    public function test_an_excel_comuna_that_does_not_add_up_is_a_row_error_and_the_sums_it_was_downloaded_with_are_fine(): void
+    {
+        $ref = $this->crear();
+        $this->datos($ref, [['puesto_votacion_id' => $this->inem, 'mesas' => 22, 'habilitados' => 7900, 'votaron' => 5100]])->assertOk();
+        $rows = $this->leerXlsx($this->actingAs($this->user)->get($this->url($this->bga, "/{$ref}/plantilla"))->assertOk()->streamedContent());
+        $fila = fn (string $nombre) => collect($rows)->search(fn ($r) => ($r[3] ?? null) === $nombre);
+        $c1 = $fila('Comuna 1 - Norte');
+        $inem = $fila('IE INEM CUSTODIO GARCÍA ROVIRA SEDE A');
+        $this->assertSame([1, 22], [$rows[$c1][4], $rows[$c1][5]], 'the comuna comes with its sum');
+        $this->assertStringStartsWith('Se calcula sola: suma de 1 puesto.', $rows[$c1][10]);
+        $antes = $this->valores($ref);
+
+        // A comuna typed with another figure than its puestos: «Fila N: … suma X mesas en sus puestos, no Y», nothing saved.
+        $mal = $rows;
+        $mal[$c1][5] = 30;
+        $this->actingAs($this->user)->post($this->url($this->bga, "/{$ref}/importar"), ['archivo' => $this->xlsx($mal)], ['Accept' => 'application/json'])
+            ->assertStatus(422)->assertJsonPath('errors.archivo', ['La fila '.($c1 + 1).' es una suma que se calcula sola y no coincide con sus puestos o comunas: escribe solo en los puestos o deja esas filas vacías. Si no las cambiaste, la plantilla está desactualizada: descárgala de nuevo.']);
+        $this->assertSame($antes, $this->valores($ref));
+
+        // A puesto changed and the comuna left with the sum it was downloaded with: the sums follow the puesto.
+        $bien = $rows;
+        $bien[$inem][5] = 25;
+        $this->actingAs($this->user)->post($this->url($this->bga, "/{$ref}/importar"), ['archivo' => $this->xlsx($bien)], ['Accept' => 'application/json'])
+            ->assertOk()->assertJsonPath('data.cambiadas', 1)->assertJsonPath('data.recalculadas', 2);
+        $this->assertSame(25, (int) $this->fila($ref, 'geographic_unit_id', $this->comuna1)['mesas']);
+        $this->assertSame(25, (int) $this->fila($ref, 'geographic_unit_id', $this->bucaramanga)['mesas']);
     }
 
     public function test_an_import_with_errors_says_every_row_and_saves_nothing(): void
@@ -587,6 +790,7 @@ class CampanasReferenciasTest extends TestCase
             ->assertStatus(422)->assertJsonPath('message', 'No se cargó nada. Corrige estas filas:')->json('errors.archivo');
 
         $this->assertSame([
+            'La fila 2 es una suma que se calcula sola y no coincide con sus puestos o comunas: escribe solo en los puestos o deja esas filas vacías. Si no las cambiaste, la plantilla está desactualizada: descárgala de nuevo.',
             'Fila 3: MESAS "abc" no es un número.',
             'Fila 4: NIVEL debe ser MUNICIPIO, COMUNA o PUESTO.',
             'Fila 5: el código 68307 no es de esta campaña.',

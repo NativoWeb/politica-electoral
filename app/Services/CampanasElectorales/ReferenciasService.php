@@ -19,9 +19,11 @@ use Illuminate\Validation\ValidationException;
 
 // Elecciones de referencia of a campaign (ADR-F6): the header of each one and its figures per territory or per
 // puesto de votación, saved all or nothing. A missing key keeps the value, null clears it, a row whose six figures
-// end up empty is deleted. hombres + mujeres = habilitados and votaron <= habilitados block; sums between levels that
-// do not match only warn (avisos). A puesto the team writes that is not in puestos_votacion is added to that common
-// list (fuente config referencias.fuente_puesto), never renamed nor moved to another comuna from here.
+// end up empty is deleted. hombres + mujeres = habilitados and votaron <= habilitados block. Bottom-up (2026-12-03): a
+// comuna with figures in its puestos, and a municipio with figures in its comunas, are their sum (SumasReferencia),
+// worked out and saved in the same transaction; writing one of them by hand with another figure is a 422. A puesto the
+// team writes that is not in puestos_votacion is added to that common list (fuente config referencias.fuente_puesto),
+// never renamed nor moved to another comuna from here.
 class ReferenciasService
 {
     public const CAMPOS = ElectoralCampaignReferenceValue::CAMPOS;
@@ -33,6 +35,12 @@ class ReferenciasService
     public const SIEMPRE_PRINCIPAL = 'Siempre hay una referencia principal: marca otra como principal.';
 
     public const NOMBRE_REPETIDO = 'Ya hay una referencia con ese nombre en esta campaña.';
+
+    // A row with «votaron» needs its habilitados (decision 2026-12-03, QA BUG-02): else a sum mixes votaron of a puesto
+    // with habilitados of others.
+    public const SIN_HABILITADOS = 'Escribe los habilitados (o hombres y mujeres) para poder escribir los que votaron.';
+
+    private const ETIQUETA = ['mesas' => 'mesas', 'habilitados' => 'habilitados', 'hombres' => 'hombres', 'mujeres' => 'mujeres', 'votaron' => 'que votaron'];
 
     public function __construct(
         private readonly ElectoralCampaignAccess $access,
@@ -155,16 +163,19 @@ class ReferenciasService
      * Saves a batch of figures all or nothing. Each item names one target: geographic_unit_id, puesto_votacion_id or
      * puesto_nuevo {nombre, municipio_id, comuna_id?} (a puesto already in the list by that name is used as it is).
      *
+     * A territory that ends up a sum takes the sum: an item that names it may only repeat it (key absent is fine). With
+     * $sumaPrevia (the Excel) a figure equal to the sum in force before this upload is not a change either.
+     *
      * @param  array<int, array<string, mixed>>  $items
      * @param  array<int, array{indice: ?int, campo: ?string, mensaje: string}>  $erroresPrevios  errors found before (Excel cells)
-     * @return array{cambiadas: int, puestos_creados: array<int, string>}
+     * @return array{cambiadas: int, recalculadas: int, puestos_creados: array<int, string>}
      *
      * @throws MetasInvalidas
      */
     public function guardarDatos(ElectoralCampaign $c, ElectoralCampaignReference $ref, array $items, User $user, string $accion,
-        array $metadata = [], array $erroresPrevios = []): array
+        array $metadata = [], array $erroresPrevios = [], bool $sumaPrevia = false): array
     {
-        return DB::transaction(function () use ($c, $ref, $items, $user, $accion, $metadata, $erroresPrevios) {
+        return DB::transaction(function () use ($c, $ref, $items, $user, $accion, $metadata, $erroresPrevios, $sumaPrevia) {
             $locked = ElectoralCampaign::query()->whereKey($c->id)->lockForUpdate()->first(['id', 'status']);
             if (! $locked || $locked->status !== ElectoralCampaign::ACTIVE) {
                 throw new MetasInvalidas([['indice' => null, 'campo' => null, 'mensaje' => ElectoralCampaignAccess::ARCHIVADA]]);
@@ -178,6 +189,7 @@ class ReferenciasService
             foreach ($ref->values()->get() as $v) {
                 $existentes[$v->geographic_unit_id !== null ? 'u:'.$v->geographic_unit_id : 'p:'.$v->puesto_votacion_id] = $v;
             }
+            $sumasAntes = $this->sumas($ctx, $existentes);
 
             $errores = $erroresPrevios;
             $destinos = [];
@@ -200,19 +212,78 @@ class ReferenciasService
                 $indiceDe[$clave] = $i;
                 $destinos[$clave] = $destino;
                 $previo = $existentes[$clave] ?? null;
+                // A saved sum is not what was typed: a missing key of a territory that was a sum is empty, not the old sum.
+                if (! $destino['puesto'] && $sumasAntes[$destino['unidad']]['calculado']) {
+                    $previo = null;
+                }
                 $final = [];
                 foreach (self::CAMPOS as $campo) {
                     $final[$campo] = array_key_exists($campo, $item)
                         ? ($item[$campo] === null ? null : (int) $item[$campo])
                         : $previo?->{$campo};
                 }
+                // Habilitados left empty with hombres and mujeres is their sum (API, Excel and screen say the same).
+                if ($final['habilitados'] === null && $final['hombres'] !== null && $final['mujeres'] !== null) {
+                    $final['habilitados'] = $final['hombres'] + $final['mujeres'];
+                }
                 if ($destino['puesto'] && array_key_exists('puestos', $item) && $item['puestos'] !== null) {
                     $errores[] = ['indice' => $i, 'campo' => 'puestos', 'mensaje' => '«Puestos» va solo en el municipio o la comuna, no en un puesto.'];
                 }
-                foreach (self::cruzadas($final) as [$campo, $mensaje]) {
-                    $errores[] = ['indice' => $i, 'campo' => $campo, 'mensaje' => $mensaje];
+                // Figures already saved on it may stay or be cleared; only changing them is refused.
+                if ($destino['puesto'] && ($destino['suelto'] ?? false) && SumasReferencia::conCifras($final)
+                    && $final !== ($previo?->only(self::CAMPOS) ?? [])) {
+                    $errores[] = ['indice' => $i, 'campo' => $destino['campo'], 'mensaje' => "El puesto «{$destino['nombre']}» no tiene comuna en la lista común: "
+                        .'sus cifras no sumarían en ninguna comuna. Escríbelas en el puesto de su comuna.'];
+                }
+                if ($destino['puesto']) {
+                    foreach (self::cruzadas($final) as [$campo, $mensaje]) {
+                        $errores[] = ['indice' => $i, 'campo' => $campo, 'mensaje' => $mensaje];
+                    }
                 }
                 $finales[$clave] = $final;
+            }
+
+            // The sums after the batch: a territory that ends up a sum takes it, whatever the item says.
+            $sumasDespues = $this->sumas($ctx, $existentes, $finales, $destinos, $sumasAntes);
+            foreach ($finales as $clave => $final) {
+                $d = $destinos[$clave];
+                if ($d['puesto']) {
+                    continue;
+                }
+                $s = $sumasDespues[$d['unidad']];
+                if (! $s['calculado']) {
+                    foreach (self::cruzadas($final) as [$campo, $mensaje]) {
+                        $errores[] = ['indice' => $indiceDe[$clave], 'campo' => $campo, 'mensaje' => $mensaje];
+                    }
+
+                    continue;
+                }
+                $item = $items[$indiceDe[$clave]];
+                $previa = $sumasAntes[$d['unidad']];
+                foreach (self::CAMPOS as $campo) {
+                    if (! array_key_exists($campo, $item)) {
+                        continue;
+                    }
+                    $enviado = $item[$campo] === null ? null : (int) $item[$campo];
+                    if ($enviado === $s['valores'][$campo] || ($sumaPrevia && $previa['calculado'] && $enviado === $previa['valores'][$campo])) {
+                        continue;
+                    }
+                    $errores[] = ['indice' => $indiceDe[$clave], 'campo' => $campo, 'mensaje' => self::noSuma($ctx['porId'][$d['unidad']], $s, $campo, $enviado),
+                        'suma' => true];
+                }
+            }
+            // Safety net: a sum never says more voted than were enabled.
+            if (! $errores) {
+                // Comunas first: the municipio only repeats what one of them says.
+                $orden = array_merge(array_filter($ctx['filas'], fn ($f) => ! isset($ctx['conComunas'][$f['id']])),
+                    array_filter($ctx['filas'], fn ($f) => isset($ctx['conComunas'][$f['id']])));
+                foreach ($orden as $f) {
+                    $v = $sumasDespues[$f['id']]['valores'];
+                    if ($sumasDespues[$f['id']]['calculado'] && $v['votaron'] !== null && $v['habilitados'] !== null && $v['votaron'] > $v['habilitados']) {
+                        $errores[] = ['indice' => null, 'campo' => null, 'mensaje' => "{$f['nombre']}: la suma de los que votaron (".TerritorioCampana::miles($v['votaron'])
+                            .') pasa la de habilitados ('.TerritorioCampana::miles($v['habilitados']).'). Revisa sus '.($sumasDespues[$f['id']]['suma']['nivel'] === 'comunas' ? 'comunas.' : 'puestos.')];
+                    }
+                }
             }
             if ($errores) {
                 throw new MetasInvalidas($errores);
@@ -223,9 +294,7 @@ class ReferenciasService
             $despues = [];
             $creados = [];
             $cambiadas = 0;
-            foreach ($finales as $clave => $final) {
-                $d = $destinos[$clave];
-                $previo = $existentes[$clave] ?? null;
+            $escribir = function (string $clave, array $d, ?ElectoralCampaignReferenceValue $previo, array $final, bool $calculado) use (&$cambios, &$antes, &$despues, $user, $ref): bool {
                 $filaCambios = [];
                 foreach (self::CAMPOS as $campo) {
                     $v0 = $previo?->{$campo};
@@ -234,24 +303,15 @@ class ReferenciasService
                     }
                 }
                 if ($filaCambios === []) {
-                    continue;
+                    return false;
                 }
-                $conValor = array_filter($final, fn ($v) => $v !== null) !== [];
-                if ($d['nuevo']) {
-                    if (! $conValor) {
-                        continue;
-                    }
-                    $d['puesto_id'] = $this->crearPuesto($c, $ref, $d, $user, $ctx);
-                    $creados[] = $d['nombre'];
-                }
-                $cambiadas++;
                 foreach ($filaCambios as $campo => [$v0, $v1]) {
                     $antes[$clave][$campo] = $v0;
                     $despues[$clave][$campo] = $v1;
                     $cambios[] = ['unidad' => $d['unidad'], 'territorio' => $d['territorio'], 'puesto' => $d['puesto'] ? $d['nombre'] : null,
-                        'campo' => $campo, 'antes' => $v0, 'despues' => $v1];
+                        'campo' => $campo, 'antes' => $v0, 'despues' => $v1] + ($calculado ? ['calculado' => true] : []);
                 }
-                if (! $conValor) {
+                if (! SumasReferencia::conCifras($final)) {
                     $previo?->delete();
                 } elseif ($previo) {
                     $previo->forceFill($final + ['updated_by' => $user->id])->save();
@@ -262,19 +322,117 @@ class ReferenciasService
                         'puesto_votacion_id' => $d['puesto'] ? $d['puesto_id'] : null,
                     ]))->forceFill(['updated_by' => $user->id])->save();
                 }
+
+                return true;
+            };
+
+            // What was typed: the puestos and the territories that are not a sum.
+            foreach ($finales as $clave => $final) {
+                $d = $destinos[$clave];
+                if (! $d['puesto'] && $sumasDespues[$d['unidad']]['calculado']) {
+                    continue;
+                }
+                if ($d['nuevo']) {
+                    if (! SumasReferencia::conCifras($final)) {
+                        continue;
+                    }
+                    $d['puesto_id'] = $this->crearPuesto($c, $ref, $d, $user, $ctx);
+                    $creados[] = $d['nombre'];
+                }
+                if ($escribir($clave, $d, $existentes[$clave] ?? null, $final, false)) {
+                    $cambiadas++;
+                }
+            }
+
+            // The sums: every territory that is one now gets it; one that stopped being a sum (its children were
+            // emptied) and was not typed in this batch loses the old sum.
+            $recalculadas = 0;
+            foreach ($ctx['filas'] as $f) {
+                $clave = 'u:'.$f['id'];
+                $s = $sumasDespues[$f['id']];
+                if ($s['calculado']) {
+                    $final = $s['valores'];
+                } elseif ($sumasAntes[$f['id']]['calculado'] && ! isset($finales[$clave])) {
+                    $final = array_fill_keys(self::CAMPOS, null);
+                } else {
+                    continue;
+                }
+                $d = ['unidad' => $f['id'], 'territorio' => $f['nombre'], 'nombre' => $f['nombre'], 'puesto' => false];
+                if ($escribir($clave, $d, $existentes[$clave] ?? null, $final, true)) {
+                    $recalculadas++;
+                }
             }
 
             if ($cambios) {
                 $ref->touch();
-                $this->audit($user, $accion, $c, $ref, $metadata + ['filas' => $cambiadas, 'puestos_creados' => $creados, 'cambios' => $cambios],
-                    $antes, $despues);
+                $this->audit($user, $accion, $c, $ref, $metadata + ['filas' => $cambiadas, 'sumas' => $recalculadas, 'puestos_creados' => $creados,
+                    'cambios' => $cambios], $antes, $despues);
             }
             if ($creados) {
                 $this->matcher->forget();
             }
 
-            return ['cambiadas' => $cambiadas, 'puestos_creados' => $creados];
+            return ['cambiadas' => $cambiadas, 'recalculadas' => $recalculadas, 'puestos_creados' => $creados];
         });
+    }
+
+    /**
+     * SumasReferencia over the campaign rows with the saved figures, or with the batch's final ones on top of them
+     * (a new puesto counts in its comuna under its batch key). With $antes, the saved row of a territory that was a sum
+     * is not taken as typed: if it stops being a sum, it is empty.
+     *
+     * @param  array<string, ElectoralCampaignReferenceValue>  $existentes
+     */
+    private function sumas(array $ctx, array $existentes, array $finales = [], array $destinos = [], array $antes = []): array
+    {
+        $porUnidad = [];
+        $porPuesto = [];
+        foreach ($existentes as $clave => $v) {
+            if (str_starts_with($clave, 'u:')) {
+                if ($antes[substr($clave, 2)]['calculado'] ?? false) {
+                    continue;
+                }
+                $porUnidad[substr($clave, 2)] = $v->only(self::CAMPOS);
+            } else {
+                $porPuesto[substr($clave, 2)] = $v->only(self::CAMPOS);
+            }
+        }
+        $catalogo = array_map(fn ($p) => ['id' => $p['id'], 'municipio_id' => $p['municipio_id'], 'comuna_id' => $p['comuna_id']], array_values($ctx['puestos']));
+        foreach ($finales as $clave => $final) {
+            $d = $destinos[$clave];
+            if (! $d['puesto']) {
+                $porUnidad[$d['unidad']] = $final;
+            } elseif ($d['nuevo']) {
+                $catalogo[] = ['id' => $clave, 'municipio_id' => $d['municipio_id'], 'comuna_id' => $d['comuna_id']];
+                $porPuesto[$clave] = $final;
+            } else {
+                $porPuesto[$d['puesto_id']] = $final;
+            }
+        }
+
+        return SumasReferencia::calcular($ctx['filas'], $catalogo, $porUnidad, $porPuesto);
+    }
+
+    // «Comuna 1 - Norte suma 22 mesas en sus puestos, no 98. Esa fila se calcula sola: …»
+    private static function noSuma(array $f, array $s, string $campo, ?int $enviado): string
+    {
+        $comunas = $s['suma']['nivel'] === 'comunas';
+        $suma = $s['valores'][$campo];
+        $nombre = $f['nombre'];
+        if ($campo === 'puestos' && $suma === null) {
+            return "{$nombre} se calcula de sus comunas y ninguna dice cuántos puestos tiene: deja vacía esa casilla o escribe la cifra en sus comunas.";
+        }
+        if ($campo === 'puestos') {
+            $texto = "{$nombre} tiene ".TerritorioCampana::miles($suma).' '.($suma === 1 ? 'puesto' : 'puestos').' con cifras'.($comunas ? ' en sus comunas' : '');
+        } elseif ($suma === null) {
+            return "{$nombre} se calcula de sus ".($comunas ? 'comunas y ninguna' : 'puestos y ninguno').' tiene '.self::ETIQUETA[$campo]
+                .': deja vacía esa casilla o escribe la cifra en sus '.($comunas ? 'comunas.' : 'puestos.');
+        } else {
+            $texto = "{$nombre} suma ".TerritorioCampana::miles($suma).' '.self::ETIQUETA[$campo].($comunas ? ' en sus comunas' : ' en sus puestos');
+        }
+
+        return $texto.($enviado === null ? ': no se borra a mano.' : ', no '.TerritorioCampana::miles($enviado).'.')
+            .' Esa fila se calcula sola: deja vacía la casilla o corrige '.($comunas ? 'las comunas.' : 'los puestos.');
     }
 
     // [campo, mensaje] of each rule the final figures of one row break.
@@ -284,6 +442,9 @@ class ReferenciasService
         if ($v['hombres'] !== null && $v['mujeres'] !== null && $v['habilitados'] !== null && $v['habilitados'] !== $v['hombres'] + $v['mujeres']) {
             $out[] = ['habilitados', 'hombres + mujeres ('.TerritorioCampana::miles($v['hombres'] + $v['mujeres']).') no da los habilitados ('
                 .TerritorioCampana::miles($v['habilitados']).').'];
+        }
+        if ($v['votaron'] !== null && $v['habilitados'] === null) {
+            $out[] = ['votaron', self::SIN_HABILITADOS];
         }
         if ($v['votaron'] !== null && $v['habilitados'] !== null && $v['votaron'] > $v['habilitados']) {
             $out[] = ['votaron', 'votaron ('.TerritorioCampana::miles($v['votaron']).') es más que habilitados ('
@@ -295,8 +456,8 @@ class ReferenciasService
 
     /**
      * What the Detalle gets: the list of references and the chosen one (?referencia=, else the principal) with its
-     * figures per visible territory, the consistency warnings and the comparison with what the campaign has (R3).
-     * The puestos come apart (PuestosReferencia, R4).
+     * figures per visible territory and the comparison with what the campaign has (R3). The puestos come apart
+     * (PuestosReferencia, R4).
      */
     public function paraDetalle(ElectoralCampaign $c, array $filas, mixed $refId = null): array
     {
@@ -323,7 +484,6 @@ class ReferenciasService
             'referencias' => $refs->map(fn ($r) => self::cabecera($r))->values()->all(),
             'referencia' => self::cabecera($sel) + [
                 'filas_por_unidad' => (object) $porUnidad,
-                'avisos' => $this->avisos($sel, $filas),
                 // R3: per visible territory its figures (own or added up, «calculado») and the comparison, and the cards.
                 'unidades' => (object) $comparativo['unidades'],
                 'tarjetas' => $comparativo['tarjetas'],
@@ -331,13 +491,17 @@ class ReferenciasService
         ];
     }
 
-    // The data of the typing screen: territories, the puestos of the campaign's municipios and every saved figure.
+    // The data of the typing screen: territories (a sum comes worked out, with calculado and what it adds up), the
+    // puestos of the campaign's municipios and every saved figure.
     public function pantalla(ElectoralCampaign $c, ElectoralCampaignReference $ref, array $filas): array
     {
         $valores = $ref->values()->get();
         $porUnidad = $valores->whereNotNull('geographic_unit_id')->keyBy('geographic_unit_id');
         $porPuesto = $valores->whereNotNull('puesto_votacion_id')->keyBy('puesto_votacion_id');
         $ctx = $this->contexto($c, $filas);
+        $sumas = SumasReferencia::calcular($filas,
+            array_map(fn ($p) => ['id' => $p['id'], 'municipio_id' => $p['municipio_id'], 'comuna_id' => $p['comuna_id']], array_values($ctx['puestos'])),
+            $porUnidad->map(fn ($v) => $v->only(self::CAMPOS))->all(), $porPuesto->map(fn ($v) => $v->only(self::CAMPOS))->all());
         $comunasCon = [];
         foreach ($filas as $f) {
             if ($f['tipo'] === 'municipality') {
@@ -350,83 +514,16 @@ class ReferenciasService
             'filas' => array_map(fn ($f) => [
                 'id' => $f['id'], 'nombre' => $f['nombre'], 'tipo' => $f['tipo'], 'codigo' => $f['codigo'], 'padre_id' => $f['padre_id'],
                 'municipio_id' => $f['municipio_id'], 'con_comunas' => $f['tipo'] === 'municipality' ? $comunasCon[$f['id']] : false,
-                'valores' => $porUnidad->get($f['id'])?->only(self::CAMPOS),
+                'valores' => $sumas[$f['id']]['valores'],
+                'calculado' => $sumas[$f['id']]['calculado'],
+                'suma' => $sumas[$f['id']]['suma'],
             ], $filas),
             'puestos' => array_values(array_map(fn ($p) => [
                 'id' => $p['id'], 'nombre' => $p['nombre'], 'municipio_id' => $p['municipio_id'], 'comuna_id' => $p['comuna_id'],
                 'digitado' => $p['fuente'] === self::fuentePuesto(),
                 'valores' => $porPuesto->get($p['id'])?->only(self::CAMPOS),
             ], $ctx['puestos'])),
-            'avisos' => $this->avisos($ref, $filas),
         ];
-    }
-
-    /**
-     * Sums between levels that do not match, never blocking: the comunas of a municipio against it, and the puestos of
-     * a comuna (or of a municipio without comunas) against it. Only said when every child has the figure, or when
-     * the children already pass it.
-     *
-     * @return array<int, array{unidad: string, campo: string, mensaje: string}>
-     */
-    public function avisos(ElectoralCampaignReference $ref, array $filas): array
-    {
-        if ($filas === []) {
-            return [];
-        }
-        $valores = $ref->values()->get();
-        $porUnidad = $valores->whereNotNull('geographic_unit_id')->keyBy('geographic_unit_id');
-        $porPuesto = $valores->whereNotNull('puesto_votacion_id')->keyBy('puesto_votacion_id');
-        $puestos = DB::table('puestos_votacion')->whereIn('municipio_id', array_values(array_unique(array_column($filas, 'municipio_id'))))
-            ->get(['id', 'municipio_id', 'comuna_unit_id']);
-        $puestosDe = [];
-        foreach ($puestos as $p) {
-            $puestosDe[$p->comuna_unit_id ?? $p->municipio_id][] = $p->id;
-        }
-        $comunasDe = [];
-        foreach ($filas as $f) {
-            if ($f['padre_id'] !== null) {
-                $comunasDe[$f['padre_id']][] = $f['id'];
-            }
-        }
-
-        $max = (int) config('campanas_electorales.referencias.avisos_max');
-        $out = [];
-        foreach ($filas as $f) {
-            $propio = $porUnidad->get($f['id']);
-            if ($propio === null) {
-                continue;
-            }
-            $esMunicipio = $f['tipo'] === 'municipality';
-            if ($esMunicipio && isset($comunasDe[$f['id']])) {
-                [$hijos, $quien] = [array_map(fn ($id) => $porUnidad->get($id), $comunasDe[$f['id']]), 'las comunas'];
-            } else {
-                [$hijos, $quien] = [array_map(fn ($id) => $porPuesto->get($id), $puestosDe[$f['id']] ?? []), 'los puestos'];
-            }
-            if ($hijos === []) {
-                continue;
-            }
-            foreach (['mesas', 'habilitados', 'hombres', 'mujeres', 'votaron'] as $campo) {
-                $valor = $propio->{$campo};
-                if ($valor === null) {
-                    continue;
-                }
-                $con = array_values(array_filter(array_map(fn ($h) => $h?->{$campo}, $hijos), fn ($v) => $v !== null));
-                if ($con === []) {
-                    continue;
-                }
-                $suma = array_sum($con);
-                if ($suma !== $valor && (count($con) === count($hijos) || $suma > $valor)) {
-                    $out[] = ['unidad' => $f['id'], 'campo' => $campo, 'mensaje' => "{$f['nombre']}: {$quien} suman ".TerritorioCampana::miles($suma)
-                        ." en {$campo}; ".($esMunicipio ? 'el municipio' : 'la comuna').' dice '.TerritorioCampana::miles($valor)
-                        .' (diferencia '.TerritorioCampana::miles(abs($suma - $valor)).').'];
-                    if (count($out) >= $max) {
-                        return $out;
-                    }
-                }
-            }
-        }
-
-        return $out;
     }
 
     // Territories, municipios and puestos a batch may name.
@@ -463,7 +560,8 @@ class ReferenciasService
         }
 
         return ['filas' => $filas, 'porId' => $porId, 'municipios' => array_flip($municipios), 'soloComunas' => $soloComunas,
-            'puestos' => $puestos, 'porNombre' => $porNombre, 'todos' => $todos];
+            'puestos' => $puestos, 'porNombre' => $porNombre, 'todos' => $todos,
+            'conComunas' => array_flip(array_values(array_filter(array_column($filas, 'padre_id'))))];
     }
 
     // The row an item names: ['clave', 'puesto' (bool), 'nuevo' (bool), 'unidad', 'territorio', 'nombre', ...] or ['error', 'campo'].
@@ -501,8 +599,10 @@ class ReferenciasService
     {
         $unidad = $p['comuna_id'] ?? $p['municipio_id'];
 
+        // A puesto without comuna in a municipio that has comunas belongs to no sum.
         return ['clave' => 'p:'.$p['id'], 'campo' => 'puesto_votacion_id', 'puesto' => true, 'nuevo' => false, 'puesto_id' => $p['id'],
-            'unidad' => $unidad, 'territorio' => $ctx['porId'][$unidad]['nombre'] ?? null, 'nombre' => $p['nombre']];
+            'unidad' => $unidad, 'territorio' => $ctx['porId'][$unidad]['nombre'] ?? null, 'nombre' => $p['nombre'],
+            'suelto' => $p['comuna_id'] === null && isset($ctx['conComunas'][$p['municipio_id']])];
     }
 
     private function destinoNuevo(array $n, array &$ctx): array

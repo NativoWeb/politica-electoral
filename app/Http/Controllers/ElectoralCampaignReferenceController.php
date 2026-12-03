@@ -101,7 +101,7 @@ class ElectoralCampaignReferenceController extends Controller
             throw ValidationException::withMessages(['datos' => self::CONCURRENTE]);
         }
 
-        return response()->json(['success' => true, 'message' => self::mensaje($r['cambiadas'], $r['puestos_creados'], 'Cifras guardadas'),
+        return response()->json(['success' => true, 'message' => self::mensaje($r['cambiadas'], $r['puestos_creados'], 'Cifras guardadas', false, $r['recalculadas']),
             'data' => $r + $this->referencias->pantalla($c, $ref->fresh(), $this->detalle->filas($c))]);
     }
 
@@ -142,21 +142,33 @@ class ElectoralCampaignReferenceController extends Controller
                 throw new MetasInvalidas([['indice' => null, 'campo' => null, 'mensaje' => 'El archivo no trae cifras para cargar: escríbelas en las columnas de cifras.']]);
             }
             $previos = array_map(fn ($m) => ['indice' => null, 'campo' => null, 'mensaje' => $m], $leido['errores']);
+            // A sum row may repeat the sum in force before this upload (what a template downloaded earlier carries).
             $r = $this->referencias->guardarDatos($c, $ref, $leido['items'], $request->user(), 'electoral_campaign.reference.data.imported',
-                ['filas_archivo' => count($leido['items'])], $previos);
+                ['filas_archivo' => count($leido['items'])], $previos, true);
         } catch (MetasInvalidas $e) {
             $filaDe = $leido['filas'] ?? [];
+            // Sum rows that do not match: one message (the template is older than the figures), not one per row.
+            $sumas = array_values(array_filter($e->errores, fn ($err) => $err['suma'] ?? false));
+            $resto = array_values(array_filter($e->errores, fn ($err) => ! ($err['suma'] ?? false)));
             $mensajes = array_values(array_unique(array_map(
                 fn ($err) => $err['indice'] !== null && isset($filaDe[$err['indice']]) ? "Fila {$filaDe[$err['indice']]}: {$err['mensaje']}" : $err['mensaje'],
-                $e->errores)));
+                $resto)));
             usort($mensajes, fn ($a, $b) => self::numeroFila($a) <=> self::numeroFila($b));
+            if ($sumas) {
+                $filas = array_values(array_unique(array_filter(array_map(fn ($err) => $filaDe[$err['indice']] ?? null, $sumas))));
+                sort($filas);
+                $lista = count($filas) === 1 ? 'La fila '.$filas[0].' es una suma' : 'Las filas '.implode(', ', array_slice($filas, 0, -1)).' y '.end($filas).' son sumas';
+                // Either the figures were typed by hand in a sum row or the template is older than the saved figures.
+                array_unshift($mensajes, "{$lista} que se calcula".(count($filas) === 1 ? '' : 'n')
+                    .' sola'.(count($filas) === 1 ? '' : 's').' y no coincide'.(count($filas) === 1 ? '' : 'n').' con sus puestos o comunas: escribe solo en los puestos o deja esas filas vacías. Si no las cambiaste, la plantilla está desactualizada: descárgala de nuevo.');
+            }
 
             return response()->json(['success' => false, 'message' => 'No se cargó nada. Corrige estas filas:', 'errors' => ['archivo' => $mensajes]], 422);
         } catch (UniqueConstraintViolationException) {
             return response()->json(['success' => false, 'message' => self::CONCURRENTE, 'errors' => ['archivo' => [self::CONCURRENTE]]], 422);
         }
 
-        return response()->json(['success' => true, 'message' => self::mensaje($r['cambiadas'], $r['puestos_creados'], 'El archivo no traía cifras nuevas', true),
+        return response()->json(['success' => true, 'message' => self::mensaje($r['cambiadas'], $r['puestos_creados'], 'El archivo no traía cifras nuevas', true, $r['recalculadas']),
             'data' => $r + $this->referencias->pantalla($c, $ref->fresh(), $filas)]);
     }
 
@@ -185,11 +197,12 @@ class ElectoralCampaignReferenceController extends Controller
         return $this->referencias->paraDetalle($c, $this->detalle->filas($c), $refId);
     }
 
-    // «Se cargaron 37 filas (3 puestos nuevos: A, B, C)».
-    private static function mensaje(int $cambiadas, array $creados, string $sinCambios, bool $carga = false): string
+    // «Se cargaron 37 filas (3 puestos nuevos: A, B, C). Se actualizaron 2 sumas.»
+    private static function mensaje(int $cambiadas, array $creados, string $sinCambios, bool $carga = false, int $sumas = 0): string
     {
+        $cola = $sumas === 0 ? '' : ($sumas === 1 ? ' Se actualizó 1 suma.' : ' Se actualizaron '.number_format($sumas, 0, ',', '.').' sumas.');
         if ($cambiadas === 0) {
-            return $sinCambios.'.';
+            return $sinCambios.'.'.$cola;
         }
         [$uno, $varios] = $carga ? ['cargó', 'cargaron'] : ['guardó', 'guardaron'];
         $texto = $cambiadas === 1 ? "Se {$uno} 1 fila" : "Se {$varios} ".number_format($cambiadas, 0, ',', '.').' filas';
@@ -197,7 +210,7 @@ class ElectoralCampaignReferenceController extends Controller
             $texto .= ' ('.(count($creados) === 1 ? '1 puesto nuevo: ' : count($creados).' puestos nuevos: ').implode(', ', $creados).')';
         }
 
-        return $texto.'.';
+        return $texto.'.'.$cola;
     }
 
     private static function numeroFila(string $mensaje): int
