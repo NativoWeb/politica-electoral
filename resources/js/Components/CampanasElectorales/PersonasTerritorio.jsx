@@ -40,27 +40,25 @@ function WhatsApp({ numero: tel, nombre, grande = false }) {
 }
 
 function Historial({ campanaId, persona }) {
-    const [estado, setEstado] = useState({ cargando: true, error: '', cambios: [] });
+    const [estado, setEstado] = useState({ cargando: true, error: '', vigente: null });
     useEffect(() => {
         let vivo = true;
         verHistorialPersona(campanaId, persona.id).then(res => {
             if (!vivo) return;
-            setEstado(res.ok ? { cargando: false, error: '', cambios: res.cambios } : { cargando: false, error: mensajeTablero(res, 'No pudimos cargar el historial.'), cambios: [] });
+            setEstado(res.ok ? { cargando: false, error: '', vigente: res.vigente } : { cargando: false, error: mensajeTablero(res, 'No pudimos cargar el historial.'), vigente: null });
         });
         return () => { vivo = false; };
     }, [campanaId, persona.id, persona.version]);
 
     if (estado.cargando) return <p className="flex items-center gap-2 text-[13px] text-ink-soft"><Girando className="w-4 h-4" />Cargando historial…</p>;
     if (estado.error) return <p role="alert" className="text-[13px] text-danger">{estado.error}</p>;
-    if (!estado.cambios.length) return <p className="text-[13px] text-ink-soft">Sin cambios en esta campaña.</p>;
+    const v = estado.vigente;
+    if (!v.confirmado && !v.descripcion) return <p className="text-[13px] text-ink-soft">Sin confirmar y sin nota.</p>;
+    // Only what stands today: what was written and later changed or deleted is not shown.
     return (
         <ul className="space-y-1 text-[13px] text-ink">
-            {estado.cambios.map(c => {
-                const partes = [];
-                if (c.antes.confirmado !== c.despues.confirmado) partes.push(c.despues.confirmado ? 'marcó Confirmado' : 'quitó Confirmado');
-                if (c.antes.descripcion !== c.despues.descripcion) partes.push(c.despues.descripcion ? `descripción: «${c.despues.descripcion}»` : 'borró la descripción');
-                return <li key={c.id}><span className="text-ink-soft tabular-nums">{textoFecha(c.fecha)}</span> · {c.usuario || 'Alguien'} {partes.join(' y ')}</li>;
-            })}
+            {v.confirmado && <li><span className="text-ink-soft tabular-nums">{textoFecha(v.confirmadoAt)}</span> · {v.confirmadoPor || 'Alguien'} marcó Confirmado</li>}
+            {v.descripcion && <li><span className="text-ink-soft tabular-nums">{textoFecha(v.descripcionAt)}</span> · {v.descripcionPor || 'Alguien'} escribió: «{v.descripcion}»</li>}
         </ul>
     );
 }

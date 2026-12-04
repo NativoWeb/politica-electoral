@@ -289,24 +289,42 @@ class ConfirmacionesCampana
         return [(int) $r->n, (int) $r->v];
     }
 
-    // The last changes of one person in this campaign, newest first.
+    // What stands today for one person in this campaign (Marly, 2026-12-04: the history shows only what is current): who
+    // confirmed and when, and the description with who wrote it. What was written and later changed or deleted is never
+    // shown here; audit_logs keeps it for the audit.
     public function historial(ElectoralCampaign $c, string $liderId): array
     {
-        return DB::table('audit_logs as a')->leftJoin('users as u', 'u.id', '=', 'a.user_id')
-            ->where('a.entity_type', 'electoral_campaign')->where('a.entity_id', $c->id)->where('a.action', self::ACCION)
-            ->where('a.metadata->lider_id', $liderId)
-            ->orderByDesc('a.created_at')->orderByDesc('a.id')->limit(self::HISTORIAL_MAX)
-            ->get(['a.id', 'a.created_at', 'a.before_state', 'a.after_state', 'u.name as usuario'])
-            ->map(function ($r) {
+        $fila = DB::table(self::TABLA.' as f')->leftJoin('users as u', 'u.id', '=', 'f.confirmado_por')
+            ->where('f.electoral_campaign_id', $c->id)->where('f.lider_id', $liderId)
+            ->first(['f.confirmado', 'f.confirmado_at', 'f.descripcion', 'u.name as confirmado_por']);
+        $out = ['confirmado' => false, 'confirmado_por' => null, 'confirmado_at' => null, 'descripcion' => null, 'descripcion_por' => null, 'descripcion_at' => null];
+        if (! $fila) {
+            return $out;
+        }
+        $out['confirmado'] = (bool) $fila->confirmado;
+        $out['confirmado_por'] = $fila->confirmado ? $fila->confirmado_por : null;
+        $out['confirmado_at'] = $fila->confirmado ? self::iso($fila->confirmado_at) : null;
+        $out['descripcion'] = $fila->descripcion !== null && $fila->descripcion !== '' ? $fila->descripcion : null;
+        if ($out['descripcion'] !== null) {
+            // The last change that touched the description is the one that wrote the current text.
+            $filas = DB::table('audit_logs as a')->leftJoin('users as u', 'u.id', '=', 'a.user_id')
+                ->where('a.entity_type', 'electoral_campaign')->where('a.entity_id', $c->id)->where('a.action', self::ACCION)
+                ->where('a.metadata->lider_id', $liderId)
+                ->orderByDesc('a.created_at')->orderByDesc('a.id')->limit(50)
+                ->get(['a.created_at', 'a.before_state', 'a.after_state', 'u.name as usuario']);
+            foreach ($filas as $r) {
                 $antes = is_string($r->before_state) ? json_decode($r->before_state, true) : (array) $r->before_state;
                 $despues = is_string($r->after_state) ? json_decode($r->after_state, true) : (array) $r->after_state;
+                if (($antes['descripcion'] ?? null) !== ($despues['descripcion'] ?? null)) {
+                    $out['descripcion_por'] = $r->usuario;
+                    $out['descripcion_at'] = self::iso($r->created_at);
 
-                return [
-                    'id' => $r->id, 'fecha' => self::iso($r->created_at), 'usuario' => $r->usuario,
-                    'antes' => ['confirmado' => (bool) ($antes['confirmado'] ?? false), 'descripcion' => $antes['descripcion'] ?? null],
-                    'despues' => ['confirmado' => (bool) ($despues['confirmado'] ?? false), 'descripcion' => $despues['descripcion'] ?? null],
-                ];
-            })->all();
+                    break;
+                }
+            }
+        }
+
+        return $out;
     }
 
     // Unifying two fichas (MergeLideres): the confirmations of the one that goes pass to the one that stays. Both with a

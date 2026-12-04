@@ -259,11 +259,33 @@ class CampanasConfirmacionesTest extends TestCase
         $this->assertNull($row->confirmado_por);
         $this->assertSame(2, $this->audits());
 
+        // The history shows only what stands today: unconfirmed, with its note and who wrote it.
         $h = $this->actingAs($u)->getJson("/campanas-electorales/{$this->c->id}/confirmaciones/{$this->porCargo}/historial")->assertOk()->json('data');
-        $this->assertCount(2, $h);
-        $this->assertSame(['confirmado' => true, 'descripcion' => 'Va con la familia'], $h[0]['antes']);
-        $this->assertSame(['confirmado' => false, 'descripcion' => 'Va con la familia'], $h[0]['despues']);
-        $this->assertSame($u->name, $h[0]['usuario']);
+        $this->assertFalse($h['confirmado']);
+        $this->assertNull($h['confirmado_por']);
+        $this->assertSame('Va con la familia', $h['descripcion']);
+        $this->assertSame($u->name, $h['descripcion_por']);
+    }
+
+    public function test_the_history_hides_a_note_that_was_deleted_or_replaced(): void
+    {
+        $u = $this->operadora();
+        $url = "/campanas-electorales/{$this->c->id}/confirmaciones/{$this->porCargo}/historial";
+        $this->marcar($u, $this->porCargo, ['descripcion' => 'Dato equivocado', 'version' => 0])->assertOk();
+        $this->marcar($u, $this->porCargo, ['descripcion' => null, 'version' => 1])->assertOk();
+        $h = $this->actingAs($u)->getJson($url)->assertOk()->json('data');
+        $this->assertNull($h['descripcion']);
+        $this->assertNull($h['descripcion_por']);
+        $this->assertStringNotContainsString('Dato equivocado', json_encode($h));
+
+        $this->marcar($u, $this->porCargo, ['descripcion' => 'Primera', 'version' => 2])->assertOk();
+        $this->marcar($u, $this->porCargo, ['descripcion' => 'Corregida', 'version' => 3])->assertOk();
+        $h = $this->actingAs($u)->getJson($url)->assertOk()->json('data');
+        $this->assertSame('Corregida', $h['descripcion']);
+        $this->assertStringNotContainsString('Primera', json_encode($h));
+        $this->assertStringNotContainsString('Dato equivocado', json_encode($h));
+        // The audit keeps everything for the audit.
+        $this->assertSame(4, $this->audits());
     }
 
     public function test_the_description_up_to_280_spaces_only_is_null_and_an_empty_body_is_refused(): void

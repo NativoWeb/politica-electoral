@@ -1124,13 +1124,14 @@ export function mensajeConfirmacion(res) {
 export async function verHistorialPersona(id, liderId) {
     const res = await pedir(ruta(id, `/confirmaciones/${encodeURIComponent(liderId)}/historial`));
     if (!res.ok) return res;
+    const d = res.body?.data ?? {};
+    // What stands today (not the past changes): who confirmed and when, and the description with who wrote it.
     return {
         ...res,
-        cambios: (Array.isArray(res.body?.data) ? res.body.data : []).map(c => ({
-            id: c.id, fecha: c.fecha ?? null, usuario: texto(c.usuario),
-            antes: { confirmado: !!c.antes?.confirmado, descripcion: texto(c.antes?.descripcion) },
-            despues: { confirmado: !!c.despues?.confirmado, descripcion: texto(c.despues?.descripcion) },
-        })),
+        vigente: {
+            confirmado: !!d.confirmado, confirmadoPor: texto(d.confirmado_por), confirmadoAt: d.confirmado_at ?? null,
+            descripcion: texto(d.descripcion), descripcionPor: texto(d.descripcion_por), descripcionAt: d.descripcion_at ?? null,
+        },
     };
 }
 

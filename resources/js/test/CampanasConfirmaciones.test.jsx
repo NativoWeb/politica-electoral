@@ -364,6 +364,23 @@ describe('Personas del tablero (ADR-F7)', () => {
         expect(caja.className).toMatch(/\bh-11\b/);
     });
 
+    it('the history shows only what stands today: who confirmed and the current note with who wrote it', async () => {
+        telefonoMovil();
+        personas[0] = { ...personas[0], descripcion: 'Va con la familia' };
+        rutas = { [`/confirmaciones/${ANA}/historial`]: () => json({ success: true, data: {
+            confirmado: true, confirmado_por: 'Operadora Uno', confirmado_at: '2026-12-03T14:00:00Z',
+            descripcion: 'Va con la familia', descripcion_por: 'Operadora Dos', descripcion_at: '2026-12-04T15:00:00Z',
+        } }), ...rutas };
+        render(<Tablero {...conPersonas()} />);
+        fireEvent.click(enLista('Girón'));
+        await screen.findByRole('button', { name: 'Ana Pérez' });
+        const fila = filaDe('Ana Pérez');
+        fireEvent.click(within(fila).getByRole('button', { name: 'Nota/Historial' }));
+        await within(fila).findByText(/Operadora Uno marcó Confirmado/);
+        expect(within(fila).getByText(/Operadora Dos escribió: «Va con la familia»/)).toBeInTheDocument();
+        expect(within(fila).queryByText(/borró/)).toBeNull();
+    });
+
     it('a page past the end from the URL lands on the last page the server answers', async () => {
         rutas[`/tablero/territorio/${IDS.giron}/personas`] = () => json({ success: true, data: personas, meta: { total: 30, page: 2, per_page: 25 }, can: { confirmar: true } });
         window.history.replaceState(null, '', `/campanas-electorales/x/tablero?sel=${IDS.giron}&t=${IDS.giron}&p=99`);
