@@ -37,6 +37,7 @@ const LUIS = 'a0000000-0000-4000-8000-000000000002';
 
 const persona = (id, nombre, over = {}) => ({
     id, nombre, cedula: '1098000001', celular: '310 555 0001', barrio: 'Centro', puesto_votacion: 'Colegio 1', es_lider: false,
+    municipio: 'GIRÓN', tipo: 'Votantes', cargo: null, partido: null, destacado: false,
     confirmado: false, descripcion: null, confirmado_por_nombre: null, confirmado_at: null, version: 0, ...over,
 });
 
@@ -85,45 +86,110 @@ afterEach(() => {
     vi.restoreAllMocks();
 });
 
-const filaDe = (nombre) => screen.getByRole('button', { name: nombre }).closest('li');
+const filaDe = (nombre) => screen.getByRole('button', { name: nombre }).closest('[data-persona]');
+const lista = () => screen.getByRole('list', { name: 'Territorios' });
+const enLista = (nombre) => within(lista()).getByRole('button', { name: nombre });
+const tarjeta = (nombre) => within(document.querySelector('[data-resumen]')).getByRole('region', { name: nombre });
+const telefonoMovil = () => {
+    window.matchMedia = vi.fn((q) => ({ matches: /max-width: 1023px/.test(q), media: q, addEventListener: () => {}, removeEventListener: () => {} }));
+};
 
 describe('Personas del tablero (ADR-F7)', () => {
-    it('without view.votantes there is no «Ver personas» and the list is never asked', () => {
+    it('without view.votantes a territory only fills the cards: no people, no list asked', () => {
         const data = conPersonas({ can: { ver_personas: false, confirmar: false } });
         render(<Tablero {...data} />);
-        expect(screen.queryByRole('button', { name: /Ver personas/ })).toBeNull();
+        expect(enLista('Girón')).not.toHaveAttribute('aria-expanded');
+        fireEvent.click(enLista('Girón'));
+        expect(screen.getByRole('heading', { name: 'Girón', level: 2 })).toBeInTheDocument();
+        expect(tarjeta('Confirmados')).toHaveTextContent('3');
+        expect(screen.queryByRole('table', { name: /Personas de/ })).toBeNull();
         expect(llamadas('/personas')).toHaveLength(0);
-        expect(screen.getByRole('region', { name: 'Confirmados' })).toHaveTextContent('3 de 375 fichas');
+        expect(window.location.search).toBe(`?sel=${IDS.giron}`);
+        fireEvent.click(screen.getByRole('button', { name: 'Ver todo' }));
+        expect(tarjeta('Confirmados')).toHaveTextContent('3 de 375 fichas');
     });
 
-    it('opens the people of a territory, keeps it in the URL and marks one: card and column move without reloading', async () => {
+    it('choosing a territory in the list opens its people under the map, in the URL; marking one moves its card and the total', async () => {
         render(<Tablero {...conPersonas()} />);
-        expect(screen.getByRole('region', { name: 'Confirmados' })).toHaveTextContent('Líderes confirmados 1 de 5');
-        fireEvent.click(screen.getByRole('button', { name: 'Ver personas de Girón' }));
+        expect(tarjeta('Confirmados')).toHaveTextContent('Líderes confirmados 1 de 5');
+        fireEvent.click(enLista('Girón'));
         await screen.findByRole('button', { name: 'Ana Pérez' });
-        expect(window.location.search).toBe(`?t=${IDS.giron}`);
+        expect(enLista('Girón')).toHaveAttribute('aria-expanded', 'true');
+        expect(enLista('Girón')).toHaveAttribute('aria-current', 'true');
+        expect(enLista('Girón')).toHaveAttribute('aria-controls', `personas-${IDS.giron}`);
+        expect(screen.getByRole('heading', { name: 'Personas de Girón' })).toBeInTheDocument();
+        expect(window.location.search).toBe(`?sel=${IDS.giron}&t=${IDS.giron}`);
         expect(screen.getByText('60 personas')).toBeInTheDocument();
         expect(within(filaDe('Luis Gómez')).getByText('Confirmó Marta · 3 dic')).toBeInTheDocument();
         expect(within(filaDe('Ana Pérez')).getByRole('link', { name: '310 555 0001' })).toHaveAttribute('href', 'tel:3105550001');
+        expect(tarjeta('Confirmados')).toHaveTextContent('3de ellos 1 líder');
 
         fireEvent.click(within(filaDe('Ana Pérez')).getByRole('checkbox', { name: 'Confirmado: Ana Pérez' }));
-        await waitFor(() => expect(screen.getByRole('region', { name: 'Confirmados' })).toHaveTextContent('4 de 375 fichas'));
+        await waitFor(() => expect(tarjeta('Confirmados')).toHaveTextContent('4de ellos 2 líderes'));
         const put = llamadas(`/confirmaciones/${ANA}`, 'PUT');
         expect(put).toHaveLength(1);
         expect(JSON.parse(put[0][1].body)).toEqual({ confirmado: true, version: 0 });
-        expect(screen.getByRole('region', { name: 'Confirmados' })).toHaveTextContent('Líderes confirmados 2 de 5');
-        const fila = screen.getByRole('rowheader', { name: /Girón/ }).closest('tr');
-        expect(within(fila).getAllByRole('cell')[5]).toHaveTextContent('4');
         expect(within(filaDe('Ana Pérez')).getByRole('checkbox')).toBeChecked();
         expect(within(filaDe('Ana Pérez')).getByText('Confirmó Yo · 9 dic')).toBeInTheDocument();
         expect(within(filaDe('Ana Pérez')).getByText('C.C. 1098000001')).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', { name: 'Ver todo' }));
+        expect(tarjeta('Confirmados')).toHaveTextContent('4 de 375 fichas');
+        expect(tarjeta('Confirmados')).toHaveTextContent('Líderes confirmados 2 de 5');
+        expect(window.location.search).toBe('');
+    });
+
+    it('the people table has the columns of the Mapa Político plus Confirmado and Nota, with the star and WhatsApp', async () => {
+        personas[0] = { ...personas[0], cargo: 'Líder comunal', partido: 'CENTRO DEMOCRÁTICO', destacado: true, tipo: 'Líderes' };
+        render(<Tablero {...conPersonas()} />);
+        fireEvent.click(enLista('Girón'));
+        await screen.findByRole('button', { name: 'Ana Pérez' });
+        const tabla = screen.getByRole('table', { name: 'Personas de Girón' });
+        expect(within(tabla).getAllByRole('columnheader').map(c => c.textContent)).toEqual(['ConfirmadoConf.', 'Nombre', 'Municipio', 'Barrio/Vereda', 'Tipo', 'Cargo', 'Partido', 'Teléfono', 'Nota']);
+        const celdas = within(filaDe('Ana Pérez')).getAllByRole('cell').map(c => c.textContent);
+        expect(celdas.slice(2, 7)).toEqual(['GIRÓN', 'CentroColegio 1', 'Líderes', 'Líder comunal', 'CENTRO DEMOCRÁTICO']);
+        expect(within(filaDe('Ana Pérez')).getByRole('img', { name: 'Destacado' })).toBeInTheDocument();
+        expect(within(filaDe('Luis Gómez')).queryByRole('img', { name: 'Destacado' })).toBeNull();
+        expect(within(filaDe('Luis Gómez')).getAllByRole('cell').map(c => c.textContent).slice(5, 7)).toEqual(['—', '—']);
+        expect(within(filaDe('Ana Pérez')).getByRole('link', { name: 'WhatsApp a Ana Pérez' })).toHaveAttribute('href', 'https://wa.me/573105550001');
+        expect(within(filaDe('Ana Pérez')).getByRole('link', { name: 'WhatsApp a Ana Pérez' })).toHaveAttribute('rel', 'noopener noreferrer');
+        // The table scrolls inside its own box, never the page.
+        expect(tabla.parentElement.className).toMatch(/\boverflow-x-auto\b/);
+    });
+
+    it('a phone without enough digits has no WhatsApp; without a phone it says so', async () => {
+        personas[0] = { ...personas[0], celular: '123' };
+        personas[1] = { ...personas[1], celular: null };
+        render(<Tablero {...conPersonas()} />);
+        fireEvent.click(enLista('Girón'));
+        await screen.findByRole('button', { name: 'Ana Pérez' });
+        expect(within(filaDe('Ana Pérez')).queryByRole('link', { name: /WhatsApp/ })).toBeNull();
+        expect(within(filaDe('Luis Gómez')).getByText('Sin celular')).toBeInTheDocument();
+    });
+
+    it('tapping the chosen row folds its people and tapping again unfolds them; another territory replaces them', async () => {
+        rutas[`/tablero/territorio/${IDS.lebrija}/personas`] = () => json({ success: true, data: [persona(LUIS, 'Luis Gómez')], meta: { total: 1, page: 1, per_page: 25 }, can: { confirmar: true } });
+        render(<Tablero {...conPersonas()} />);
+        fireEvent.click(enLista('Girón'));
+        await screen.findByRole('button', { name: 'Ana Pérez' });
+        fireEvent.click(enLista('Girón'));
+        expect(screen.queryByRole('table', { name: 'Personas de Girón' })).toBeNull();
+        expect(enLista('Girón')).toHaveAttribute('aria-expanded', 'false');
+        expect(enLista('Girón')).toHaveAttribute('aria-current', 'true');
+        expect(window.location.search).toBe(`?sel=${IDS.giron}`);
+        fireEvent.click(enLista('Girón'));
+        expect(await screen.findByRole('table', { name: 'Personas de Girón' })).toBeInTheDocument();
+        fireEvent.click(enLista('Lebrija'));
+        expect(await screen.findByRole('table', { name: 'Personas de Lebrija' })).toBeInTheDocument();
+        expect(screen.queryByRole('table', { name: 'Personas de Girón' })).toBeNull();
+        expect(enLista('Girón')).not.toHaveAttribute('aria-current');
+        expect(screen.getByRole('heading', { name: 'Lebrija', level: 2 })).toBeInTheDocument();
     });
 
     it('a double click sends one PUT and a 409 says another operator changed it and reloads the list', async () => {
         let soltar;
         rutas[`/confirmaciones/${ANA}`] = () => new Promise(r => { soltar = () => r(new Response(JSON.stringify({ success: false, message: 'Otra persona cambió esta fila hace un momento: revisa antes de guardar.' }), { status: 409, headers: { 'Content-Type': 'application/json' } })); });
         render(<Tablero {...conPersonas()} />);
-        fireEvent.click(screen.getByRole('button', { name: 'Ver personas de Girón' }));
+        fireEvent.click(enLista('Girón'));
         await screen.findByRole('button', { name: 'Ana Pérez' });
         const casilla = within(filaDe('Ana Pérez')).getByRole('checkbox');
         fireEvent.click(casilla);
@@ -133,13 +199,13 @@ describe('Personas del tablero (ADR-F7)', () => {
         soltar();
         expect(await within(filaDe('Ana Pérez')).findByRole('alert')).toHaveTextContent('Otra persona cambió esta fila');
         await waitFor(() => expect(llamadas('/personas').length).toBe(antes + 1));
-        expect(screen.getByRole('region', { name: 'Confirmados' })).toHaveTextContent('3 de 375 fichas');
+        expect(tarjeta('Confirmados')).toHaveTextContent('3de ellos 1 líder');
     });
 
     it('without write.data the boxes and descriptions are disabled and it says so', async () => {
         rutas[`/tablero/territorio/${IDS.giron}/personas`] = () => json({ success: true, data: personas, meta: { total: 2, page: 1, per_page: 25 }, can: { confirmar: false } });
         render(<Tablero {...conPersonas({ can: { confirmar: false } })} />);
-        fireEvent.click(screen.getByRole('button', { name: 'Ver personas de Girón' }));
+        fireEvent.click(enLista('Girón'));
         await screen.findByRole('button', { name: 'Ana Pérez' });
         expect(within(filaDe('Ana Pérez')).getByRole('checkbox')).toBeDisabled();
         expect(within(filaDe('Ana Pérez')).getByRole('textbox')).toBeDisabled();
@@ -148,7 +214,7 @@ describe('Personas del tablero (ADR-F7)', () => {
 
     it('the description is saved on Enter, only when it changed', async () => {
         render(<Tablero {...conPersonas()} />);
-        fireEvent.click(screen.getByRole('button', { name: 'Ver personas de Girón' }));
+        fireEvent.click(enLista('Girón'));
         await screen.findByRole('button', { name: 'Ana Pérez' });
         const campo = within(filaDe('Ana Pérez')).getByRole('textbox', { name: 'Descripción de Ana Pérez' });
         fireEvent.blur(campo);
@@ -172,7 +238,7 @@ describe('Personas del tablero (ADR-F7)', () => {
             r(new Response(JSON.stringify({ success: true, cambio: true, data: { id: ANA, ...fila, confirmado_por_nombre: fila.confirmado ? 'Yo' : null, confirmado_at: fila.confirmado ? '2026-12-09T15:00:00+00:00' : null }, conteos: {} }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
         }));
         render(<Tablero {...conPersonas()} />);
-        fireEvent.click(screen.getByRole('button', { name: 'Ver personas de Girón' }));
+        fireEvent.click(enLista('Girón'));
         await screen.findByRole('button', { name: 'Ana Pérez' });
         const campo = within(filaDe('Ana Pérez')).getByRole('textbox', { name: 'Descripción de Ana Pérez' });
         const casilla = within(filaDe('Ana Pérez')).getByRole('checkbox');
@@ -197,25 +263,25 @@ describe('Personas del tablero (ADR-F7)', () => {
 
     it('filters and pages go to the server and to the URL; the name opens the ficha and closing it keeps the place', async () => {
         render(<Tablero {...conPersonas()} />);
-        fireEvent.click(screen.getByRole('button', { name: 'Ver personas de Girón' }));
+        fireEvent.click(enLista('Girón'));
         await screen.findByRole('button', { name: 'Ana Pérez' });
         fireEvent.click(within(document.getElementById(`personas-${IDS.giron}`)).getByRole('button', { name: 'Líderes' }));
         await waitFor(() => expect(screen.getByRole('button', { name: 'Siguiente' })).toBeEnabled());
         fireEvent.click(screen.getByRole('button', { name: 'Siguiente' }));
         await waitFor(() => expect(llamadas('/personas').some(([u]) => String(u).includes('tipo=lideres') && String(u).includes('page=2'))).toBe(true));
-        expect(window.location.search).toBe(`?t=${IDS.giron}&tipo=lideres&p=2`);
+        expect(window.location.search).toBe(`?sel=${IDS.giron}&t=${IDS.giron}&tipo=lideres&p=2`);
 
         fireEvent.click(await screen.findByRole('button', { name: 'Ana Pérez' }));
         const ficha = screen.getByRole('dialog', { name: 'Ficha de la persona' });
         expect(ficha).toHaveAttribute('data-persona', ANA);
         expect(ficha).toHaveAttribute('data-mapa', 'false');
-        expect(window.location.search).toBe(`?t=${IDS.giron}&tipo=lideres&p=2&ficha=${ANA}`);
+        expect(window.location.search).toBe(`?sel=${IDS.giron}&t=${IDS.giron}&tipo=lideres&p=2&ficha=${ANA}`);
         const antes = llamadas('/personas').length;
         fireEvent.click(screen.getByRole('button', { name: 'Guardar ficha' }));
         await waitFor(() => expect(llamadas('/personas').length).toBe(antes + 1));
         fireEvent.click(screen.getByRole('button', { name: 'Cerrar ficha' }));
         expect(screen.queryByRole('dialog', { name: 'Ficha de la persona' })).toBeNull();
-        expect(window.location.search).toBe(`?t=${IDS.giron}&tipo=lideres&p=2`);
+        expect(window.location.search).toBe(`?sel=${IDS.giron}&t=${IDS.giron}&tipo=lideres&p=2`);
         expect(screen.getByText('Página 2 de 3')).toBeInTheDocument();
     });
 
@@ -226,67 +292,99 @@ describe('Personas del tablero (ADR-F7)', () => {
         expect(llamadas('/personas')[0][0]).toContain('estado=sin_confirmar');
         expect(llamadas('/personas')[0][0]).toContain('page=2');
         expect(screen.getByRole('dialog', { name: 'Ficha de la persona' })).toBeInTheDocument();
+        // An old link with only ?t= also chooses the territory (cards and list).
+        expect(screen.getByRole('heading', { name: 'Girón', level: 2 })).toBeInTheDocument();
+        expect(enLista('Girón')).toHaveAttribute('aria-current', 'true');
         unmount();
 
         rutas[`/votantes/${ANA}`] = () => json({ success: false }, 404);
-        window.history.replaceState(null, '', `/campanas-electorales/x/tablero?t=${IDS.giron}&ficha=${ANA}`);
+        window.history.replaceState(null, '', `/campanas-electorales/x/tablero?sel=${IDS.giron}&t=${IDS.giron}&ficha=${ANA}`);
         render(<Tablero {...conPersonas()} />);
-        await waitFor(() => expect(window.location.search).toBe(`?t=${IDS.giron}`));
+        await waitFor(() => expect(window.location.search).toBe(`?sel=${IDS.giron}&t=${IDS.giron}`));
         expect(screen.queryByRole('dialog', { name: 'Ficha de la persona' })).toBeNull();
     });
 
-    it('the comunas layer also lists the whole municipio, with its fichas without comuna', async () => {
+    it('the comunas list starts with «Todo Bucaramanga»: its people include the fichas without comuna', async () => {
         rutas[`/tablero/territorio/${IDS.bga}/personas`] = () => json({ success: true, data: personas, meta: { total: 2, page: 1, per_page: 25 }, can: { confirmar: true } });
         const data = conPersonas();
         data.mapa = { ...data.mapa, capa: 'comunas', con_comunas: [{ id: IDS.bga, codigo: '68001', nombre: 'Bucaramanga' }] };
         render(<Tablero {...data} />);
-        const seccion = screen.getByRole('region', { name: 'Personas de todo Bucaramanga' });
-        fireEvent.click(within(seccion).getByRole('button', { name: 'Ver personas de Bucaramanga' }));
+        const comunas = screen.getByRole('list', { name: 'Comunas' });
+        const filas = within(comunas).getAllByRole('listitem').map(li => li.querySelector('button').textContent);
+        expect(filas).toEqual(['Todo BucaramangaTambién las fichas sin comuna', 'Comuna 1 - Norte', 'Comuna 2 - Nororiental']);
+        fireEvent.click(within(comunas).getByRole('button', { name: /Todo Bucaramanga/ }));
+        const seccion = await screen.findByRole('region', { name: 'Personas de todo Bucaramanga' });
         await within(seccion).findByRole('button', { name: 'Ana Pérez' });
         fireEvent.click(within(seccion).getByRole('button', { name: 'Sin comuna' }));
         await waitFor(() => expect(llamadas(`/tablero/territorio/${IDS.bga}/personas`).some(([u]) => String(u).includes('sin_comuna=1'))).toBe(true));
-        expect(window.location.search).toBe(`?t=${IDS.bga}&sin_comuna=1`);
+        expect(window.location.search).toBe(`?sel=${IDS.bga}&t=${IDS.bga}&sin_comuna=1`);
+        // A comuna says its municipio in the cards' title.
+        fireEvent.click(within(comunas).getByRole('button', { name: 'Comuna 1 - Norte' }));
+        expect(screen.getByRole('heading', { name: 'Bucaramanga · Comuna 1 - Norte', level: 2 })).toBeInTheDocument();
     });
 
-    it('on a phone a person takes 2-3 lines: box, name and cédula; contact in one line; the note folded behind «Nota/Historial»', async () => {
-        window.matchMedia = vi.fn((q) => ({ matches: /max-width: 1023px/.test(q), media: q, addEventListener: () => {}, removeEventListener: () => {} }));
-        personas[0] = { ...personas[0], descripcion: 'Va con la familia' };
+    it('on a desktop «Ir a sus personas» under the chosen row takes the focus to the people under the map', async () => {
+        Element.prototype.scrollIntoView = vi.fn();
+        render(<Tablero {...conPersonas()} />);
+        fireEvent.click(enLista('Girón'));
+        await screen.findByRole('button', { name: 'Ana Pérez' });
+        fireEvent.click(within(lista()).getByRole('button', { name: 'Ir a sus personas, debajo del mapa' }));
+        expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Personas de Girón' }));
+        delete Element.prototype.scrollIntoView;
+    });
+
+    it('on a phone the people open under their row in the list, as cards like the Mapa Político (no table)', async () => {
+        telefonoMovil();
+        personas[0] = { ...personas[0], descripcion: 'Va con la familia', partido: 'CENTRO DEMOCRÁTICO', destacado: true, tipo: 'Líderes', cargo: 'Coordinadora' };
         rutas = { [`/confirmaciones/${ANA}/historial`]: () => json({ success: true, data: [] }), ...rutas };
         render(<Tablero {...conPersonas()} />);
-        const tarjeta = within(screen.getByRole('list', { name: 'Todos los territorios' })).getAllByRole('listitem').find(li => li.textContent.includes('Girón'));
-        fireEvent.click(within(tarjeta).getByRole('button', { name: 'Ver personas de Girón' }));
+        fireEvent.click(enLista('Girón'));
         await screen.findByRole('button', { name: 'Ana Pérez' });
+        const filaGiron = document.getElementById(`territorio-${IDS.giron}`);
+        expect(within(filaGiron).getByRole('list', { name: 'Personas de Girón' })).toBeInTheDocument();
+        expect(screen.queryByRole('table', { name: 'Personas de Girón' })).toBeNull();
+        expect(screen.queryByRole('heading', { name: 'Personas de Girón' })).toBeNull();
         const fila = filaDe('Ana Pérez');
+        expect(fila.tagName).toBe('LI');
+        expect(fila.querySelector('[data-linea="lugar"]')).toHaveTextContent('GIRÓN · CENTRO DEMOCRÁTICO');
         expect(fila.querySelector('[data-linea="contacto"]')).toHaveTextContent('310 555 0001 · Centro · Colegio 1');
         expect(fila.querySelector('[data-linea="contacto"]').className).toMatch(/\btruncate\b/);
+        expect(within(fila).getByRole('img', { name: 'Destacado' })).toBeInTheDocument();
+        expect(within(fila).getByText('Líderes')).toBeInTheDocument();
+        expect(within(fila).getByText('Coordinadora')).toBeInTheDocument();
+        expect(within(fila).getByRole('link', { name: 'WhatsApp a Ana Pérez' }).className).toMatch(/\bw-11\b/);
         expect(within(fila).queryByRole('textbox')).toBeNull();
         expect(within(fila).getByText('«Va con la familia»')).toBeInTheDocument();
         fireEvent.click(within(fila).getByRole('button', { name: 'Nota/Historial' }));
         expect(within(fila).getByRole('textbox', { name: 'Descripción de Ana Pérez' })).toHaveValue('Va con la familia');
         expect(within(fila).getByRole('button', { name: 'Ocultar nota' })).toHaveAttribute('aria-expanded', 'true');
         await waitFor(() => expect(llamadas(`/confirmaciones/${ANA}/historial`)).toHaveLength(1));
+        const caja = within(fila).getByRole('checkbox').closest('label');
+        expect(caja.className).toMatch(/\bw-11\b/);
+        expect(caja.className).toMatch(/\bh-11\b/);
     });
 
     it('a page past the end from the URL lands on the last page the server answers', async () => {
-        rutas[`/tablero/territorio/${IDS.giron}/personas`] = (u) => json({ success: true, data: personas, meta: { total: 30, page: 2, per_page: 25 }, can: { confirmar: true } });
-        window.history.replaceState(null, '', `/campanas-electorales/x/tablero?t=${IDS.giron}&p=99`);
+        rutas[`/tablero/territorio/${IDS.giron}/personas`] = () => json({ success: true, data: personas, meta: { total: 30, page: 2, per_page: 25 }, can: { confirmar: true } });
+        window.history.replaceState(null, '', `/campanas-electorales/x/tablero?sel=${IDS.giron}&t=${IDS.giron}&p=99`);
         render(<Tablero {...conPersonas()} />);
         await screen.findByRole('button', { name: 'Ana Pérez' });
         expect(llamadas('/personas')[0][0]).toContain('page=99');
-        await waitFor(() => expect(window.location.search).toBe(`?t=${IDS.giron}&p=2`));
+        await waitFor(() => expect(window.location.search).toBe(`?sel=${IDS.giron}&t=${IDS.giron}&p=2`));
         expect(screen.getByText('Página 2 de 2')).toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'Siguiente' })).toBeDisabled();
     });
 
-    it('on a phone each person is a card with a 44 px box', async () => {
-        window.matchMedia = vi.fn((q) => ({ matches: /max-width: 1023px/.test(q), media: q, addEventListener: () => {}, removeEventListener: () => {} }));
+    it('a failed list says so with «Reintentar», inside the people box', async () => {
+        let falla = true;
+        rutas[`/tablero/territorio/${IDS.giron}/personas`] = () => (falla ? json({ message: 'Server Error' }, 500) : json({ success: true, data: personas, meta: { total: 2, page: 1, per_page: 25 }, can: { confirmar: true } }));
         render(<Tablero {...conPersonas()} />);
-        const tarjeta = within(screen.getByRole('list', { name: 'Todos los territorios' })).getAllByRole('listitem').find(li => li.textContent.includes('Girón'));
-        fireEvent.click(within(tarjeta).getByRole('button', { name: 'Ver personas de Girón' }));
-        await screen.findByRole('button', { name: 'Ana Pérez' });
-        const caja = within(filaDe('Ana Pérez')).getByRole('checkbox').closest('label');
-        expect(caja.className).toMatch(/\bw-11\b/);
-        expect(caja.className).toMatch(/\bh-11\b/);
+        fireEvent.click(enLista('Girón'));
+        const caja = document.getElementById(`personas-${IDS.giron}`);
+        expect(await within(caja).findByRole('alert')).toHaveTextContent('No pudimos cargar las personas.');
+        falla = false;
+        fireEvent.click(within(caja).getByRole('button', { name: 'Reintentar' }));
+        expect(await screen.findByRole('button', { name: 'Ana Pérez' })).toBeInTheDocument();
     });
 });
 

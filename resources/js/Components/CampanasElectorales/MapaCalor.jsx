@@ -47,8 +47,6 @@ function textoValor(t, medida) {
         else if (medida !== 'densidad') texto += ' (sin meta)';
     } else if (p.clase === 'votaron') {
         texto = `${porcentaje1(t.referencia?.comparativo.pctVotaron)} de los que votaron`;
-    } else if (medida === 'indice') {
-        texto = `Índice ${numero(t.indice)} de 100`;
     } else {
         const m = t[medida];
         texto = `${numero(m.registrados)} de ${cuantos(m.meta, medida)} (${porcentaje(m.pct)})`;
@@ -166,7 +164,7 @@ export default function MapaCalor({ tablero, medida, onMedida, municipioComunas 
         const pintura = pinturaDe(t, medida);
         if (pintura.clase === 'fuera') return { fillColor: '#ffffff', fillOpacity: 1, color: '#9ca3af', weight: 1, dashArray: '3 4' };
         const borde = BORDES[pintura.borde] ?? { color: '#ffffff', weight: 1.5 };
-        // The territory open in the panel stands out with a thick dark outline.
+        // The chosen territory stands out with a thick dark outline.
         const elegido = id === elegidoId ? { color: '#111827', weight: 3, dashArray: undefined } : {};
         return { fillColor: colorDe(pintura), fillOpacity: 1, ...borde, ...elegido };
     }, [porId, medida, elegidoId]);
@@ -218,7 +216,7 @@ export default function MapaCalor({ tablero, medida, onMedida, municipioComunas 
             <div className="mt-3 space-y-3">
                 <div
                     className="tablero-mapa relative h-[300px] sm:h-[380px] lg:h-[420px] rounded-md border border-line bg-white overflow-hidden"
-                    aria-label="Mapa del avance por territorio. La tabla de abajo tiene los mismos datos."
+                    aria-label="Mapa del avance por territorio. Los mismos territorios están en la lista de territorios."
                     role="region"
                     aria-busy={estado.cargando || undefined}
                 >
@@ -248,7 +246,7 @@ export default function MapaCalor({ tablero, medida, onMedida, municipioComunas 
                 </div>
                 <div className="space-y-2">
                     {estado.data && <Leyenda secciones={leyenda} fuera={fuera} />}
-                    <p className="text-[13px] text-ink-soft"><span className="lg:hidden">Toca un territorio para ver sus datos debajo del mapa.</span><span className="hidden lg:inline">Toca un territorio para ver sus datos al lado del mapa.</span></p>
+                    <p className="text-[13px] text-ink-soft">Toca un territorio para ver sus datos arriba del mapa y sus personas en la lista.</p>
                 </div>
             </div>
 

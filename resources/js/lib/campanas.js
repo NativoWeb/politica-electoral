@@ -565,11 +565,11 @@ export async function importarMetas(id, archivo) {
 
 /* ── Tablero (fase 5): GET /{id}/tablero, /tablero/territorio/{unitId}, /tablero/exportar.{xlsx,pdf} ── */
 
+// What the map can be coloured by (the index stays on the campaign's card, never on the map). Density is not a choice:
+// it only paints the territories without a goal (or without «votaron»).
 export const MEDIDAS = [
-    { clave: 'indice', etiqueta: 'Índice' },
     { clave: 'votantes', etiqueta: 'Votantes' },
     { clave: 'lideres', etiqueta: 'Líderes' },
-    { clave: 'densidad', etiqueta: 'Densidad' },
     { clave: 'votaron', etiqueta: '% de los que votaron' },
 ];
 // «% de los que votaron» only when the campaign has a principal reference (R3).
@@ -592,7 +592,7 @@ export const SEMANAS_POR_DEFECTO = 26;
 export const TEXTO_FORMULA = 'El índice va de 0 a 100: el 60 % sale del avance en votantes registrados y el 40 % del avance en líderes. Pasar la meta no suma más.';
 export const TEXTO_RANKING = 'Las metas muy pequeñas no entran al ranking.';
 export const TEXTO_UN_TERRITORIO = 'Esta campaña es de un solo territorio: mira el avance arriba.';
-export const TEXTO_ERROR_MAPA = 'No pudimos cargar el mapa. La tabla de abajo tiene los mismos datos.';
+export const TEXTO_ERROR_MAPA = 'No pudimos cargar el mapa. Elige un territorio en la lista para ver sus datos.';
 export const TEXTO_SIN_METAS = 'Esta campaña aún no tiene metas. Escríbelas en la campaña para ver el avance.';
 export const TEXTO_POCOS = 'Muy pocos registros para ver la evolución';
 export const TEXTO_VIGENTES = 'Cuenta las confirmaciones vigentes: si alguien deja de estar confirmado, sale de su semana.';
@@ -640,8 +640,7 @@ const AVISOS_POR_DEFECTO = {
 
 const ETIQUETAS_TRAMO = ['0 a 24 %', '25 a 49 %', '50 a 74 %', '75 a 99 %', 'Meta cumplida'];
 export const CORTES_VOTARON = [5, 10, 15, 20];
-const ETIQUETAS_TRAMO_INDICE = ['0 a 24', '25 a 49', '50 a 74', '75 a 99', 'Meta cumplida'];
-export const etiquetaTramo = (tramo, medida) => (medida === 'indice' ? ETIQUETAS_TRAMO_INDICE : ETIQUETAS_TRAMO)[tramo] ?? '';
+export const etiquetaTramo = (tramo) => ETIQUETAS_TRAMO[tramo] ?? '';
 
 // 0–100 (or more) → 0..4; null stays null.
 export function tramoDe(valor) {
@@ -923,9 +922,9 @@ export function leyendaDe(dibujados, medida, { capa = 'municipios', densidad = n
     });
     const rangos = Object.fromEntries((densidad?.[capa] ?? []).map(r => [r.tramo, r]));
     const secciones = [];
-    if (['indice', 'votantes', 'lideres'].includes(medida)) {
-        const titulo = medida === 'indice' ? 'Índice (de 0 a 100)' : `${MEDIDAS.find(m => m.clave === medida).etiqueta}: % de la meta`;
-        secciones.push({ clave: 'tramo', titulo, entradas: cuenta.tramo.map((n, tramo) => ({ clave: `t${tramo}`, etiqueta: etiquetaTramo(tramo, medida), clase: 'tramo', tramo, cuantos: n })) });
+    if (['votantes', 'lideres'].includes(medida)) {
+        const titulo = `${MEDIDAS.find(m => m.clave === medida).etiqueta}: % de la meta`;
+        secciones.push({ clave: 'tramo', titulo, entradas: cuenta.tramo.map((n, tramo) => ({ clave: `t${tramo}`, etiqueta: etiquetaTramo(tramo), clase: 'tramo', tramo, cuantos: n })) });
     }
     if (medida === 'votaron') {
         const etiquetas = etiquetasVotaron(cortesVotaron);
@@ -953,19 +952,24 @@ export function textoEstado(t) {
     return 'Con meta';
 }
 
+// «Bucaramanga · Comuna 3 - San Francisco»: a comuna says its municipio first.
+export function tituloTerritorio(t, porId = {}) {
+    if (!t) return '';
+    const padre = t.padreId ? porId[t.padreId] : null;
+    return padre ? `${padre.nombre} · ${t.nombre}` : t.nombre;
+}
+
 export const ORDENES = [
     { clave: 'falta', etiqueta: 'Lo que falta' },
-    { clave: 'indice', etiqueta: 'Índice' },
     { clave: 'nombre', etiqueta: 'Nombre' },
 ];
 
 const porNombre = (a, b) => a.nombre.localeCompare(b.nombre, 'es');
 
-// Lo que falta: most missing voters first, then leaders (no goal at the end); Índice: highest first.
+// Lo que falta: most missing voters first, then leaders (no goal at the end).
 export function ordenarTerritorios(lista, orden) {
     const copia = [...lista];
     if (orden === 'nombre') return copia.sort(porNombre);
-    if (orden === 'indice') return copia.sort((a, b) => ((b.indice ?? -1) - (a.indice ?? -1)) || porNombre(a, b));
     return copia.sort((a, b) => ((b.votantes.falta ?? -1) - (a.votantes.falta ?? -1))
         || ((b.lideres.falta ?? -1) - (a.lideres.falta ?? -1)) || porNombre(a, b));
 }
@@ -1030,6 +1034,11 @@ export function normalizarPersona(r = {}) {
         barrio: texto(r.barrio),
         puesto: texto(r.puesto_votacion),
         esLider: !!r.es_lider,
+        municipio: texto(r.municipio),
+        tipo: texto(r.tipo),
+        cargo: texto(r.cargo),
+        partido: texto(r.partido),
+        destacado: !!r.destacado,
         confirmado: !!r.confirmado,
         descripcion: texto(r.descripcion),
         confirmadoPor: texto(r.confirmado_por_nombre),

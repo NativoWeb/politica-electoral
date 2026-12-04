@@ -122,15 +122,21 @@ class ConfirmacionesCampana
         $total = (clone $q)->count();
         // A page past the end (an old URL, or fewer people after a filter) shows the last one.
         $page = min(max(1, (int) ($f['page'] ?? 1)), max(1, (int) ceil($total / self::POR_PAGINA)));
+        // The columns of the Mapa Político table: municipio (the ficha's text, else its unit), tipo, cargo, partido and
+        // the star. Who reaches this list already has view.votantes; an event attendee reads as a lider without
+        // view.eventos, as in the Mapa Político.
         $rows = $q->leftJoin('users as u', 'u.id', '=', 'ec.confirmado_por')
+            ->leftJoin('geographic_units as gu', 'gu.id', '=', 'l.geographic_unit_id')
             ->orderBy('l.nombre')->orderBy('l.id')
             ->offset(($page - 1) * self::POR_PAGINA)->limit(self::POR_PAGINA)
             ->selectRaw("l.id, l.nombre, l.cedula, l.telefono, l.barrio, l.puesto_votacion, l.geographic_unit_id, l.comuna_id, {$esLider} AS es_lider", $bindings)
+            ->addSelect(['l.tipo', 'l.cargo', 'l.partido', 'l.destacado', 'l.municipio', 'gu.canonical_name as unidad_nombre'])
             ->addSelect(['ec.confirmado', 'ec.descripcion', 'ec.confirmado_at', 'ec.version', 'u.name as confirmado_por_nombre'])
             ->get();
+        $veEventos = MapaPoliticoController::seesEventos();
 
         return [
-            'data' => $rows->map(fn ($r) => self::persona($r))->all(),
+            'data' => $rows->map(fn ($r) => self::persona($r, $veEventos))->all(),
             'meta' => ['total' => $total, 'page' => $page, 'per_page' => self::POR_PAGINA],
         ];
     }
@@ -335,13 +341,17 @@ class ConfirmacionesCampana
         }
     }
 
-    private static function persona(object $r): array
+    private static function persona(object $r, bool $veEventos): array
     {
         $confirmado = (bool) ($r->confirmado ?? false);
+        $municipio = trim((string) ($r->municipio ?? ''));
 
         return [
             'id' => $r->id, 'nombre' => $r->nombre, 'cedula' => $r->cedula, 'celular' => $r->telefono, 'barrio' => $r->barrio,
             'puesto_votacion' => $r->puesto_votacion, 'es_lider' => (bool) $r->es_lider,
+            'municipio' => $municipio !== '' ? $municipio : $r->unidad_nombre,
+            'tipo' => MapaPoliticoController::liderTipoLabel($r->tipo, $veEventos),
+            'cargo' => $r->cargo, 'partido' => $r->partido, 'destacado' => (bool) $r->destacado,
             'confirmado' => $confirmado, 'descripcion' => $r->descripcion,
             'confirmado_por_nombre' => $confirmado ? $r->confirmado_por_nombre : null,
             'confirmado_at' => $confirmado ? self::iso($r->confirmado_at) : null,

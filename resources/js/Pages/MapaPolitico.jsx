@@ -4,7 +4,7 @@ import { useState, useMemo, useEffect, useCallback } from 'react';
 import { downloadMunicipio, downloadProvincia, isDownloaded, getAllOfflineData } from '@/lib/offlineDb';
 import { fmt, partyLogo, partyColor, partyKey } from '@/lib/electoral';
 import { apiFetch } from '@/lib/api';
-import { CARGOS_DISPONIBLES, AREA_METROPOLITANA, ASISTENTES_EVENTO_LABEL, VOTANTES_LABEL, coversAllTipos, tipoOptionsFor, inAreaMetropolitana, municipioLabel } from '@/lib/mapaPoliticoConstants';
+import { CARGOS_DISPONIBLES, AREA_METROPOLITANA, ASISTENTES_EVENTO_LABEL, TIPO_COLORS, VOTANTES_LABEL, coversAllTipos, tipoOptionsFor, inAreaMetropolitana, municipioLabel } from '@/lib/mapaPoliticoConstants';
 import { cedulaMatches, searchedCedula } from '@/lib/cedulaSearch';
 import { appendNew, mergeSectionRows, nextOffset, remainingInSection, sectionQuery } from '@/lib/mapaPoliticoPaging';
 import SectionLoadMore from '@/Components/SectionLoadMore';
@@ -14,19 +14,6 @@ import CrearLiderModal from '@/Components/CrearLiderModal';
 import SearchableDropdown from '@/Components/SearchableDropdown';
 import CampaignChip from '@/Components/CampaignChip';
 import { useCampaign, useCreateBlocked } from '@/lib/campaign';
-
-const TIPO_COLORS = {
-    'Alcaldía': 'bg-blue-100 text-blue-700',
-    'Concejo': 'bg-purple-100 text-purple-700',
-    'Líderes': 'bg-amber-100 text-amber-700',
-    'Nuevos Líderes': 'bg-green-100 text-green-700',
-    [VOTANTES_LABEL]: 'bg-sky-100 text-sky-800',
-    'Directorio Municipal': 'bg-rose-100 text-rose-700',
-    'Senado': 'bg-indigo-100 text-indigo-700',
-    'Cámara': 'bg-cyan-100 text-cyan-700',
-    'Asamblea': 'bg-teal-100 text-teal-700',
-    [ASISTENTES_EVENTO_LABEL]: 'bg-orange-100 text-orange-800',
-};
 
 const TIPO_ICONS = {
     'Alcaldía': (

@@ -5,6 +5,20 @@ export const ASISTENTES_EVENTO_LABEL = 'Asistentes a eventos';
 export const VOTANTES = 'votantes';
 export const VOTANTES_LABEL = 'Votantes';
 
+// The colour of each tipo chip in the Mapa Político table (also the people of a campaign's board).
+export const TIPO_COLORS = {
+    'Alcaldía': 'bg-blue-100 text-blue-700',
+    'Concejo': 'bg-purple-100 text-purple-700',
+    'Líderes': 'bg-amber-100 text-amber-700',
+    'Nuevos Líderes': 'bg-green-100 text-green-700',
+    [VOTANTES_LABEL]: 'bg-sky-100 text-sky-800',
+    'Directorio Municipal': 'bg-rose-100 text-rose-700',
+    'Senado': 'bg-indigo-100 text-indigo-700',
+    'Cámara': 'bg-cyan-100 text-cyan-700',
+    'Asamblea': 'bg-teal-100 text-teal-700',
+    [ASISTENTES_EVENTO_LABEL]: 'bg-orange-100 text-orange-800',
+};
+
 export const TIPO_OPTIONS = [
     { value: 'todos', label: 'Todos' },
     { value: 'alcaldia', label: 'Alcaldía' },

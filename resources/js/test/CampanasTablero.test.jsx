@@ -23,7 +23,7 @@ vi.mock('react-leaflet', () => ({
                 onEachFeature(f, capa);
                 const s = style(f);
                 return (
-                    <button key={f.id} type="button" data-testid={`poligono-${f.id}`} data-fill={s.fillColor} data-dash={s.dashArray ?? ''} data-tip-html={capa.tipHtml} title={capa.tip} onClick={() => manejadores.click?.()}>
+                    <button key={f.id} type="button" data-testid={`poligono-${f.id}`} data-fill={s.fillColor} data-dash={s.dashArray ?? ''} data-weight={s.weight} data-tip-html={capa.tipHtml} title={capa.tip} onClick={() => manejadores.click?.()}>
                         {f.properties.nombre}
                     </button>
                 );
@@ -41,16 +41,14 @@ vi.mock('recharts', () => {
     };
 });
 
-import { celdaEventos } from '@/Components/CampanasElectorales/TablaTerritorios';
 import Tablero from '@/Pages/CampanasElectorales/Tablero';
 import Lista from '@/Pages/CampanasElectorales/Lista';
 import Detalle from '@/Pages/CampanasElectorales/Detalle';
 import { limpiarCacheMapa } from '@/Components/CampanasElectorales/MapaCalor';
 import {
-    BORDES, COLORES_DENSIDAD, COLORES_TRAMO, COLORES_VOTARON, fechaCorta, leyendaDe, normalizarTablero, ordenarTerritorios, pinturaDe, porcentaje1, textoFueraDeMeta, fichasDe,
-    textoSemana, tramoDe,
+    BORDES, COLORES_DENSIDAD, COLORES_TRAMO, COLORES_VOTARON, MEDIDAS, ORDENES, fechaCorta, leyendaDe, normalizarTablero, ordenarTerritorios, pinturaDe, porcentaje1,
+    textoFueraDeMeta, fichasDe, textoSemana, tituloTerritorio, tramoDe,
 } from '@/lib/campanas';
-import { textoEventosTerritorio } from '@/lib/useEventosCampana';
 import {
     BGA, C01, GEO_COMUNAS_BGA, GEO_MUNICIPIOS, GIRON, IDS, LEBRIJA, PIEDE as PIEDE_BASE, campanaRaw, detalleTerritorio, tableroConReferencia, tableroData,
 } from './tableroFixtures';
@@ -103,10 +101,16 @@ afterEach(() => {
     vi.restoreAllMocks();
 });
 
-const dibujar = async () => {
-    render(<Tablero {...tableroData()} />);
+const dibujar = async (data = tableroData()) => {
+    render(<Tablero {...data} />);
     await screen.findByTestId(`poligono-${IDS.giron}`);
 };
+const resumen = () => document.querySelector('[data-resumen]');
+const tarjeta = (nombre) => within(resumen()).getByRole('region', { name: nombre });
+const lista = (nombre = 'Territorios') => screen.getByRole('list', { name: nombre });
+const enLista = (nombre, l = 'Territorios') => within(lista(l)).getByRole('button', { name: nombre });
+const nombresLista = (l = 'Territorios') => within(lista(l)).getAllByRole('listitem').map(li => li.querySelector('button').textContent);
+const tituloResumen = () => within(resumen()).getByRole('heading', { level: 2 }).textContent;
 
 /* ── lib ── */
 
@@ -160,7 +164,15 @@ describe('normalizarTablero (the contract in one place)', () => {
     it('«Lo que falta» puts the most missing voters first and the ones without a goal last', () => {
         const t = normalizarTablero(tableroData());
         expect(ordenarTerritorios([t.porId[IDS.bga], t.porId[IDS.lebrija], t.porId[IDS.giron]], 'falta').map(x => x.nombre)).toEqual(['Girón', 'Lebrija', 'Bucaramanga']);
-        expect(ordenarTerritorios([t.porId[IDS.giron], t.porId[IDS.lebrija]], 'indice').map(x => x.nombre)).toEqual(['Lebrija', 'Girón']);
+        expect(ordenarTerritorios([t.porId[IDS.lebrija], t.porId[IDS.giron]], 'nombre').map(x => x.nombre)).toEqual(['Girón', 'Lebrija']);
+        expect(ORDENES.map(o => o.clave)).toEqual(['falta', 'nombre']);
+    });
+
+    it('the map is coloured by votantes, líderes or «% de los que votaron», never by the index; a comuna titles with its municipio', () => {
+        expect(MEDIDAS.map(m => m.clave)).toEqual(['votantes', 'lideres', 'votaron']);
+        const t = normalizarTablero(tableroData());
+        expect(tituloTerritorio(t.porId[IDS.c01], t.porId)).toBe('Bucaramanga · Comuna 1 - Norte');
+        expect(tituloTerritorio(t.porId[IDS.giron], t.porId)).toBe('Girón');
     });
 
     it('a week reads «Semana del 16 nov: 812 fichas nuevas»; a hidden count reads «menos de 5»', () => {
@@ -174,19 +186,24 @@ describe('normalizarTablero (the contract in one place)', () => {
 /* ── The screen ── */
 
 describe('Tablero de la campaña', () => {
-    it('the three cards show the totals: N de M, %, what is missing, and the index', () => {
+    it('without a choice the cards show the campaign total: N de M, %, what is missing, confirmados, the index and the states', () => {
         render(<Tablero {...tableroData()} />);
-        const votantes = screen.getByRole('region', { name: 'Votantes registrados' });
+        expect(tituloResumen()).toBe('Total de la campaña');
+        expect(within(resumen()).queryByRole('button', { name: 'Ver todo' })).toBeNull();
+        const votantes = tarjeta('Votantes registrados');
         expect(votantes).toHaveTextContent('270 de 300');
         expect(votantes).toHaveTextContent('90 %');
         expect(votantes).toHaveTextContent('Faltan 30 votantes');
         expect(votantes).toHaveTextContent('En total hay 375, contando los territorios sin meta.');
-        const lideres = screen.getByRole('region', { name: 'Líderes' });
+        const lideres = tarjeta('Líderes');
         expect(lideres).toHaveTextContent('5 de 14');
         expect(lideres).toHaveTextContent('36 %');
         expect(lideres).toHaveTextContent('Faltan 9 líderes');
-        expect(screen.getByRole('region', { name: 'Índice de avance' })).toHaveTextContent('68 de 100');
+        expect(tarjeta('Índice de avance')).toHaveTextContent('68 de 100');
+        expect(tarjeta('Estado')).toHaveTextContent('2 con meta3 sin meta');
         expect(screen.getByRole('status')).toHaveTextContent('Actualizado 10:05');
+        // The old table of every territory is gone: the list beside the map has the names only.
+        expect(screen.queryByRole('table', { name: 'Todos los territorios' })).toBeNull();
     });
 
     it('shows every warning the server sends, with its text', () => {
@@ -196,32 +213,40 @@ describe('Tablero de la campaña', () => {
         expect(avisos[1]).toHaveTextContent('el índice llega como máximo a 60');
     });
 
-    it('a territory name with markup stays plain text in the map tooltip', async () => {
+    it('a territory name with markup stays plain text in the map tooltip and in the list', async () => {
         const malicioso = '<img src=x onerror=alert(1)>';
         const data = tableroData();
         data.territorios = data.territorios.map(t => (t.id === IDS.giron ? { ...t, nombre: malicioso } : t));
         render(<Tablero {...data} />);
         const poligono = await screen.findByTestId(`poligono-${IDS.giron}`);
-        expect(poligono).toHaveAttribute('title', `${malicioso}: Índice 50 de 100`);
+        expect(poligono).toHaveAttribute('title', `${malicioso}: 50 de 100 votantes (50 %)`);
         expect(poligono.dataset.tipHtml).toContain('&lt;img');
         expect(poligono.dataset.tipHtml).not.toContain('<img');
+        expect(enLista(malicioso)).toBeInTheDocument();
+        expect(document.querySelector('img[src="x"]')).toBeNull();
     });
 
-    it('paints every territory (never gray): the goal in blue, without a goal by density in violet with a dotted border; the legend counts what is drawn', async () => {
+    it('the map is painted by votantes by default (never the index): goal in blue, without a goal by density with a dotted border; the legend counts what is drawn', async () => {
         await dibujar();
+        const chips = within(screen.getByRole('group', { name: 'Colorear por:' })).getAllByRole('button').map(b => b.textContent);
+        expect(chips).toEqual(['Votantes', 'Líderes']);
+        expect(screen.getByRole('button', { name: 'Votantes' })).toHaveAttribute('aria-pressed', 'true');
         expect(screen.getByTestId(`poligono-${IDS.giron}`)).toHaveAttribute('data-fill', COLORES_TRAMO[2]);
+        expect(screen.getByTestId(`poligono-${IDS.lebrija}`)).toHaveAttribute('data-fill', COLORES_TRAMO[4]);
         expect(screen.getByTestId(`poligono-${IDS.bga}`)).toHaveAttribute('data-fill', COLORES_DENSIDAD[3]);
         expect(screen.getByTestId(`poligono-${IDS.bga}`)).toHaveAttribute('data-dash', BORDES.sin_dato.dashArray);
         expect(screen.getByTestId(`poligono-${IDS.piede}`)).toHaveAttribute('data-fill', COLORES_DENSIDAD[1]);
         expect(screen.getByTestId(`poligono-${IDS.flori}`)).toHaveAttribute('data-fill', '#ffffff');
         expect(screen.getByTestId(`poligono-${IDS.flori}`).dataset.dash).not.toBe('');
-        expect(screen.getByTestId(`poligono-${IDS.giron}`)).toHaveAttribute('title', 'Girón: Índice 50 de 100');
+        expect(screen.getByTestId(`poligono-${IDS.giron}`)).toHaveAttribute('title', 'Girón: 50 de 100 votantes (50 %)');
         expect(screen.getByTestId(`poligono-${IDS.bga}`)).toHaveAttribute('title', 'Bucaramanga: 100 fichas (sin meta)');
         expect(document.body.innerHTML).not.toContain('#e5e7eb');
 
         const leyenda = screen.getByRole('list', { name: 'Leyenda del mapa' });
         const cuenta = (clave) => Number(leyenda.querySelector(`[data-leyenda="${clave}"] [aria-label]`)?.textContent ?? 0);
-        expect(cuenta('t2')).toBe(2);
+        expect(leyenda).toHaveTextContent('Votantes: % de la meta');
+        expect(leyenda.querySelector('[data-leyenda="t4"]')).toHaveTextContent('Meta cumplida1');
+        expect(cuenta('t2')).toBe(1);
         expect(cuenta('d1') + cuenta('d3')).toBe(2);
         expect(leyenda).toHaveTextContent('Sin meta: color por cantidad de fichas');
         expect(leyenda.querySelector('[data-leyenda="d3"]')).toHaveTextContent('100 fichas');
@@ -230,14 +255,14 @@ describe('Tablero de la campaña', () => {
         const enCampana = ['t0', 't1', 't2', 't3', 't4', 'd0', 'd1', 'd2', 'd3', 'd4'].reduce((s, c) => s + cuenta(c), 0);
         expect(enCampana + cuenta('fuera')).toBe(GEO_MUNICIPIOS.features.length);
 
-        fireEvent.click(screen.getByRole('button', { name: 'Votantes' }));
-        expect(screen.getByTestId(`poligono-${IDS.lebrija}`)).toHaveAttribute('data-fill', COLORES_TRAMO[4]);
-        expect(leyenda.querySelector('[data-leyenda="t4"]')).toHaveTextContent('Meta cumplida1');
-
-        fireEvent.click(screen.getByRole('button', { name: 'Densidad' }));
-        expect(screen.getByTestId(`poligono-${IDS.lebrija}`)).toHaveAttribute('data-fill', COLORES_DENSIDAD[4]);
-        expect(screen.getByTestId(`poligono-${IDS.giron}`)).toHaveAttribute('data-fill', COLORES_DENSIDAD[2]);
-        expect(screen.getByTestId(`poligono-${IDS.lebrija}`)).toHaveAttribute('title', 'Lebrija: 220 fichas');
+        fireEvent.click(screen.getByRole('button', { name: 'Líderes' }));
+        expect(screen.getByTestId(`poligono-${IDS.lebrija}`)).toHaveAttribute('data-fill', COLORES_TRAMO[0]);
+        expect(screen.getByTestId(`poligono-${IDS.lebrija}`)).toHaveAttribute('title', 'Lebrija: 0 de 4 líderes (0 %)');
+        expect(leyenda).toHaveTextContent('Líderes: % de la meta');
+        const mapa = screen.getByRole('heading', { name: 'Mapa del avance' }).closest('section');
+        expect(mapa).not.toHaveTextContent('Índice');
+        expect(screen.queryByRole('button', { name: 'Índice' })).toBeNull();
+        expect(screen.queryByRole('button', { name: 'Densidad' })).toBeNull();
         expect(screen.queryByRole('button', { name: '% de los que votaron' })).toBeNull();
     });
 
@@ -247,7 +272,7 @@ describe('Tablero de la campaña', () => {
         expect(screen.getByText(/DANE, Marco Geoestadístico Nacional/)).toBeInTheDocument();
     });
 
-    it('«Ver comunas de Bucaramanga» colours its comunas with a dashed border (few fichas with comuna) and the table follows', async () => {
+    it('«Ver comunas de Bucaramanga» colours its comunas and the list follows with «Todo Bucaramanga» first', async () => {
         await dibujar();
         fireEvent.click(screen.getByRole('button', { name: 'Ver comunas de Bucaramanga' }));
         const c01 = await screen.findByTestId(`poligono-${IDS.c01}`);
@@ -259,71 +284,84 @@ describe('Tablero de la campaña', () => {
         const leyenda = screen.getByRole('list', { name: 'Leyenda del mapa' });
         expect(leyenda.querySelector('[data-leyenda="borde_cobertura"]')).toHaveTextContent('2');
         expect(leyenda.querySelector('[data-leyenda="d2"]')).toHaveTextContent('10 fichas');
-        expect(screen.getByRole('heading', { name: /Comunas de Bucaramanga \(2\)/ })).toBeInTheDocument();
+        expect(screen.getByRole('heading', { name: 'Comunas de Bucaramanga (2)' })).toBeInTheDocument();
+        expect(nombresLista('Comunas de Bucaramanga')).toEqual(['Todo BucaramangaTambién las fichas sin comuna', 'Comuna 1 - Norte', 'Comuna 2 - Nororiental']);
         expect(screen.getByText(/Área Metropolitana de Bucaramanga/)).toBeInTheDocument();
 
+        fireEvent.click(enLista('Comuna 1 - Norte', 'Comunas de Bucaramanga'));
+        expect(tituloResumen()).toBe('Bucaramanga · Comuna 1 - Norte');
+        // Back to the municipios: a chosen comuna is no longer on screen, so the cards go back to the total.
         fireEvent.click(screen.getAllByRole('button', { name: '← Volver a los municipios' })[0]);
         await screen.findByTestId(`poligono-${IDS.giron}`);
+        expect(tituloResumen()).toBe('Total de la campaña');
         expect(llamadas('municipios.geojson')).toHaveLength(1);
     });
 
-    it('the same panel fills from the map, the ranking and the table, beside the map and without a dialog', async () => {
+    it('the map, the ranking and the list choose the same territory: the cards show its columns, the map outlines it, no dialog and no extra request', async () => {
         await dibujar();
-        expect(screen.getByText(/Toca una comuna o un municipio en el mapa/)).toBeInTheDocument();
-        const abrirYLeer = async (accion) => {
+        const elegirYLeer = (accion) => {
             accion();
-            const d = await screen.findByRole('region', { name: 'Girón' });
-            await within(d).findByRole('table');
-            const texto = d.textContent;
+            expect(tituloResumen()).toBe('Girón');
             expect(screen.queryByRole('dialog')).toBeNull();
-            fireEvent.click(within(d).getByRole('button', { name: 'Cerrar el detalle' }));
-            await waitFor(() => expect(screen.queryByRole('region', { name: 'Girón' })).toBeNull());
+            expect(screen.getByTestId(`poligono-${IDS.giron}`)).toHaveAttribute('data-weight', '3');
+            expect(enLista('Girón')).toHaveAttribute('aria-current', 'true');
+            const texto = resumen().textContent;
+            fireEvent.click(within(resumen()).getByRole('button', { name: 'Ver todo' }));
+            expect(tituloResumen()).toBe('Total de la campaña');
+            expect(enLista('Girón')).not.toHaveAttribute('aria-current');
             return texto;
         };
-        const desdeMapa = await abrirYLeer(() => fireEvent.click(screen.getByTestId(`poligono-${IDS.giron}`)));
+        const desdeMapa = elegirYLeer(() => fireEvent.click(screen.getByTestId(`poligono-${IDS.giron}`)));
         const ranking = screen.getByRole('region', { name: /Cómo va cada territorio/ });
-        const desdeRanking = await abrirYLeer(() => fireEvent.click(within(ranking).getByRole('button', { name: /Girón/ })));
-        const tabla = screen.getByRole('table', { name: 'Todos los territorios' });
-        const desdeTabla = await abrirYLeer(() => fireEvent.click(within(tabla).getByRole('button', { name: 'Girón' })));
+        const desdeRanking = elegirYLeer(() => fireEvent.click(within(ranking).getByRole('button', { name: /Girón/ })));
+        const desdeLista = elegirYLeer(() => fireEvent.click(enLista('Girón')));
         expect(desdeMapa).toBe(desdeRanking);
-        expect(desdeRanking).toBe(desdeTabla);
+        expect(desdeRanking).toBe(desdeLista);
         expect(desdeMapa).toContain('50 de 100');
         expect(desdeMapa).toContain('Faltan 50 votantes');
-        expect(llamadas(`/tablero/territorio/${IDS.giron}`)).toHaveLength(3);
+        expect(desdeMapa).toContain('5 de 10');
+        expect(desdeMapa).toContain('Faltan 5 líderes');
+        expect(desdeMapa).toContain('Con meta');
+        // The campaign's index stays on the total: never on a territory.
+        fireEvent.click(enLista('Girón'));
+        expect(within(resumen()).queryByRole('region', { name: 'Índice de avance' })).toBeNull();
+        expect(resumen()).not.toHaveTextContent('Índice');
+        expect(llamadas('/tablero/territorio/')).toHaveLength(0);
     });
 
-    it('the detail of a comuna says its reason, hides 1–4 por puesto and has too few fichas for weeks', async () => {
+    it('a comuna in the cards says its municipio, its reason, «Pocas fichas con comuna» and hides 1–4 por puesto', async () => {
         await dibujar();
         fireEvent.click(screen.getByRole('button', { name: 'Ver comunas de Bucaramanga' }));
         fireEvent.click(await screen.findByTestId(`poligono-${IDS.c01}`));
-        const d = await screen.findByRole('region', { name: 'Comuna 1 - Norte' });
-        expect(d).toHaveTextContent('Solo 50 de 100 fichas de Bucaramanga (50 %) tienen comuna');
-        expect(d).toHaveTextContent('Incluye menos de 5 por puesto de votación.');
-        expect(await within(d).findByText('Muy pocos registros para ver la evolución')).toBeInTheDocument();
-        expect(d).toHaveTextContent('Estado: Pocas fichas con comuna');
-        expect(d).toHaveTextContent('40 fichas en este territorio');
-        // Tapping another comuna replaces the panel.
+        expect(tituloResumen()).toBe('Bucaramanga · Comuna 1 - Norte');
+        expect(tarjeta('Estado')).toHaveTextContent('Pocas fichas con comuna');
+        expect(tarjeta('Estado')).toHaveTextContent('Solo 50 de 100 fichas de Bucaramanga (50 %) tienen comuna');
+        expect(resumen()).toHaveTextContent('Incluye menos de 5 por puesto de votación.');
+        expect(tarjeta('Votantes registrados')).toHaveTextContent('40 de 100');
+        expect(tarjeta('Líderes')).toHaveTextContent('Sin meta');
+        // Tapping another comuna replaces the figures.
         fireEvent.click(screen.getByTestId(`poligono-${IDS.c02}`));
-        expect(await screen.findByRole('region', { name: 'Comuna 2 - Nororiental' })).toBeInTheDocument();
-        expect(screen.queryByRole('region', { name: 'Comuna 1 - Norte' })).toBeNull();
+        expect(tituloResumen()).toBe('Bucaramanga · Comuna 2 - Nororiental');
+        expect(tarjeta('Estado')).toHaveTextContent('Sin meta');
     });
 
-    it('from a municipio with comunas the detail offers «Ver comunas»', async () => {
-        await dibujar();
-        fireEvent.click(screen.getByTestId(`poligono-${IDS.bga}`));
-        const d = await screen.findByRole('region', { name: 'Bucaramanga' });
-        fireEvent.click(within(d).getByRole('button', { name: 'Ver comunas' }));
+    it('a comuna chosen from the URL in a departmental board opens the comunas of its municipio', async () => {
+        window.history.replaceState(null, '', `/campanas-electorales/${IDS.campana}/tablero?sel=${IDS.c01}`);
+        render(<Tablero {...tableroData()} />);
         expect(await screen.findByTestId(`poligono-${IDS.c01}`)).toBeInTheDocument();
-        expect(screen.queryByRole('region', { name: 'Bucaramanga' })).toBeNull();
+        expect(enLista('Comuna 1 - Norte', 'Comunas de Bucaramanga')).toHaveAttribute('aria-current', 'true');
+        expect(tituloResumen()).toBe('Bucaramanga · Comuna 1 - Norte');
     });
 
-    it('a GeoJSON error says so, keeps the table, and «Reintentar» draws the map', async () => {
+    it('a GeoJSON error says so, keeps the list, and «Reintentar» draws the map', async () => {
         let falla = true;
         rutas['municipios.geojson'] = () => (falla ? json({ message: 'Server Error' }, 500) : geo(GEO_MUNICIPIOS));
         render(<Tablero {...tableroData()} />);
-        const alerta = await screen.findByText('No pudimos cargar el mapa. La tabla de abajo tiene los mismos datos.');
+        const alerta = await screen.findByText('No pudimos cargar el mapa. Elige un territorio en la lista para ver sus datos.');
         expect(alerta.closest('[role="alert"]')).not.toBeNull();
-        expect(screen.getByRole('table', { name: 'Todos los territorios' })).toBeInTheDocument();
+        expect(lista()).toBeInTheDocument();
+        fireEvent.click(enLista('Lebrija'));
+        expect(tituloResumen()).toBe('Lebrija');
         expect(screen.queryByTestId(`poligono-${IDS.giron}`)).toBeNull();
         falla = false;
         fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
@@ -331,34 +369,41 @@ describe('Tablero de la campaña', () => {
         expect(llamadas('municipios.geojson')).toHaveLength(2);
     });
 
-    it('a campaign of one territory has no map, only the sentence', () => {
-        render(<Tablero {...tableroData({ mapa: { capa: null, con_comunas: [], sin_poligono: [], texto: 'Esta campaña es de un solo territorio: mira el avance arriba.' } })} />);
+    it('a campaign of one territory has no map, only the sentence, and its territory in the list', () => {
+        render(<Tablero {...tableroData({ territorios: [GIRON], mapa: { capa: null, con_comunas: [], sin_poligono: [], texto: 'Esta campaña es de un solo territorio: mira el avance arriba.' } })} />);
         expect(screen.getByText('Esta campaña es de un solo territorio: mira el avance arriba.')).toBeInTheDocument();
         expect(screen.queryByTestId('mapa')).toBeNull();
         expect(llamadas('geojson')).toHaveLength(0);
+        expect(nombresLista()).toEqual(['Girón']);
     });
 
-    it('the table sorts by what is missing, index or name', () => {
+    it('the list sorts by what is missing or by name (no index)', () => {
         render(<Tablero {...tableroData()} />);
-        const tabla = screen.getByRole('table', { name: 'Todos los territorios' });
-        const nombres = () => within(tabla).getAllByRole('rowheader').map(r => r.textContent);
-        expect(nombres()).toEqual(['Girón', 'Lebrija', 'Bogota', 'Bucaramanga', 'Piedecuesta']);
+        expect(nombresLista()).toEqual(['Girón', 'Lebrija', 'Bogota', 'Bucaramanga', 'Piedecuesta']);
         const ordenar = screen.getByRole('group', { name: 'Ordenar:' });
-        fireEvent.click(within(ordenar).getByRole('button', { name: 'Índice' }));
-        expect(nombres().slice(0, 2)).toEqual(['Lebrija', 'Girón']);
+        expect(within(ordenar).getAllByRole('button').map(b => b.textContent)).toEqual(['Lo que falta', 'Nombre']);
         fireEvent.click(within(ordenar).getByRole('button', { name: 'Nombre' }));
-        expect(nombres()).toEqual(['Bogota', 'Bucaramanga', 'Girón', 'Lebrija', 'Piedecuesta']);
+        expect(nombresLista()).toEqual(['Bogota', 'Bucaramanga', 'Girón', 'Lebrija', 'Piedecuesta']);
+        expect(screen.getByRole('heading', { name: 'Territorios (5)' })).toBeInTheDocument();
+        // Five rows need no search box.
+        expect(screen.queryByRole('searchbox', { name: 'Buscar territorio' })).toBeNull();
     });
 
-    it('a long list starts with 20 rows in the chosen order and one tap shows them all', () => {
+    it('a long list is whole and searchable without accents; the chosen territory never hides behind the search', () => {
         const muchos = Array.from({ length: 25 }, (_, i) => ({ ...PIEDE_BASE, id: `m${i}`, nombre: `Municipio ${String(i).padStart(2, '0')}` }));
+        muchos[3] = { ...muchos[3], nombre: 'Málaga' };
         render(<Tablero {...tableroData({ territorios: muchos, ranking: { mejores: [], por_apoyar: [], una_lista: true }, mapa: { capa: null, con_comunas: [], sin_poligono: [] } })} />);
-        const tabla = screen.getByRole('table', { name: 'Todos los territorios' });
-        expect(within(tabla).getAllByRole('rowheader')).toHaveLength(20);
-        expect(screen.getByRole('heading', { name: 'Todos los territorios (25)' })).toBeInTheDocument();
-        fireEvent.click(screen.getByRole('button', { name: 'Ver los 25 territorios' }));
-        expect(within(tabla).getAllByRole('rowheader')).toHaveLength(25);
-        expect(screen.queryByRole('button', { name: /Ver los 25/ })).toBeNull();
+        expect(nombresLista()).toHaveLength(25);
+        expect(screen.getByRole('heading', { name: 'Territorios (25)' })).toBeInTheDocument();
+        fireEvent.click(enLista('Municipio 10'));
+        const buscar = screen.getByRole('searchbox', { name: 'Buscar territorio' });
+        fireEvent.change(buscar, { target: { value: 'malaga' } });
+        expect(nombresLista()).toEqual(['Málaga', 'Municipio 10']);
+        fireEvent.change(buscar, { target: { value: 'zzz' } });
+        expect(nombresLista()).toEqual(['Municipio 10']);
+        fireEvent.click(within(resumen()).getByRole('button', { name: 'Ver todo' }));
+        expect(screen.queryAllByRole('listitem').filter(li => li.closest('[aria-label="Territorios"]'))).toHaveLength(0);
+        expect(screen.getByText('Ningún territorio con ese nombre.')).toBeInTheDocument();
     });
 
     it('the weekly chart counts confirmations in force: weeks as text, «menos de 5» and the pace', () => {
@@ -417,41 +462,36 @@ describe('Tablero de la campaña', () => {
         expect(enlace).not.toHaveAttribute('aria-busy');
     });
 
-    it('«Actualizar» asks again with ?actualizar=1 and replaces the numbers; a 429 is said in words', async () => {
+    it('«Actualizar» asks again with ?actualizar=1 and replaces the numbers, also of the chosen territory; a 429 is said in words', async () => {
         const nuevo = tableroData();
         nuevo.totales.votantes = { ...nuevo.totales.votantes, registrados_con_meta: 280, pct: 0.9333, falta: 20 };
+        nuevo.territorios = nuevo.territorios.map(t => (t.id === IDS.giron ? { ...t, votantes: { ...t.votantes, registrados: 60, pct: 0.6, falta: 40 } } : t));
         rutas['/tablero?actualizar=1'] = () => json({ success: true, data: nuevo });
         render(<Tablero {...tableroData()} />);
         fireEvent.click(screen.getByRole('button', { name: 'Actualizar' }));
-        await waitFor(() => expect(screen.getByRole('region', { name: 'Votantes registrados' })).toHaveTextContent('280 de 300'));
+        await waitFor(() => expect(tarjeta('Votantes registrados')).toHaveTextContent('280 de 300'));
         expect(llamadas('/tablero?actualizar=1')).toHaveLength(1);
+        fireEvent.click(enLista('Girón'));
+        expect(tarjeta('Votantes registrados')).toHaveTextContent('60 de 100');
 
         rutas['/tablero?actualizar=1'] = () => json({ success: false, message: 'Actualizaste el tablero varias veces seguidas. Espera un minuto y vuelve a intentarlo.' }, 429);
         fireEvent.click(screen.getByRole('button', { name: 'Actualizar' }));
         expect(await screen.findByText('Actualizaste el tablero varias veces seguidas. Espera un minuto y vuelve a intentarlo.', { selector: 'p' })).toBeInTheDocument();
-        expect(screen.getByRole('region', { name: 'Votantes registrados' })).toHaveTextContent('280 de 300');
-    });
-
-    it('a territory the server no longer shows (404) says so inside the detail', async () => {
-        rutas[`/tablero/territorio/${IDS.giron}`] = () => json({ success: false }, 404);
-        await dibujar();
-        fireEvent.click(screen.getByTestId(`poligono-${IDS.giron}`));
-        const d = await screen.findByRole('region', { name: 'Girón' });
-        expect(await within(d).findByText('Este territorio ya no está en tu tablero.')).toBeInTheDocument();
-        expect(within(d).getByRole('button', { name: 'Reintentar' })).toBeInTheDocument();
+        expect(tarjeta('Votantes registrados')).toHaveTextContent('60 de 100');
     });
 });
 
 describe('Correcciones del QA (2026-11-25)', () => {
-    it('BUG-01: one is singular: «Falta 1 líder», «1 votante», in the cards, the table and the ranking', () => {
+    it('BUG-01: one is singular: «Falta 1 líder», «1 votante», in the cards and the ranking', () => {
         const uno = { ...GIRON, votantes: { registrados: 99, meta: 100, meta_calculada: false, pct: 0.99, falta: 1 }, lideres: { registrados: 9, meta: 10, meta_calculada: false, pct: 0.9, falta: 1 } };
         const data = tableroData({ territorios: [uno], ranking: { mejores: [IDS.giron], por_apoyar: [], una_lista: true } });
         data.totales.lideres = { registrados: 9, registrados_con_meta: 9, meta: 10, meta_calculada: false, pct: 0.9, falta: 1 };
         render(<Tablero {...data} />);
-        expect(screen.getByRole('region', { name: 'Líderes' })).toHaveTextContent('Falta 1 líder');
-        expect(screen.getByRole('region', { name: 'Líderes' })).not.toHaveTextContent('líderes');
-        const fila = within(screen.getByRole('table', { name: 'Todos los territorios' })).getByRole('rowheader', { name: 'Girón' }).closest('tr');
-        expect(fila).toHaveTextContent('1 votante · 1 líder');
+        expect(tarjeta('Líderes')).toHaveTextContent('Falta 1 líder');
+        expect(tarjeta('Líderes')).not.toHaveTextContent('líderes');
+        fireEvent.click(enLista('Girón'));
+        expect(tarjeta('Votantes registrados')).toHaveTextContent('Falta 1 votante');
+        expect(tarjeta('Líderes')).toHaveTextContent('Falta 1 líder');
         expect(screen.getByRole('region', { name: /Cómo va cada territorio/ })).toHaveTextContent('falta 1 votante');
     });
 
@@ -459,24 +499,18 @@ describe('Correcciones del QA (2026-11-25)', () => {
         const sesion = 'Tu sesión venció. Recarga la página para volver a entrar.';
         rutas['/tablero?actualizar=1'] = () => json({ message: 'CSRF token mismatch.' }, 419);
         rutas['municipios.geojson'] = () => json({ message: 'Unauthenticated.' }, 401);
-        rutas[`/tablero/territorio/${IDS.giron}`] = () => json({ message: 'Unauthenticated.' }, 401);
         render(<Tablero {...tableroData()} />);
         expect(await screen.findByText(sesion, { selector: '[role="alert"] p' })).toBeInTheDocument();
         fireEvent.click(screen.getByRole('button', { name: 'Actualizar' }));
         expect(await screen.findByText(sesion, { selector: 'p[role="alert"]' })).toBeInTheDocument();
-        fireEvent.click(within(screen.getByRole('table', { name: 'Todos los territorios' })).getByRole('button', { name: 'Girón' }));
-        const d = await screen.findByRole('region', { name: 'Girón' });
-        expect(await within(d).findByText(sesion)).toBeInTheDocument();
         expect(document.body).not.toHaveTextContent('tus cambios siguen en pantalla');
     });
 
-    it('a municipio with goals in its comunas says what does not count for its goal, with k', async () => {
+    it('a municipio with goals in its comunas says what does not count for its goal, with k', () => {
         const conMetas = { ...BGA, votantes: { registrados: 100, meta: 160, meta_calculada: false, pct: 0.625, falta: 60 }, estado: 'ok', indice: 63, tramo: { indice: 2, votantes: 2, lideres: null }, sin_comuna: 50, otras_comunas: null };
-        rutas[`/tablero/territorio/${IDS.bga}`] = () => json({ success: true, data: detalleTerritorio(conMetas) });
         render(<Tablero {...tableroData({ territorios: [GIRON, conMetas, C01] })} />);
-        fireEvent.click(within(screen.getByRole('table', { name: 'Todos los territorios' })).getByRole('button', { name: 'Bucaramanga' }));
-        const d = await screen.findByRole('region', { name: 'Bucaramanga' });
-        expect(d).toHaveTextContent('Además hay 50 fichas sin comuna y menos de 5 en comunas sin meta: no cuentan para la meta.');
+        fireEvent.click(enLista('Bucaramanga'));
+        expect(resumen()).toHaveTextContent('Además hay 50 fichas sin comuna y menos de 5 en comunas sin meta: no cuentan para la meta.');
     });
 
     it('the sentence leaves out a part that is 0, and says nothing when nothing was sent', () => {
@@ -499,8 +533,9 @@ describe('Contrato F5-9 / F5-10', () => {
         expect(t.totales.votantes.falta).toBe(30);
         expect(normalizarTablero(tableroData({ territorios: [{ ...GIRON, votantes: { registrados: 50, meta: 100, pct: 0.5 } }] })).porId[IDS.giron].votantes.falta).toBeNull();
         render(<Tablero {...data} />);
-        expect(screen.getByRole('region', { name: 'Votantes registrados' })).toHaveTextContent('Faltan 30 votantes');
-        expect(within(screen.getByRole('table', { name: 'Todos los territorios' })).getByRole('rowheader', { name: 'Bucaramanga' }).closest('tr')).toHaveTextContent('30 votantes');
+        expect(tarjeta('Votantes registrados')).toHaveTextContent('Faltan 30 votantes');
+        fireEvent.click(enLista('Bucaramanga'));
+        expect(tarjeta('Votantes registrados')).toHaveTextContent('Faltan 30 votantes');
     });
 
     it('every ficha of a municipio is registrados + sin_comuna + otras_comunas (null when one is hidden)', () => {
@@ -530,34 +565,31 @@ describe('Contrato F5-9 / F5-10', () => {
 });
 
 describe('Tablero en el teléfono', () => {
-    it('the table becomes cards, the panel goes right under the map (no sheet, no dialog), every button is at least 44 px (min-h-11 / h-11 on a phone)', async () => {
+    it('cards, then the map, then the list (no table, no dialog); every button is at least 44 px (min-h-11 / h-11 on a phone)', async () => {
         porPantalla(true);
-        render(<Tablero {...tableroData()} />);
-        expect(screen.queryByRole('table', { name: 'Todos los territorios' })).toBeNull();
-        const tarjetas = within(screen.getByRole('list', { name: 'Todos los territorios' })).getAllByRole('listitem');
-        expect(tarjetas).toHaveLength(5);
-        expect(tarjetas[0]).toHaveTextContent('Votantes50 de 100 · 50 %');
-
-        fireEvent.click(within(tarjetas[0]).getByRole('button', { name: 'Girón' }));
-        const d = await screen.findByRole('region', { name: 'Girón' });
-        expect(screen.queryByRole('dialog')).toBeNull();
+        await dibujar();
         const mapa = screen.getByRole('heading', { name: 'Mapa del avance' }).closest('section');
-        expect(mapa.compareDocumentPosition(d) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-        expect(d.compareDocumentPosition(screen.getByRole('list', { name: 'Todos los territorios' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-        await within(d).findByRole('table');
+        expect(resumen().compareDocumentPosition(mapa) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        expect(mapa.compareDocumentPosition(lista()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        expect(screen.queryByRole('table', { name: 'Todos los territorios' })).toBeNull();
+        fireEvent.click(enLista('Girón'));
+        expect(tituloResumen()).toBe('Girón');
+        expect(screen.queryByRole('dialog')).toBeNull();
 
         const chicos = screen.getAllByRole('button').filter(b => !b.dataset.testid && !/(^|\s)(min-h-11|h-11)(\s|$)/.test(b.className));
         expect(chicos.map(b => b.textContent)).toEqual([]);
     });
 
-    it('on a desktop the panel sits in the column beside the map, sticky', async () => {
+    it('on a desktop the list sits in the column beside the map and scrolls inside it', async () => {
         porPantalla(false);
         await dibujar();
+        const mapa = screen.getByRole('heading', { name: 'Mapa del avance' }).closest('section');
+        expect(mapa.parentElement.className).toContain('lg:col-span-8');
+        const seccion = screen.getByRole('heading', { name: 'Territorios (5)' }).closest('section');
+        expect(seccion.parentElement.className).toContain('lg:col-span-4');
+        expect(seccion.className).toContain('lg:max-h-');
+        expect(lista().className).toContain('lg:overflow-y-auto');
         fireEvent.click(screen.getByTestId(`poligono-${IDS.giron}`));
-        const d = await screen.findByRole('region', { name: 'Girón' });
-        expect(d).toHaveAttribute('data-panel', 'territorio');
-        expect(d.parentElement.className).toContain('lg:col-span-4');
-        expect(d.parentElement.className).toContain('lg:sticky');
         expect(screen.getByTestId(`poligono-${IDS.giron}`)).toHaveAttribute('data-dash', '');
     });
 });
@@ -577,7 +609,6 @@ describe('Entradas al tablero', () => {
 
 describe('Fases A y R3 en el tablero', () => {
     const conRef = () => {
-        rutas[`/tablero/territorio/${IDS.giron}`] = () => json({ success: true, data: detalleTerritorio(tableroConReferencia().territorios[0]) });
         rutas['/referencias/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb/puestos'] = () => json({ success: true, data: {
             unidad: { id: IDS.giron, nombre: 'Girón', tipo: 'municipality' }, nuestro: true,
             puestos: [{ id: 'p1', nombre: 'IE SAN JUAN', digitado: false, valores: { mesas: 10, habilitados: 2000, hombres: null, mujeres: null, votaron: 1000 },
@@ -587,14 +618,16 @@ describe('Fases A y R3 en el tablero', () => {
         } });
     };
 
-    it('with a principal reference: the card with the sentence, the chip «% de los que votaron» and its teal palette', async () => {
+    it('with a principal reference: the total card compares votaron, what we have and the goal; the chip «% de los que votaron» and its teal palette', async () => {
         conRef();
         render(<Tablero {...tableroConReferencia()} />);
-        const tarjeta = screen.getByRole('region', { name: 'Elección de referencia' });
-        expect(tarjeta).toHaveTextContent('Referencia: Gobernación 2023 · en 1 de 5 municipios con datos');
-        expect(tarjeta).toHaveTextContent('Votaron 1.000 · tenemos 50 → 5 % · meta 100 → 50 %');
-        expect(tarjeta).toHaveTextContent('H 47,5 % · M 52,5 %');
+        const ref = tarjeta('Elección de referencia');
+        expect(ref).toHaveTextContent('Referencia: Gobernación 2023 · en 1 de 5 municipios con datos');
+        expect(ref).toHaveTextContent('Votaron1.000Tenemos5 %La meta es10 %');
+        expect(ref).toHaveTextContent('Votaron 1.000 · tenemos 50 → 5 % · meta 100 → 50 %');
+        expect(ref).toHaveTextContent('H 47,5 % · M 52,5 %');
         await screen.findByTestId(`poligono-${IDS.giron}`);
+        expect(within(screen.getByRole('group', { name: 'Colorear por:' })).getAllByRole('button').map(b => b.textContent)).toEqual(['Votantes', 'Líderes', '% de los que votaron']);
         fireEvent.click(screen.getByRole('button', { name: '% de los que votaron' }));
         expect(screen.getByTestId(`poligono-${IDS.giron}`)).toHaveAttribute('data-fill', COLORES_VOTARON[1]);
         expect(screen.getByTestId(`poligono-${IDS.giron}`)).toHaveAttribute('title', 'Girón: 5 % de los que votaron');
@@ -606,39 +639,41 @@ describe('Fases A y R3 en el tablero', () => {
         expect(leyenda).toHaveTextContent('Sin dato de votaron: color por cantidad de fichas');
     });
 
-    it('the panel shows the reference of the territory and its puestos, exact for who has view.votantes', async () => {
+    it('a chosen territory shows its own reference and its puestos, exact for who has view.votantes', async () => {
         conRef();
         render(<Tablero {...tableroConReferencia()} />);
         fireEvent.click(await screen.findByTestId(`poligono-${IDS.giron}`));
-        const d = await screen.findByRole('region', { name: 'Girón' });
-        expect(d).toHaveTextContent('Referencia · Gobernación 2023');
-        expect(d).toHaveTextContent('12 puestos · 40 mesas · 2.000 habilitados (H 950 · M 1.050) · votaron 1.000 · participación 50 %');
-        expect(d).toHaveTextContent('En Girón votaron 1.000; tenemos 50 votantes → 5 %; la meta es 100 → vamos en 50 %.');
-        fireEvent.click(within(d).getByRole('button', { name: 'Ver puestos de votación' }));
-        // The side panel is narrow: the puestos come as a list, never a seven-column table.
-        const lista = await within(d).findByRole('list', { name: 'Puestos de votación' });
-        expect(lista.className).not.toContain('sm:hidden');
-        expect(within(d).getByRole('table', { name: 'Puestos de votación', hidden: true }).className).toMatch(/^hidden /);
+        const ref = tarjeta('Elección de referencia');
+        expect(ref).toHaveTextContent('Referencia: Gobernación 2023');
+        expect(ref).toHaveTextContent('Votaron1.000Tenemos5 %La meta es10 %');
+        expect(ref).toHaveTextContent('12 puestos · 40 mesas · 2.000 habilitados (H 950 · M 1.050) · participación 50 %');
+        expect(ref).toHaveTextContent('En Girón votaron 1.000; tenemos 50 votantes → 5 %; la meta es 100 → vamos en 50 %.');
+        fireEvent.click(within(ref).getByRole('button', { name: 'Ver puestos de votación' }));
+        const lista = await within(ref).findByRole('list', { name: 'Puestos de votación' });
         expect(within(lista).getByRole('listitem')).toHaveTextContent('IE SAN JUANMesas 10 · Habilitados 2.000 · Votaron 1.000Tenemos 3 · 0,3 % de votaron · Líderes 0');
-        expect(d.querySelector('[data-balde="sin_puesto"]')).toHaveTextContent('Sin puesto de votación: 40');
-        expect(d).toHaveTextContent('10 de 50 fichas del municipio (20 %) tienen puesto de votación escrito');
-        expect(d.querySelector('[data-testid^="puestos-"]')).not.toHaveTextContent('menos de 5');
+        expect(ref.querySelector('[data-balde="sin_puesto"]')).toHaveTextContent('Sin puesto de votación: 40');
+        expect(ref).toHaveTextContent('10 de 50 fichas del municipio (20 %) tienen puesto de votación escrito');
+
+        fireEvent.click(enLista('Lebrija'));
+        expect(tarjeta('Elección de referencia')).toHaveTextContent('Sin cifras en este territorio.');
+        expect(within(tarjeta('Elección de referencia')).queryByRole('list', { name: 'Puestos de votación' })).toBeNull();
     });
 
-    it('the chosen territory goes to the URL (?sel=) and a reload opens it again; an unknown one is dropped', async () => {
+    it('the chosen territory goes to the URL (?sel=) and a reload chooses it again; «Ver todo» clears it; an unknown one is dropped', async () => {
         window.history.replaceState(null, '', `/campanas-electorales/${IDS.campana}/tablero?sel=${IDS.giron}`);
         render(<Tablero {...tableroData()} />);
-        expect(await screen.findByRole('region', { name: 'Girón' })).toBeInTheDocument();
+        expect(tituloResumen()).toBe('Girón');
         fireEvent.click(await screen.findByTestId(`poligono-${IDS.lebrija}`));
-        await screen.findByRole('region', { name: 'Lebrija' });
+        expect(tituloResumen()).toBe('Lebrija');
         expect(window.location.search).toBe(`?sel=${IDS.lebrija}`);
-        fireEvent.click(within(screen.getByRole('region', { name: 'Lebrija' })).getByRole('button', { name: 'Cerrar el detalle' }));
+        fireEvent.click(within(resumen()).getByRole('button', { name: 'Ver todo' }));
         await waitFor(() => expect(window.location.search).toBe(''));
+        await waitFor(() => expect(document.activeElement).toBe(within(resumen()).getByRole('heading', { name: 'Total de la campaña' })));
         cleanup();
 
         window.history.replaceState(null, '', `/campanas-electorales/${IDS.campana}/tablero?sel=99999999-9999-4999-8999-999999999999`);
         render(<Tablero {...tableroData()} />);
-        expect(screen.getByText(/Toca una comuna o un municipio en el mapa/)).toBeInTheDocument();
+        expect(tituloResumen()).toBe('Total de la campaña');
         await waitFor(() => expect(window.location.search).toBe(''));
         window.history.replaceState(null, '', '/');
     });
@@ -646,15 +681,16 @@ describe('Fases A y R3 en el tablero', () => {
 
 describe('Correcciones del QA (2026-12-02)', () => {
     const eventos = (over = {}) => ({
-        hay_eventos: true, realizados: 3, proximos: 0, ver_eventos: true, desglose_personas: true,
+        hay_eventos: true, realizados: 3, proximos: 0, ver_eventos: true, desglose_personas: true, asistentes: 6, compromisos: { total: 4 },
         por_territorio: {
             [IDS.giron]: { id: IDS.giron, nombre: 'Girón', tipo: 'municipality', municipio_id: IDS.giron, eventos: 2, proximos: 0, compromisos: 1, asistentes: 5, nuevos: 0 },
+            [IDS.lebrija]: { id: IDS.lebrija, nombre: 'Lebrija', tipo: 'municipality', municipio_id: IDS.lebrija, eventos: 1, proximos: 0, compromisos: 0, asistentes: 1, nuevos: 0 },
             [IDS.c01]: { id: IDS.c01, nombre: 'Comuna 1 - Norte', tipo: 'comuna', municipio_id: IDS.bga, eventos: null, proximos: null, compromisos: 3, asistentes: 1, nuevos: 0 },
         },
         ...over,
     });
     const sinVerEventos = () => eventos({
-        ver_eventos: false, desglose_personas: false,
+        ver_eventos: false, desglose_personas: false, asistentes: undefined,
         por_territorio: { [IDS.giron]: { id: IDS.giron, nombre: 'Girón', tipo: 'municipality', municipio_id: IDS.giron, eventos: 2, proximos: 0, compromisos: 1 } },
     });
     let scroll;
@@ -666,37 +702,39 @@ describe('Correcciones del QA (2026-12-02)', () => {
         delete Element.prototype.scrollIntoView;
         document.documentElement.removeAttribute('data-a11y-animaciones');
     });
-    const llamadaPanel = () => scroll.mock.contexts.findIndex(el => !!el.querySelector?.('[data-panel="territorio"]'));
+    const llamadaFila = (id) => scroll.mock.contexts.findIndex(el => el.id === `territorio-${id}`);
 
-    it('BUG-03: on a phone, choosing on the map brings the panel into view and focuses its title', async () => {
+    it('BUG-03: on a phone, choosing on the map brings its row of the list into view and focuses it (the cards are above)', async () => {
         porPantalla(true);
         await dibujar();
         fireEvent.click(screen.getByTestId(`poligono-${IDS.giron}`));
-        const d = await screen.findByRole('region', { name: 'Girón' });
-        await waitFor(() => expect(document.activeElement).toBe(within(d).getByRole('heading', { name: 'Girón' })));
-        expect(llamadaPanel()).toBeGreaterThanOrEqual(0);
-        expect(scroll.mock.calls[llamadaPanel()][0]).toEqual({ behavior: 'smooth', block: 'start' });
+        await waitFor(() => expect(document.activeElement).toBe(enLista('Girón')));
+        expect(llamadaFila(IDS.giron)).toBeGreaterThanOrEqual(0);
+        expect(scroll.mock.calls[llamadaFila(IDS.giron)][0]).toEqual({ behavior: 'smooth', block: 'start' });
     });
 
-    it('BUG-03: from the table on a phone too, without animation when the user reduced them', async () => {
+    it('BUG-03: from the ranking on a phone too, without animation when the user reduced them', async () => {
         porPantalla(true);
         document.documentElement.setAttribute('data-a11y-animaciones', 'reducidas');
         render(<Tablero {...tableroData()} />);
-        const tarjetas = within(screen.getByRole('list', { name: 'Todos los territorios' })).getAllByRole('listitem');
-        fireEvent.click(within(tarjetas[0]).getByRole('button', { name: 'Girón' }));
-        const d = await screen.findByRole('region', { name: 'Girón' });
-        await waitFor(() => expect(document.activeElement).toBe(within(d).getByRole('heading', { name: 'Girón' })));
-        expect(scroll.mock.calls[llamadaPanel()][0]).toEqual({ behavior: 'auto', block: 'start' });
+        fireEvent.click(within(screen.getByRole('region', { name: /Cómo va cada territorio/ })).getByRole('button', { name: /Girón/ }));
+        await waitFor(() => expect(document.activeElement).toBe(enLista('Girón')));
+        expect(scroll.mock.calls[llamadaFila(IDS.giron)][0]).toEqual({ behavior: 'auto', block: 'start' });
     });
 
-    it('BUG-03: on a desktop the map does not move the page (the panel is beside it) nor takes the focus', async () => {
+    it('BUG-03: on a desktop the map only brings the row into view inside the list (nearest) and keeps the focus', async () => {
         porPantalla(false);
         await dibujar();
+        const antes = document.activeElement;
         fireEvent.click(screen.getByTestId(`poligono-${IDS.giron}`));
-        const d = await screen.findByRole('region', { name: 'Girón' });
+        await waitFor(() => expect(llamadaFila(IDS.giron)).toBeGreaterThanOrEqual(0));
+        expect(scroll.mock.calls[llamadaFila(IDS.giron)][0]).toEqual({ behavior: 'smooth', block: 'nearest' });
+        expect(document.activeElement).toBe(antes);
+        // Choosing in the list itself does not move anything.
+        scroll.mockClear();
+        fireEvent.click(enLista('Lebrija'));
         await new Promise(r => setTimeout(r, 20));
-        expect(llamadaPanel()).toBe(-1);
-        expect(document.activeElement).not.toBe(within(d).getByRole('heading', { name: 'Girón' }));
+        expect(scroll).not.toHaveBeenCalled();
     });
 
     it('BUG-05: a share above 0 and below 0,05 % reads «menos de 0,1 %», never «0 %»', () => {
@@ -712,64 +750,47 @@ describe('Correcciones del QA (2026-12-02)', () => {
         const ref = datos.tablero?.referencia ?? datos.referencia;
         ref.tarjetas = { ...ref.tarjetas, meta_pct_votaron: 0.0002 };
         render(<Tablero {...datos} />);
-        const tarjeta = screen.getByRole('region', { name: 'Elección de referencia' });
-        expect(tarjeta).toHaveTextContent('la meta es menos de 0,1 % de los que votaron');
-        expect(tarjeta).not.toHaveTextContent('el menos de');
+        const tarjetaRef = tarjeta('Elección de referencia');
+        expect(tarjetaRef).toHaveTextContent('La meta esmenos de 0,1 %');
+        expect(tarjetaRef).not.toHaveTextContent('el menos de');
     });
 
-    it('BUG-08: the panel says the events of its territory and the table counts events (not people)', async () => {
+    it('BUG-08: the events card says realised events and compromisos of the campaign and of the chosen territory, with attendees for who sees Eventos', async () => {
         rutas['/tablero/eventos'] = () => json({ success: true, data: eventos() });
-        porPantalla(false);
-        await dibujar();
-        const tabla = screen.getByRole('table', { name: 'Todos los territorios' });
-        await waitFor(() => expect(within(tabla).getAllByRole('columnheader').map(c => c.textContent)).toContain('Eventos'));
-        const col = within(tabla).getAllByRole('columnheader').map(c => c.textContent).indexOf('Eventos');
-        const celda = (nombre) => {
-            const fila = within(tabla).getAllByRole('row').find(r => within(r).queryByRole('button', { name: nombre }));
-            return within(fila).getAllByRole('cell')[col - 1].textContent;
-        };
-        expect(celda('Girón')).toBe('2');
-        expect(celda('Lebrija')).toBe('0');
-
-        fireEvent.click(screen.getByTestId(`poligono-${IDS.giron}`));
-        const d = await screen.findByRole('region', { name: 'Girón' });
-        expect(d.querySelector('[data-linea="eventos"]')).toHaveTextContent('Eventos: 2 realizados · 1 compromiso · 5 asistentes');
+        render(<Tablero {...tableroData()} />);
+        await waitFor(() => expect(tarjeta('Eventos')).toHaveTextContent('3 realizados'));
+        expect(tarjeta('Eventos').querySelector('[data-linea="eventos"]')).toHaveTextContent('4 compromisos · 6 asistentes');
+        fireEvent.click(enLista('Girón'));
+        expect(tarjeta('Eventos')).toHaveTextContent('2 realizados');
+        expect(tarjeta('Eventos').querySelector('[data-linea="eventos"]')).toHaveTextContent('1 compromiso · 5 asistentes');
+        fireEvent.click(enLista('Lebrija'));
+        expect(tarjeta('Eventos')).toHaveTextContent('1 realizado');
+        expect(tarjeta('Eventos').querySelector('[data-linea="eventos"]')).toHaveTextContent('0 compromisos · 1 asistente');
         expect(llamadas('/tablero/eventos')).toHaveLength(1);
     });
 
-    it('BUG-10: a comuna row shows its compromisos in the «Eventos» column (events are by municipio)', () => {
-        const datos = { por_territorio: { c1: { compromisos: 1 }, c2: { compromisos: 3 }, m1: { eventos: 2, compromisos: 1 } } };
-        expect(celdaEventos(datos, { id: 'c1', tipo: 'comuna' })).toBe('1 compromiso');
-        expect(celdaEventos(datos, { id: 'c2', tipo: 'corregimiento' })).toBe('3 compromisos');
-        expect(celdaEventos(datos, { id: 'c9', tipo: 'comuna' })).toBe('—');
-        expect(celdaEventos(datos, { id: 'm1', tipo: 'municipality' })).toBe('2');
+    it('BUG-10: a comuna has no events of its own: its card shows its compromisos', async () => {
+        rutas['/tablero/eventos'] = () => json({ success: true, data: eventos() });
+        window.history.replaceState(null, '', `/campanas-electorales/${IDS.campana}/tablero?sel=${IDS.c01}`);
+        render(<Tablero {...tableroData()} />);
+        await waitFor(() => expect(tarjeta('Eventos')).toHaveTextContent('3 compromisos'));
+        expect(tarjeta('Eventos')).not.toHaveTextContent('realizado');
+        expect(tarjeta('Eventos').querySelector('[data-linea="eventos"]')).toHaveTextContent('1 asistente');
     });
 
-    it('BUG-08: without Eventos permission the panel has no attendees; without events nothing is added', async () => {
+    it('BUG-08: without Eventos permission there are no attendees; without events there is no card', async () => {
         rutas['/tablero/eventos'] = () => json({ success: true, data: sinVerEventos() });
-        porPantalla(false);
-        await dibujar();
-        fireEvent.click(screen.getByTestId(`poligono-${IDS.giron}`));
-        const d = await screen.findByRole('region', { name: 'Girón' });
-        await waitFor(() => expect(d.querySelector('[data-linea="eventos"]')).toHaveTextContent('Eventos: 2 realizados · 1 compromiso'));
-        expect(d).not.toHaveTextContent('asistente');
+        render(<Tablero {...tableroData()} />);
+        await waitFor(() => expect(tarjeta('Eventos')).toHaveTextContent('3 realizados'));
+        fireEvent.click(enLista('Girón'));
+        expect(tarjeta('Eventos').querySelector('[data-linea="eventos"]')).toHaveTextContent('1 compromiso');
+        expect(resumen()).not.toHaveTextContent('asistente');
         cleanup();
 
         rutas['/tablero/eventos'] = () => json({ success: true, data: { ...eventos(), hay_eventos: false, por_territorio: {} } });
-        await dibujar();
+        render(<Tablero {...tableroData()} />);
         await waitFor(() => expect(llamadas('/tablero/eventos')).toHaveLength(2));
-        fireEvent.click(screen.getByTestId(`poligono-${IDS.giron}`));
-        const d2 = await screen.findByRole('region', { name: 'Girón' });
-        expect(d2.querySelector('[data-linea="eventos"]')).toBeNull();
-        expect(within(screen.getByRole('table', { name: 'Todos los territorios' })).getAllByRole('columnheader').map(c => c.textContent)).not.toContain('Eventos');
-    });
-
-    it('BUG-08/09: the panel line words singular and plural, and a comuna has no events of its own', () => {
-        const d = eventos();
-        expect(textoEventosTerritorio(d, { id: IDS.c01, tipo: 'comuna' })).toBe('Eventos: 3 compromisos · 1 asistente');
-        expect(textoEventosTerritorio(d, { id: IDS.lebrija, tipo: 'municipality' })).toBe('Eventos: 0 realizados · 0 compromisos · 0 asistentes');
-        expect(textoEventosTerritorio({ ...d, por_territorio: { x: { eventos: 1, compromisos: 1 } }, ver_eventos: false }, { id: 'x', tipo: 'municipality' }))
-            .toBe('Eventos: 1 realizado · 1 compromiso');
-        expect(textoEventosTerritorio(null, { id: IDS.giron })).toBeNull();
+        fireEvent.click(enLista('Girón'));
+        expect(within(resumen()).queryByRole('region', { name: 'Eventos' })).toBeNull();
     });
 });

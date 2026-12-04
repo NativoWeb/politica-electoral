@@ -46,14 +46,6 @@ export function Avance({ titulo, medida, unidad, grande = false }) {
     );
 }
 
-export function TarjetaAvance({ titulo, medida, unidad }) {
-    return (
-        <section aria-label={titulo} className="h-full bg-panel border border-line rounded-lg p-4">
-            <Avance titulo={titulo} medida={medida} unidad={unidad} grande />
-        </section>
-    );
-}
-
 function fraseIndice(indice, totales) {
     if (indice === null) return 'Sin metas para calcular el índice.';
     const v = totales.votantes.meta !== null;

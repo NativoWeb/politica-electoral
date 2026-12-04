@@ -153,9 +153,30 @@ class CampanasConfirmacionesTest extends TestCase
         $this->assertNotContains($this->deX, $ids, 'Never the fichas of a subgroup');
         $this->assertNotContains($this->deY, $ids);
         $this->assertSame('Persona 01', $p1['data'][0]['nombre']);
-        $this->assertSame(['id', 'nombre', 'cedula', 'celular', 'barrio', 'puesto_votacion', 'es_lider', 'confirmado', 'descripcion',
-            'confirmado_por_nombre', 'confirmado_at', 'version'], array_keys($p1['data'][0]));
+        $this->assertSame(['id', 'nombre', 'cedula', 'celular', 'barrio', 'puesto_votacion', 'es_lider', 'municipio', 'tipo', 'cargo', 'partido',
+            'destacado', 'confirmado', 'descripcion', 'confirmado_por_nombre', 'confirmado_at', 'version'], array_keys($p1['data'][0]));
         $this->assertSame(['confirmar' => true], $p1['can']);
+    }
+
+    public function test_each_person_carries_the_mapa_politico_columns_municipio_tipo_cargo_partido_and_star(): void
+    {
+        DB::table('lideres')->where('id', $this->porCargo)->update(['partido' => 'CENTRO DEMOCRÁTICO', 'destacado' => true, 'municipio' => 'BUCARAMANGA']);
+        $u = $this->operadora();
+        $fila = fn (string $id, User $quien) => collect($this->personas($quien, $this->comuna1, '?q='.urlencode(DB::table('lideres')->where('id', $id)->value('nombre')))->assertOk()->json('data'))->firstWhere('id', $id);
+
+        $this->assertSame(['municipio' => 'BUCARAMANGA', 'tipo' => 'Votantes', 'cargo' => 'Líder comunal', 'partido' => 'CENTRO DEMOCRÁTICO', 'destacado' => true],
+            array_intersect_key($fila($this->porCargo, $u), array_flip(['municipio', 'tipo', 'cargo', 'partido', 'destacado'])));
+        $otra = $fila($this->porTipo, $u);
+        $this->assertSame('Bucaramanga', $otra['municipio'], 'Without the text of the ficha, the name of its municipio');
+        $this->assertSame('Nuevos Líderes', $otra['tipo']);
+        $this->assertNull($otra['partido']);
+        $this->assertFalse($otra['destacado']);
+
+        // An event attendee reads as a lider to who does not see Eventos, as in the Mapa Político.
+        DB::table('lideres')->where('id', $this->comuna1Ids[0])->update(['tipo' => 'asistente_evento']);
+        $this->assertSame('Líderes', $fila($this->comuna1Ids[0], $u)['tipo']);
+        $conEventos = $this->eventUser(Campaign::DEFAULT_ID, ['view.votantes', 'write.data', 'view.campanas', 'view.eventos'], 'R02_ADMIN_FUNCIONAL');
+        $this->assertSame('Asistentes a eventos', $fila($this->comuna1Ids[0], $conEventos)['tipo']);
     }
 
     public function test_filters_by_leaders_votantes_state_sin_comuna_and_search_by_name_or_cedula(): void

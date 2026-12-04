@@ -1,12 +1,43 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { useEsMovil } from '@/lib/useMediaQuery';
 import { Boton, Chip, Girando, IconoBuscar, focoCls } from '@/Components/CampanasElectorales/ui';
+import { TIPO_COLORS } from '@/lib/mapaPoliticoConstants';
 import {
     DESCRIPCION_MAX, ESTADOS_CONFIRMACION, TIPOS_PERSONA, guardarConfirmacion, mensajeConfirmacion, mensajeTablero, numero, textoConfirmo,
     textoFecha, verHistorialPersona, verPersonas,
 } from '@/lib/campanas';
 
 const ESPERA_BUSQUEDA = 350;
+
+const iniciales = (nombre) => (nombre || '?').split(/\s+/).filter(Boolean).map(w => w[0]).join('').slice(0, 2).toUpperCase();
+
+// The star of the Mapa Político, read only here: it is changed from the ficha or the Mapa Político.
+function Estrella() {
+    return (
+        <span role="img" aria-label="Destacado" title="Destacado" className="flex-shrink-0">
+            <svg aria-hidden="true" className="w-4 h-4 text-amber-400" fill="currentColor" viewBox="0 0 24 24"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" /></svg>
+        </span>
+    );
+}
+
+// The WhatsApp button of the Mapa Político table (Colombian numbers: 57 + the number).
+function WhatsApp({ numero: tel, nombre, grande = false }) {
+    const digitos = tel.replace(/\D/g, '').replace(/^57(?=\d{10}$)/, '');
+    if (digitos.length < 7) return null;
+    return (
+        <a
+            href={`https://wa.me/57${digitos}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label={`WhatsApp a ${nombre}`}
+            className={`${grande ? 'w-11 h-11' : 'w-6 h-6'} flex-shrink-0 inline-flex items-center justify-center rounded-full ${focoCls}`}
+        >
+            <span className={`${grande ? 'w-8 h-8' : 'w-6 h-6'} bg-[#25D366] rounded-full flex items-center justify-center`}>
+                <svg aria-hidden="true" className="w-3.5 h-3.5 text-white" fill="currentColor" viewBox="0 0 24 24"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347z" /></svg>
+            </span>
+        </a>
+    );
+}
 
 function Historial({ campanaId, persona }) {
     const [estado, setEstado] = useState({ cargando: true, error: '', cambios: [] });
@@ -34,8 +65,10 @@ function Historial({ campanaId, persona }) {
     );
 }
 
+const COLUMNAS = ['Nombre', 'Municipio', 'Barrio/Vereda', 'Tipo', 'Cargo', 'Partido', 'Teléfono', 'Nota'];
+
 // One person: the box, the description (saved on leaving the field or with Enter) and who confirmed.
-function FilaPersona({ campanaId, persona, puedeConfirmar, onCambio, onAbrirFicha, onConflicto }) {
+function FilaPersona({ campanaId, persona, movil, puedeConfirmar, onCambio, onAbrirFicha, onConflicto }) {
     const id = useId();
     const [p, setP] = useState(persona);
     const [descripcion, setDescripcion] = useState(persona.descripcion);
@@ -44,7 +77,6 @@ function FilaPersona({ campanaId, persona, puedeConfirmar, onCambio, onAbrirFich
     const [error, setError] = useState('');
     const [verHistorial, setVerHistorial] = useState(false);
     const [plegado, setPlegado] = useState(true);
-    const movil = useEsMovil();
     const guardandoRef = useRef(false);
     // The last saved row (its version is what the next PUT sends) and what was asked while a save was running.
     const guardada = useRef(persona);
@@ -106,10 +138,9 @@ function FilaPersona({ campanaId, persona, puedeConfirmar, onCambio, onAbrirFich
     };
 
     const confirmo = textoConfirmo(p);
-    const detalle = [p.barrio, p.puesto].filter(Boolean).join(' · ');
 
     const casillaCtl = (
-        <label htmlFor={`${id}-c`} className="flex-shrink-0 w-11 h-11 sm:w-8 sm:h-8 -ml-1.5 inline-flex items-center justify-center cursor-pointer">
+        <label htmlFor={`${id}-c`} className="flex-shrink-0 w-11 h-11 lg:w-8 lg:h-8 inline-flex items-center justify-center cursor-pointer">
             <input
                 id={`${id}-c`}
                 type="checkbox"
@@ -117,19 +148,21 @@ function FilaPersona({ campanaId, persona, puedeConfirmar, onCambio, onAbrirFich
                 disabled={!puedeConfirmar}
                 onChange={alMarcar}
                 aria-describedby={confirmo ? `${id}-q` : undefined}
-                className="w-6 h-6 sm:w-5 sm:h-5 rounded border-line-strong text-primary accent-[#003B71] disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
+                className="w-6 h-6 lg:w-5 lg:h-5 rounded border-line-strong text-primary accent-[#003B71] disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
             />
             <span className="sr-only">Confirmado: {p.nombre}</span>
         </label>
     );
     const nombreCtl = (
-        <button type="button" onClick={() => onAbrirFicha(p.id)} className={`text-left text-sm font-semibold text-primary underline underline-offset-4 break-words rounded-sm ${focoCls}`}>
+        <button type="button" onClick={() => onAbrirFicha(p.id)} className={`text-left font-bold text-primary uppercase hover:underline underline-offset-2 break-words rounded-sm ${focoCls}`}>
             {p.nombre}
         </button>
     );
-    const chipLider = p.esLider && <span className="ml-2 align-middle inline-flex px-1.5 py-0.5 rounded border border-primary bg-white text-[11px] font-bold uppercase tracking-wide text-primary">Líder</span>;
+    const estrella = p.destacado && <Estrella />;
+    const chipLider = p.esLider && <span className="inline-flex px-1.5 py-0.5 rounded border border-primary bg-white text-[10px] font-bold uppercase tracking-wide text-primary">Líder</span>;
+    const chipTipo = p.tipo && <span className={`inline-flex px-2 py-0.5 rounded text-[10px] font-bold ${TIPO_COLORS[p.tipo] ?? 'bg-gray-100 text-gray-600'}`}>{p.tipo}</span>;
     const telefono = p.celular
-        ? <a href={`tel:${p.celular.replace(/[^\d+]/g, '')}`} className={`font-semibold text-primary tabular-nums underline underline-offset-4 rounded-sm ${focoCls}`}>{p.celular}</a>
+        ? <a href={`tel:${p.celular.replace(/[^\d+]/g, '')}`} className={`font-semibold text-primary tabular-nums rounded-sm hover:underline underline-offset-2 ${focoCls}`}>{p.celular}</a>
         : <span className="text-ink-soft">Sin celular</span>;
     const campoDescripcion = (
         <>
@@ -140,11 +173,11 @@ function FilaPersona({ campanaId, persona, puedeConfirmar, onCambio, onAbrirFich
                 value={descripcion}
                 maxLength={DESCRIPCION_MAX}
                 disabled={!puedeConfirmar}
-                placeholder={puedeConfirmar ? 'Descripción…' : ''}
+                placeholder={puedeConfirmar ? 'Nota…' : ''}
                 onChange={e => setDescripcion(e.target.value)}
                 onBlur={guardarDescripcion}
                 onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); guardarDescripcion(); } }}
-                className={`w-full min-h-11 sm:min-h-8 px-2.5 text-sm text-ink rounded-md border border-line-strong bg-white disabled:bg-bg disabled:text-ink-soft ${focoCls}`}
+                className={`w-full min-h-11 lg:min-h-8 px-2.5 text-[13px] text-ink rounded-md border border-line-strong bg-white disabled:bg-bg disabled:text-ink-soft ${focoCls}`}
             />
         </>
     );
@@ -156,33 +189,40 @@ function FilaPersona({ campanaId, persona, puedeConfirmar, onCambio, onAbrirFich
     );
     const avisoError = error ? <p role="alert" className="mt-0.5 text-[13px] font-semibold text-danger">{error}</p> : null;
 
-    // Phone: 2-3 lines. Box + name + cédula; phone · barrio · puesto in one truncated line; who confirmed and
-    // «Nota/Historial», which unfolds the description and the history.
+    // Phone: a card like the Mapa Político's (initials, name, municipio · partido), with the box, the phone with its
+    // WhatsApp, and «Nota/Historial», which unfolds the description and the history.
     if (movil) {
         const lugar = [p.barrio, p.puesto].filter(Boolean).join(' · ');
         return (
-            <li data-persona={p.id} className="py-1.5">
+            <li data-persona={p.id} className="py-2">
                 <div className="flex items-center gap-2 min-w-0">
                     {casillaCtl}
+                    <span aria-hidden="true" className="w-9 h-9 rounded-full bg-primary text-white text-[12px] font-bold flex items-center justify-center flex-shrink-0">{iniciales(p.nombre)}</span>
                     <div className="min-w-0 flex-1">
-                        <p className="flex items-baseline gap-x-2 min-w-0">
+                        <p className="flex items-center gap-1.5 min-w-0 text-[14px]">
+                            {estrella}
                             <span className="min-w-0 truncate">{nombreCtl}</span>
-                            {p.cedula && <span className="flex-shrink-0 text-[12px] text-ink-soft tabular-nums">C.C. {p.cedula}</span>}
+                            {chipLider}
+                        </p>
+                        <p data-linea="lugar" className="text-[12px] text-ink-soft truncate">
+                            {[p.municipio, p.partido].filter(Boolean).join(' · ') || (p.cedula ? `C.C. ${p.cedula}` : '')}
                         </p>
                         <p data-linea="contacto" className="text-[13px] text-ink truncate">{telefono}{lugar && <span className="text-ink-soft"> · {lugar}</span>}</p>
                     </div>
+                    {p.celular && <WhatsApp numero={p.celular} nombre={p.nombre} grande />}
                 </div>
-                <div className="pl-10 flex flex-wrap items-center gap-x-2 text-[12px] text-ink-soft">
-                    {chipLider && <span className="-ml-2">{chipLider}</span>}
+                <div className="pl-24 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] text-ink-soft">
+                    {chipTipo}
+                    {p.cargo && <span>{p.cargo}</span>}
                     {estadoGuardado}
                     {p.descripcion && plegado && <span className="min-w-0 max-w-full truncate text-ink">«{p.descripcion}»</span>}
                     <button type="button" onClick={() => setPlegado(v => !v)} aria-expanded={!plegado} className={`min-h-11 px-1 underline underline-offset-2 rounded-sm ${focoCls}`}>
                         {plegado ? 'Nota/Historial' : 'Ocultar nota'}
                     </button>
                 </div>
-                {avisoError && <div className="pl-10">{avisoError}</div>}
+                {avisoError && <div className="pl-24">{avisoError}</div>}
                 {!plegado && (
-                    <div className="pl-10 mt-1 space-y-1">
+                    <div className="pl-24 mt-1 space-y-1">
                         {campoDescripcion}
                         <div className="p-2 rounded-md bg-bg"><Historial campanaId={campanaId} persona={p} /></div>
                     </div>
@@ -191,22 +231,31 @@ function FilaPersona({ campanaId, persona, puedeConfirmar, onCambio, onAbrirFich
         );
     }
 
+    // Desktop: a row of the Mapa Político table plus the campaign's columns (Confirmado, Nota).
+    const celda = 'px-3 py-2 align-top';
     return (
-        <li data-persona={p.id} className="py-2.5 grid grid-cols-[auto_minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1.4fr)] gap-x-3 gap-y-1 items-start">
-            {casillaCtl}
-
-            <div className="min-w-0">
-                {nombreCtl}
-                {chipLider}
-                {p.cedula && <span className="block text-[12px] text-ink-soft tabular-nums">C.C. {p.cedula}</span>}
-            </div>
-
-            <div className="min-w-0 text-[13px] text-ink">
-                <span className="inline-flex items-center min-h-8">{telefono}</span>
-                {detalle && <span className="block text-ink-soft break-words">{detalle}</span>}
-            </div>
-
-            <div className="min-w-0">
+        <tr data-persona={p.id} className={`border-b border-line last:border-0 hover:bg-blue-50/50 transition-colors ${casilla ? 'bg-good-light/40' : ''}`}>
+            <td className="pl-2 pr-1 py-1 align-top">{casillaCtl}</td>
+            <td className={`${celda} min-w-[220px]`}>
+                <div className="flex items-center gap-1.5 min-h-8">
+                    {estrella}
+                    {nombreCtl}
+                    {chipLider}
+                </div>
+                {p.cedula && <p className="text-[11px] text-ink-soft tabular-nums">C.C. {p.cedula}</p>}
+            </td>
+            <td className={`${celda} text-ink-soft`}>{p.municipio || '—'}</td>
+            <td className={`${celda} text-ink-soft text-[12px]`}>
+                {p.barrio || '—'}
+                {p.puesto && <p className="text-[11px] text-ink-soft">{p.puesto}</p>}
+            </td>
+            <td className={celda}>{chipTipo || '—'}</td>
+            <td className={`${celda} text-ink-soft text-[12px]`}>{p.cargo || '—'}</td>
+            <td className={`${celda} text-ink-soft`}>{p.partido || '—'}</td>
+            <td className={`${celda} whitespace-nowrap`}>
+                <span className="inline-flex items-center gap-1.5 min-h-8 text-[12px]">{telefono}{p.celular && <WhatsApp numero={p.celular} nombre={p.nombre} />}</span>
+            </td>
+            <td className={`${celda} min-w-[220px]`}>
                 {campoDescripcion}
                 <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[12px] text-ink-soft">
                     {estadoGuardado}
@@ -216,8 +265,8 @@ function FilaPersona({ campanaId, persona, puedeConfirmar, onCambio, onAbrirFich
                 </p>
                 {avisoError}
                 {verHistorial && <div className="mt-1 p-2 rounded-md bg-bg"><Historial campanaId={campanaId} persona={p} /></div>}
-            </div>
-        </li>
+            </td>
+        </tr>
     );
 }
 
@@ -227,6 +276,7 @@ export default function PersonasTerritorio({ campanaId, territorio, conComunas =
     const [texto, setTexto] = useState(filtros.q);
     const [estado, setEstado] = useState({ cargando: true, error: '', personas: [], total: 0, porPagina: 25, puedeConfirmar: false });
     const [conflictos, setConflictos] = useState(0);
+    const movil = useEsMovil();
 
     useEffect(() => {
         if (texto === filtros.q) return undefined;
@@ -249,6 +299,18 @@ export default function PersonasTerritorio({ campanaId, territorio, conComunas =
 
     const paginas = Math.max(1, Math.ceil(estado.total / estado.porPagina));
     const confirma = puedeConfirmar && estado.puedeConfirmar;
+    const filas = estado.personas.map(p => (
+        <FilaPersona
+            key={p.id}
+            campanaId={campanaId}
+            persona={p}
+            movil={movil}
+            puedeConfirmar={confirma}
+            onCambio={onCambio}
+            onAbrirFicha={onAbrirFicha}
+            onConflicto={() => setConflictos(n => n + 1)}
+        />
+    ));
 
     return (
         <div id={`personas-${territorio.id}`} className="scroll-mt-4 p-3 sm:p-4 rounded-md border border-line bg-bg/60">
@@ -290,20 +352,23 @@ export default function PersonasTerritorio({ campanaId, territorio, conComunas =
             {!estado.error && !estado.cargando && estado.personas.length === 0 && (
                 <p className="mt-3 text-sm text-ink-soft">No hay personas con estos filtros.</p>
             )}
-            {estado.personas.length > 0 && (
+            {estado.personas.length > 0 && movil && (
                 <ul aria-label={`Personas de ${territorio.nombre}`} aria-busy={estado.cargando || undefined} className={`mt-2 divide-y divide-line ${estado.cargando ? 'opacity-60' : ''}`}>
-                    {estado.personas.map(p => (
-                        <FilaPersona
-                            key={p.id}
-                            campanaId={campanaId}
-                            persona={p}
-                            puedeConfirmar={confirma}
-                            onCambio={onCambio}
-                            onAbrirFicha={onAbrirFicha}
-                            onConflicto={() => setConflictos(n => n + 1)}
-                        />
-                    ))}
+                    {filas}
                 </ul>
+            )}
+            {estado.personas.length > 0 && !movil && (
+                <div className={`mt-3 overflow-x-auto rounded-md border border-line bg-white ${estado.cargando ? 'opacity-60' : ''}`}>
+                    <table aria-label={`Personas de ${territorio.nombre}`} aria-busy={estado.cargando || undefined} className="w-full text-[13px]">
+                        <thead className="bg-[var(--color-primary)] text-white">
+                            <tr>
+                                <th scope="col" className="pl-2 pr-1 py-2.5 text-left text-[10px] font-bold uppercase tracking-wider"><span className="sr-only">Confirmado</span><span aria-hidden="true">Conf.</span></th>
+                                {COLUMNAS.map(c => <th key={c} scope="col" className="px-3 py-2.5 text-left text-[10px] font-bold uppercase tracking-wider">{c}</th>)}
+                            </tr>
+                        </thead>
+                        <tbody>{filas}</tbody>
+                    </table>
+                </div>
             )}
 
             {paginas > 1 && (
