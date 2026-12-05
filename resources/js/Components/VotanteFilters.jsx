@@ -82,6 +82,7 @@ export default function VotanteFilters({ filters, municipios, comunasPorMunicipi
     const [esLider, setEsLider] = useState(isOn(filters.es_lider));
     useEffect(() => { setEsLider(isOn(filters.es_lider)); }, [filters.es_lider]);
     const [militante, setMilitante] = useState(isOn(filters.militante));
+    const [funcionario, setFuncionario] = useState(isOn(filters.funcionario));
     const [campana, setCampana] = useState(filters.campana || '');
     const [evento, setEvento] = useState(filters.evento || '');
     const [asistentesEventos, setAsistentesEventos] = useState(isOn(filters.asistentes_eventos));
@@ -141,6 +142,7 @@ export default function VotanteFilters({ filters, municipios, comunasPorMunicipi
             ...(conReferidos ? { con_referidos: '1' } : {}),
             ...(campanasActivas && esLider ? { es_lider: '1' } : {}),
             ...(militante ? { militante: '1' } : {}),
+            ...(funcionario ? { funcionario: '1' } : {}),
             ...(canViewEventos && evento ? { evento } : {}),
             ...(canViewEventos && !evento && asistentesEventos ? { asistentes_eventos: '1' } : {}),
             ...(porCompletar ? { por_completar: porCompletar } : {}),
@@ -165,6 +167,7 @@ export default function VotanteFilters({ filters, municipios, comunasPorMunicipi
         setConReferidos(false);
         setEsLider(false);
         setMilitante(false);
+        setFuncionario(false);
         setCampana('');
         setEvento('');
         setAsistentesEventos(false);
@@ -184,7 +187,7 @@ export default function VotanteFilters({ filters, municipios, comunasPorMunicipi
 
     // What the URL filters by (the search has its own box), for the badge of the folded Filtros button.
     const activeCount = ['municipio', 'comuna', 'partido', 'nivel_confianza', 'campana', 'evento', 'asistentes_eventos', 'por_completar',
-        'importados_inactivos', 'diferencias', 'nombre_con_numeros', 'verificado', 'gran_elector', 'con_referidos', 'es_lider', 'militante'].filter(k => filters[k]).length
+        'importados_inactivos', 'diferencias', 'nombre_con_numeros', 'verificado', 'gran_elector', 'con_referidos', 'es_lider', 'militante', 'funcionario'].filter(k => filters[k]).length
         + (filters.estado && filters.estado !== 'activos' ? 1 : 0);
 
     return (
@@ -385,6 +388,10 @@ export default function VotanteFilters({ filters, municipios, comunasPorMunicipi
                     <label className={checkLabelCls}>
                         <input type="checkbox" checked={militante} onChange={e => setMilitante(e.target.checked)} className={checkCls} />
                         <span className={checkTextCls}>Militante</span>
+                    </label>
+                    <label className={checkLabelCls}>
+                        <input type="checkbox" checked={funcionario} onChange={e => setFuncionario(e.target.checked)} className={checkCls} />
+                        <span className={checkTextCls}>Funcionario</span>
                     </label>
 
                     <div className="flex gap-2 w-full sm:w-auto sm:ml-auto">

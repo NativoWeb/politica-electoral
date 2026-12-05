@@ -137,6 +137,11 @@ class VotanteController extends Controller
             $query->where('militante', filter_var($request->input('militante'), FILTER_VALIDATE_BOOLEAN));
         }
 
+        // «Funcionario» box of the filter bar: only the fichas marked as funcionario.
+        if ($request->has('funcionario') && $request->input('funcionario') !== null) {
+            $query->where('funcionario', filter_var($request->input('funcionario'), FILTER_VALIDATE_BOOLEAN));
+        }
+
         if ($cardFilters && EsLider::activo($request->user()) && filter_var($request->input('es_lider'), FILTER_VALIDATE_BOOLEAN)) {
             EsLider::where($query);
         }
@@ -184,7 +189,7 @@ class VotanteController extends Controller
             'municipios' => $municipios,
             'comunasPorMunicipio' => $comunasPorMunicipio,
             'filters' => array_merge(
-                $request->only(['search', 'municipio', 'comuna', 'partido', 'nivel_confianza', 'verificado', 'gran_elector', 'militante', 'estado',
+                $request->only(['search', 'municipio', 'comuna', 'partido', 'nivel_confianza', 'verificado', 'gran_elector', 'militante', 'funcionario', 'estado',
                     'por_completar', 'diferencias', 'importados_inactivos']),
                 filter_var($request->input('nombre_con_numeros'), FILTER_VALIDATE_BOOLEAN) ? ['nombre_con_numeros' => '1'] : [],
                 $esLider && filter_var($request->input('es_lider'), FILTER_VALIDATE_BOOLEAN) ? ['es_lider' => '1'] : [],
