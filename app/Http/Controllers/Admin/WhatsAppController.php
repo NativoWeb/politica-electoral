@@ -204,7 +204,7 @@ class WhatsAppController extends Controller
 
         // The page comes from SQL: a campaign has tens of thousands of lideres. The electoral persons (only for the
         // platform) are few: they merge by name with the lideres up to this page.
-        $perPage = 100;
+        $perPage = 15;
         $currentPage = LengthAwarePaginator::resolveCurrentPage();
         $lideresTotal = $lideres ? (clone $lideres)->count() : 0;
         $lideresByName = fn () => (clone $lideres)->orderBy('l.nombre')->orderBy('l.id');
