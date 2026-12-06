@@ -45,22 +45,11 @@ export const getFilteredSummary = (recipients) => ({
 
 export const filterHistoryRecipients = (
     recipients,
-    statusFilter = 'todos',
-    phoneFilter = '',
-    errorReasonFilter = ''
+    statusFilter = 'todos'
 ) => {
-    const phoneQuery = String(phoneFilter ?? '').trim().toLowerCase();
-    const errorQuery = String(errorReasonFilter ?? '').trim().toLowerCase();
-
     return (recipients ?? []).filter((recipient) => {
-        const matchesStatus = statusFilter === 'todos' ||
+        return statusFilter === 'todos' ||
             normalizeStatus(recipient.status) === statusFilter;
-        const matchesPhone = !phoneQuery ||
-            String(recipient.phone ?? '').toLowerCase().includes(phoneQuery);
-        const matchesError = !errorQuery ||
-            String(recipient.error_reason ?? '').toLowerCase().includes(errorQuery);
-
-        return matchesStatus && matchesPhone && matchesError;
     });
 };
 
@@ -348,11 +337,7 @@ export default function WhatsApp({
     ];
 
     const [birthdayStatusFilter, setBirthdayStatusFilter] = useState('todos');
-    const [eventStatusFilter, setEventStatusFilter] = useState('todos');    
-    const [birthdayHistoryPhoneFilter, setBirthdayHistoryPhoneFilter] = useState('');
-    const [birthdayHistoryErrorFilter, setBirthdayHistoryErrorFilter] = useState('');
-    const [eventHistoryPhoneFilter, setEventHistoryPhoneFilter] = useState('');
-    const [eventHistoryErrorFilter, setEventHistoryErrorFilter] = useState('');
+    const [eventStatusFilter, setEventStatusFilter] = useState('todos');
     
     const contactData = contacts?.data ?? [];
 
@@ -1120,16 +1105,12 @@ export default function WhatsApp({
 
     const filteredBirthdayRecipients = filterHistoryRecipients(
         birthdayHistory?.recipients,
-        birthdayStatusFilter,
-        birthdayHistoryPhoneFilter,
-        birthdayHistoryErrorFilter
+        birthdayStatusFilter
     );
 
     const filteredEventRecipients = filterHistoryRecipients(
         eventHistory?.recipients,
-        eventStatusFilter,
-        eventHistoryPhoneFilter,
-        eventHistoryErrorFilter
+        eventStatusFilter
     );
 
     const handleHistoryExport = async ({
@@ -1740,7 +1721,11 @@ export default function WhatsApp({
                                         </div>
                                     )}
 
-                                    <div className="rounded-lg border border-[var(--color-line)] bg-white p-4">
+                                    </div>
+                                    )}
+
+                                    {!isBirthdayTemplate && (
+                                        <div className="order-4 rounded-lg border border-[var(--color-line)] bg-white p-4">
                                             <div className="mb-2 flex items-center justify-between">
                                                 <label className="block text-[11px] font-bold uppercase tracking-wider text-[var(--color-ink)]">
                                                     Vista previa
@@ -1781,7 +1766,6 @@ export default function WhatsApp({
                                                 )}
                                             </div>
                                         </div>
-                                    </div>
                                     )}
                                 </>
                             ) : (
@@ -1886,7 +1870,7 @@ export default function WhatsApp({
 
                                 {birthdayHistory && (
                                     <>
-                                    <div className="grid gap-3 md:grid-cols-3">
+                                    <div className="grid gap-3">
                                         <div>
                                             <label
                                                 htmlFor="birthday-status-filter"
@@ -1906,38 +1890,6 @@ export default function WhatsApp({
                                                     </option>
                                                 ))}
                                             </select>
-                                        </div>
-                                        <div>
-                                            <label
-                                                htmlFor="birthday-history-phone-filter"
-                                                className="mb-1 block text-[11px] font-semibold text-[var(--color-ink)]"
-                                            >
-                                                Filtrar por teléfono
-                                            </label>
-                                            <input
-                                                id="birthday-history-phone-filter"
-                                                type="search"
-                                                value={birthdayHistoryPhoneFilter}
-                                                onChange={(event) => setBirthdayHistoryPhoneFilter(event.target.value)}
-                                                placeholder="Buscar número..."
-                                                className="w-full rounded-lg border border-[var(--color-line)] bg-white px-3 py-2 text-sm text-[var(--color-ink)]"
-                                            />
-                                        </div>
-                                        <div>
-                                            <label
-                                                htmlFor="birthday-history-error-filter"
-                                                className="mb-1 block text-[11px] font-semibold text-[var(--color-ink)]"
-                                            >
-                                                Filtrar por motivo del error
-                                            </label>
-                                            <input
-                                                id="birthday-history-error-filter"
-                                                type="search"
-                                                value={birthdayHistoryErrorFilter}
-                                                onChange={(event) => setBirthdayHistoryErrorFilter(event.target.value)}
-                                                placeholder="Buscar motivo..."
-                                                className="w-full rounded-lg border border-[var(--color-line)] bg-white px-3 py-2 text-sm text-[var(--color-ink)]"
-                                            />
                                         </div>
                                     </div>
                                         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
@@ -2048,14 +2000,19 @@ export default function WhatsApp({
 
                                                                 <td className="px-4 py-3">
                                                                     {normalizeStatus(recipient.status) === 'error' && (
-                                                                        <div className="flex flex-col items-start gap-2">
+                                                                        <div className="flex flex-nowrap items-center gap-1">
                                                                             {recipient.phone && recipient.message_text && (
                                                                                 <button
                                                                                     type="button"
                                                                                     onClick={() => openRecipientWhatsApp(recipient)}
-                                                                                    className="text-[11px] font-semibold text-green-700 hover:underline"
+                                                                                    title="Abrir WhatsApp"
+                                                                                    aria-label="Abrir WhatsApp"
+                                                                                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-green-700 hover:bg-green-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-green-600"
                                                                                 >
-                                                                                    Abrir WhatsApp
+                                                                                    <svg aria-hidden="true" viewBox="0 0 24 24" className="h-4 w-4" fill="currentColor">
+                                                                                        <path fillRule="evenodd" d="M12.04 2C6.58 2 2.14 6.44 2.14 11.9c0 1.75.46 3.46 1.33 4.97L2 22l5.27-1.38a9.9 9.9 0 0 0 4.77 1.22h.01c5.46 0 9.9-4.44 9.9-9.9A9.86 9.86 0 0 0 12.04 2Zm0 18.16h-.01c-1.49 0-2.95-.4-4.22-1.16l-.3-.18-3.13.82.84-3.05-.2-.31a8.21 8.21 0 1 1 7.02 3.88Z" clipRule="evenodd" />
+                                                                                        <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.173-1.289.173-1.413-.074-.124-.272-.198-.57-.347Z" />
+                                                                                    </svg>
                                                                                 </button>
                                                                             )}
 
@@ -2063,16 +2020,16 @@ export default function WhatsApp({
                                                                                 <button
                                                                                     type="button"
                                                                                     onClick={() => openRecipientImage(recipient.image_url)}
-                                                                                    className="text-[11px] font-semibold text-[var(--color-primary)] hover:underline"
+                                                                                    title="Ver imagen"
+                                                                                    aria-label="Ver imagen"
+                                                                                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[var(--color-primary)] hover:bg-gray-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-primary)]"
                                                                                 >
-                                                                                    Ver imagen
+                                                                                    <svg aria-hidden="true" viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                                                                        <rect width="18" height="18" x="3" y="3" rx="2" />
+                                                                                        <circle cx="9" cy="9" r="2" />
+                                                                                        <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" />
+                                                                                    </svg>
                                                                                 </button>
-                                                                            )}
-
-                                                                            {(!recipient.message_text || !recipient.image_url) && (
-                                                                                <span className="text-[10px] text-gray-400">
-                                                                                    Datos no disponibles
-                                                                                </span>
                                                                             )}
                                                                         </div>
                                                                     )}
@@ -2148,7 +2105,7 @@ export default function WhatsApp({
 
                                 {eventHistory && (
                                     <>
-                                        <div className="grid gap-3 md:grid-cols-3">
+                                        <div className="grid gap-3">
                                             <div>
                                                 <label
                                                     htmlFor="event-status-filter"
@@ -2168,38 +2125,6 @@ export default function WhatsApp({
                                                         </option>
                                                     ))}
                                                 </select>
-                                            </div>
-                                            <div>
-                                                <label
-                                                    htmlFor="event-history-phone-filter"
-                                                    className="mb-1 block text-[11px] font-semibold text-[var(--color-ink)]"
-                                                >
-                                                    Filtrar por teléfono
-                                                </label>
-                                                <input
-                                                    id="event-history-phone-filter"
-                                                    type="search"
-                                                    value={eventHistoryPhoneFilter}
-                                                    onChange={(event) => setEventHistoryPhoneFilter(event.target.value)}
-                                                    placeholder="Buscar número..."
-                                                    className="w-full rounded-lg border border-[var(--color-line)] bg-white px-3 py-2 text-sm text-[var(--color-ink)]"
-                                                />
-                                            </div>
-                                            <div>
-                                                <label
-                                                    htmlFor="event-history-error-filter"
-                                                    className="mb-1 block text-[11px] font-semibold text-[var(--color-ink)]"
-                                                >
-                                                    Filtrar por motivo del error
-                                                </label>
-                                                <input
-                                                    id="event-history-error-filter"
-                                                    type="search"
-                                                    value={eventHistoryErrorFilter}
-                                                    onChange={(event) => setEventHistoryErrorFilter(event.target.value)}
-                                                    placeholder="Buscar motivo..."
-                                                    className="w-full rounded-lg border border-[var(--color-line)] bg-white px-3 py-2 text-sm text-[var(--color-ink)]"
-                                                />
                                             </div>
                                         </div>
                                         {/* Resumen */}
@@ -2333,14 +2258,19 @@ export default function WhatsApp({
                                                                 {/* Acciones */}
                                                                 <td className="px-4 py-3">
                                                                     {normalizeStatus(recipient.status) === 'error' && (
-                                                                        <div className="flex flex-col items-start gap-2">
+                                                                        <div className="flex flex-nowrap items-center gap-1">
                                                                             {recipient.phone && recipient.message_text && (
                                                                                 <button
                                                                                     type="button"
                                                                                     onClick={() => openRecipientWhatsApp(recipient)}
-                                                                                    className="text-[11px] font-semibold text-green-700 hover:underline"
+                                                                                    title="Abrir WhatsApp"
+                                                                                    aria-label="Abrir WhatsApp"
+                                                                                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-green-700 hover:bg-green-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-green-600"
                                                                                 >
-                                                                                    Abrir WhatsApp
+                                                                                    <svg aria-hidden="true" viewBox="0 0 24 24" className="h-4 w-4" fill="currentColor">
+                                                                                        <path fillRule="evenodd" d="M12.04 2C6.58 2 2.14 6.44 2.14 11.9c0 1.75.46 3.46 1.33 4.97L2 22l5.27-1.38a9.9 9.9 0 0 0 4.77 1.22h.01c5.46 0 9.9-4.44 9.9-9.9A9.86 9.86 0 0 0 12.04 2Zm0 18.16h-.01c-1.49 0-2.95-.4-4.22-1.16l-.3-.18-3.13.82.84-3.05-.2-.31a8.21 8.21 0 1 1 7.02 3.88Z" clipRule="evenodd" />
+                                                                                        <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.173-1.289.173-1.413-.074-.124-.272-.198-.57-.347Z" />
+                                                                                    </svg>
                                                                                 </button>
                                                                             )}
 
@@ -2348,16 +2278,16 @@ export default function WhatsApp({
                                                                                 <button
                                                                                     type="button"
                                                                                     onClick={() => openRecipientImage(recipient.image_url)}
-                                                                                    className="text-[11px] font-semibold text-[var(--color-primary)] hover:underline"
+                                                                                    title="Ver imagen"
+                                                                                    aria-label="Ver imagen"
+                                                                                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[var(--color-primary)] hover:bg-gray-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-primary)]"
                                                                                 >
-                                                                                    Ver imagen
+                                                                                    <svg aria-hidden="true" viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                                                                        <rect width="18" height="18" x="3" y="3" rx="2" />
+                                                                                        <circle cx="9" cy="9" r="2" />
+                                                                                        <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" />
+                                                                                    </svg>
                                                                                 </button>
-                                                                            )}
-
-                                                                            {(!recipient.message_text || !recipient.image_url) && (
-                                                                                <span className="text-[10px] text-gray-400">
-                                                                                    Datos no disponibles
-                                                                                </span>
                                                                             )}
                                                                         </div>
                                                                     )}

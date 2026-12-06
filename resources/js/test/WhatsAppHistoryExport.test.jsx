@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+    cleanup,
+    fireEvent,
+    render,
+    screen,
+    waitFor,
+    within,
+} from '@testing-library/react';
 import ExcelJS from 'exceljs';
 import WhatsApp, {
     filterHistoryRecipients,
@@ -33,6 +40,15 @@ const eventTemplate = {
         { position: 1, label: 'Nombre' },
         { position: 2, label: 'Evento' },
     ],
+    filters: [],
+};
+
+const birthdayTemplate = {
+    id: 7,
+    name: 'Cumpleaños',
+    meta_name: 'oscarfc',
+    body_text: 'Feliz cumpleaños {{1}}',
+    variables: [],
     filters: [],
 };
 
@@ -92,6 +108,150 @@ describe('resumen del historial de WhatsApp', () => {
     });
 });
 
+describe('vista previa de WhatsApp', () => {
+    it('aparece después de destinatarios y se actualiza al seleccionar uno', () => {
+        render(
+            <WhatsApp
+                contacts={{
+                    data: [{
+                        id: 'preview-contact',
+                        name: 'Ana Pérez',
+                        phone: '3001112233',
+                        birth_date: '1988-04-15',
+                    }],
+                    current_page: 1,
+                    last_page: 1,
+                    per_page: 100,
+                    total: 1,
+                }}
+                templates={[eventTemplate]}
+                filters={{ template_id: eventTemplate.id }}
+            />
+        );
+
+        const customization = screen.getByText('Personalización').parentElement.parentElement;
+        const recipientsSection = screen.getByText('Destinatarios').parentElement;
+        const previewSection = screen.getByText('Vista previa').parentElement.parentElement;
+        const sendSection = screen.getByRole('button', { name: 'Enviar' }).parentElement.parentElement;
+
+        expect(customization.className).toContain('order-1');
+        expect(recipientsSection.className).toContain('order-3');
+        expect(previewSection.className).toContain('order-4');
+        expect(sendSection.className).toContain('order-4');
+        expect(
+            previewSection.compareDocumentPosition(sendSection) & Node.DOCUMENT_POSITION_FOLLOWING
+        ).toBeTruthy();
+
+        fireEvent.click(screen.getByRole('checkbox', { name: 'Seleccionar a Ana Pérez' }));
+        expect(previewSection).toHaveTextContent('Para: Ana Pérez');
+        expect(previewSection).toHaveTextContent('Hola Ana Pérez, te invitamos a {{2}}');
+    });
+});
+
+describe('acciones del historial de WhatsApp', () => {
+    it.each([
+        {
+            history: 'cumpleaños',
+            template: birthdayTemplate,
+            modeButton: /Historial de envíos/,
+            historyUrl: '/admin/whatsapp/birthdays/history',
+        },
+        {
+            history: 'eventos',
+            template: eventTemplate,
+            modeButton: /Historial de eventos/,
+            historyUrl: '/admin/whatsapp/events/history',
+        },
+    ])('muestra y conserva las acciones disponibles para fallidos en $history', async ({
+        template,
+        modeButton,
+        historyUrl,
+    }) => {
+        const historyRecipients = [
+            {
+                id: 'failed-recipient',
+                name: 'Ana Pérez',
+                phone: '3001112233',
+                status: 'error',
+                message_text: 'Mensaje para reenviar',
+                image_url: 'https://example.test/imagen.jpg',
+            },
+            {
+                id: 'sent-recipient',
+                name: 'Luis Díaz',
+                phone: '3002223344',
+                status: 'enviado',
+                message_text: 'Mensaje enviado',
+                image_url: 'https://example.test/enviada.jpg',
+            },
+            {
+                id: 'failed-without-image',
+                name: 'Carlos Ruiz',
+                phone: '3003334455',
+                status: 'error',
+                message_text: 'Mensaje fallido sin imagen',
+                image_url: null,
+            },
+        ];
+        originalFetch = globalThis.fetch;
+        globalThis.fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+            date: '2025-04-02',
+            campaigns_count: 1,
+            recipients_count: historyRecipients.length,
+            recipients: historyRecipients,
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+        const openWindow = vi.spyOn(window, 'open').mockImplementation(() => null);
+
+        render(
+            <WhatsApp
+                contacts={{ data: [], current_page: 1, last_page: 1, per_page: 100, total: 0 }}
+                templates={[template]}
+                filters={{ template_id: template.id }}
+            />
+        );
+
+        fireEvent.click(screen.getByRole('button', { name: modeButton }));
+        fireEvent.click(screen.getByRole('button', { name: 'Consultar historial' }));
+        await screen.findByText('3001112233');
+        expect(globalThis.fetch.mock.calls[0][0]).toContain(historyUrl);
+        expect(screen.getByLabelText('Filtrar por estado')).toBeInTheDocument();
+        expect(screen.queryByLabelText('Filtrar por teléfono')).not.toBeInTheDocument();
+        expect(screen.queryByLabelText('Filtrar por motivo del error')).not.toBeInTheDocument();
+
+        const failedRow = screen.getByText('3001112233').closest('tr');
+        const sentRow = screen.getByText('3002223344').closest('tr');
+        const failedWithoutImageRow = screen.getByText('3003334455').closest('tr');
+        const whatsappButton = within(failedRow).getByRole('button', { name: 'Abrir WhatsApp' });
+        const imageButton = within(failedRow).getByRole('button', { name: 'Ver imagen' });
+
+        expect(whatsappButton).toHaveAttribute('title', 'Abrir WhatsApp');
+        expect(imageButton).toHaveAttribute('title', 'Ver imagen');
+        expect(whatsappButton.textContent).toBe('');
+        expect(imageButton.textContent).toBe('');
+        expect(whatsappButton.parentElement.className).toContain('flex-nowrap');
+        expect(within(sentRow).queryByRole('button', { name: 'Abrir WhatsApp' })).not.toBeInTheDocument();
+        expect(within(sentRow).queryByRole('button', { name: 'Ver imagen' })).not.toBeInTheDocument();
+        expect(within(failedWithoutImageRow).getByRole('button', { name: 'Abrir WhatsApp' }))
+            .toBeInTheDocument();
+        expect(within(failedWithoutImageRow).queryByRole('button', { name: 'Ver imagen' }))
+            .not.toBeInTheDocument();
+
+        fireEvent.click(whatsappButton);
+        expect(openWindow).toHaveBeenLastCalledWith(
+            'https://wa.me/573001112233?text=Mensaje%20para%20reenviar',
+            '_blank',
+            'noopener,noreferrer'
+        );
+
+        fireEvent.click(imageButton);
+        expect(openWindow).toHaveBeenLastCalledWith(
+            'https://example.test/imagen.jpg',
+            '_blank',
+            'noopener,noreferrer'
+        );
+    });
+});
+
 describe('exportación del historial de WhatsApp', () => {
     it('genera un Excel real y un PDF administrativo con los campos y estados originales', async () => {
         const errors = filterHistoryRecipients(recipients, 'error');
@@ -101,10 +261,6 @@ describe('exportación del historial de WhatsApp', () => {
         expect(errors).toHaveLength(1);
         expect(sent).toHaveLength(1);
         expect(filterHistoryRecipients(recipients, 'todos')).toHaveLength(2);
-        expect(filterHistoryRecipients(recipients, 'todos', '300111', 'plantilla'))
-            .toEqual([recipients[0]]);
-        expect(filterHistoryRecipients(recipients, 'todos', '300222', 'plantilla'))
-            .toHaveLength(0);
         expect(getHistoryReportColumns('eventos').map(({ header }) => header)).toEqual([
             'Nombre del destinatario',
             'Número de celular',
@@ -253,15 +409,12 @@ describe('exportación del historial de WhatsApp', () => {
         });
         fireEvent.click(screen.getByRole('button', { name: 'Consultar historial' }));
         await screen.findByText('3001112233');
+        expect(screen.getByLabelText('Filtrar por estado')).toBeInTheDocument();
+        expect(screen.queryByLabelText('Filtrar por teléfono')).not.toBeInTheDocument();
+        expect(screen.queryByLabelText('Filtrar por motivo del error')).not.toBeInTheDocument();
 
         fireEvent.change(screen.getByLabelText('Filtrar por estado'), {
             target: { value: 'error' },
-        });
-        fireEvent.change(screen.getByLabelText('Filtrar por teléfono'), {
-            target: { value: '300111' },
-        });
-        fireEvent.change(screen.getByLabelText('Filtrar por motivo del error'), {
-            target: { value: 'plantilla' },
         });
         expect(screen.getByText('3001112233')).toBeInTheDocument();
         expect(screen.queryByText('3002223344')).not.toBeInTheDocument();
