@@ -1938,7 +1938,7 @@ export default function WhatsApp({
                                             />
                                         </div>
                                     </div>
-                                        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                                        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
                                             {[
                                                 { label: 'Enviados', value: getFilteredSummary(filteredBirthdayRecipients).enviado, style: 'bg-green-50 text-green-700' },
                                                 { label: 'Leídos', value: getFilteredSummary(filteredBirthdayRecipients).leido, style: 'bg-purple-50 text-purple-700' },
@@ -1948,7 +1948,7 @@ export default function WhatsApp({
                                             ].map((item) => (
                                                 <div
                                                     key={item.label}
-                                                    className={`rounded-lg p-4 ${item.style}`}
+                                                    className={`min-w-0 rounded-lg p-3 ${item.style}`}
                                                 >
                                                     <p className="text-[10px] font-bold uppercase tracking-wider">
                                                         {item.label}
@@ -2201,7 +2201,7 @@ export default function WhatsApp({
                                             </div>
                                         </div>
                                         {/* Resumen */}
-                                        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                                        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
                                             {[
                                                 {
                                                     label: 'Enviados',
@@ -2231,7 +2231,7 @@ export default function WhatsApp({
                                             ].map((item) => (
                                                 <div
                                                     key={item.label}
-                                                    className={`rounded-lg p-4 ${item.style}`}
+                                                    className={`min-w-0 rounded-lg p-3 ${item.style}`}
                                                 >
                                                     <p className="text-[10px] font-bold uppercase tracking-wider">
                                                         {item.label}
