@@ -54,11 +54,8 @@ class WhatsAppController extends Controller
     public function index(Request $request)
     {
         $user = $request->user();
-        $source = $request->input('source', 'todos');
-
-        if (!in_array($source, ['todos', 'votantes', 'lideres'], true)) {
-            $source = 'todos';
-        }
+        // The source selector is temporarily disabled; always include both contact sources.
+        $source = 'todos';
 
         $templateId = $request->input('template_id');
         $selectedTemplate = $templateId

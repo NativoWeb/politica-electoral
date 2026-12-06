@@ -92,6 +92,7 @@ class WhatsAppRecipientsPostgresTest extends TestCase
         $first = $this->screen();
 
         $this->assertSame(120, $first['contacts']['total']);
+        $this->assertSame('todos', $first['filters']['source']);
         $this->assertCount(100, $first['contacts']['data']);
         $this->assertSame('Zzwa Persona 000', $first['contacts']['data'][0]['name']);
         $this->assertSame('3009000000', $first['contacts']['data'][0]['phone']);

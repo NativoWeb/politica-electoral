@@ -57,6 +57,25 @@ describe('WhatsApp: saludo de cumpleaños repetido', () => {
         globalThis.fetch = originalFetch;
     });
 
+    it('mantiene oculto el resumen hasta seleccionar una plantilla válida', () => {
+        render(<WhatsApp contacts={contacts} templates={templates} filters={{}} />);
+
+        const templateSelector = screen.getByLabelText('Plantilla');
+        expect(screen.queryByText('0 seleccionados')).not.toBeInTheDocument();
+        expect(screen.queryByText(/Costo aproximado/)).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Enviar' })).not.toBeInTheDocument();
+
+        fireEvent.change(templateSelector, { target: { value: '7' } });
+        expect(screen.getByText('0 seleccionados')).toBeInTheDocument();
+        expect(screen.getByText(/Costo aproximado/)).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Enviar' })).toBeInTheDocument();
+
+        fireEvent.change(templateSelector, { target: { value: '' } });
+        expect(screen.queryByText('0 seleccionados')).not.toBeInTheDocument();
+        expect(screen.queryByText(/Costo aproximado/)).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Enviar' })).not.toBeInTheDocument();
+    });
+
     it('pregunta con un diálogo propio, no con window.confirm, y no marca el envío como hecho', async () => {
         const confirmSpy = vi.spyOn(window, 'confirm');
         answers.push(json(409, { success: false, duplicado: true, message: MENSAJE, enviados: 234, hora: '08:05' }));
@@ -90,6 +109,39 @@ describe('WhatsApp: saludo de cumpleaños repetido', () => {
         expect(prepareBodies[1].get('confirmar_repetido')).toBe('1');
         expect(prepareBodies[1].get('template_id')).toBe('7');
         expect(prepareBodies[1].getAll('contact_ids[]')).toEqual(contacts.data.map((c) => c.id));
+    });
+
+    it('actualiza el costo aproximado con la cantidad seleccionada', () => {
+        renderPage();
+
+        const estimate = screen.getByText(/Costo aproximado/);
+        expect(screen.getAllByRole('columnheader')).toHaveLength(4);
+        expect(screen.getByRole('columnheader', { name: 'Nombre' })).toBeInTheDocument();
+        expect(screen.getByRole('columnheader', { name: 'Número celular' })).toBeInTheDocument();
+        expect(screen.getByRole('columnheader', { name: 'Fecha de nacimiento' })).toBeInTheDocument();
+        expect(screen.getByText('2 seleccionados')).toBeInTheDocument();
+        expect(estimate).toHaveTextContent('US$ 0,03');
+
+        fireEvent.click(screen.getAllByRole('checkbox')[0]);
+        expect(screen.getByText('1 seleccionado')).toBeInTheDocument();
+        expect(estimate).toHaveTextContent('US$ 0,01');
+    });
+
+    it('oculta el selector de origen y siempre prepara envíos con todos los destinatarios', async () => {
+        answers.push(json(200, { message: 'ok', send_id: 10, recipients_count: 2 }));
+        render(<WhatsApp
+            contacts={contacts}
+            templates={templates}
+            filters={{ template_id: 7, source: 'lideres' }}
+        />);
+        fireEvent.click(screen.getByRole('button', { name: 'Seleccionar visibles' }));
+
+        expect(screen.queryByLabelText('Mostrar destinatarios de')).not.toBeInTheDocument();
+
+        fireEvent.click(sendButton());
+
+        await waitFor(() => expect(prepareBodies).toHaveLength(1));
+        expect(prepareBodies[0].get('source')).toBe('todos');
     });
 
     it('«Cancelar» y Esc cierran sin enviar nada más', async () => {

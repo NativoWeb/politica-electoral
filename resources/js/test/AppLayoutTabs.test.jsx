@@ -35,6 +35,17 @@ describe('AppLayout mobile tab bar', () => {
         // The desktop sidebar keeps the full name.
         expect(screen.getAllByText('Empresarios').length).toBeGreaterThan(0);
     });
+
+    it('shows Flujos in the WhatsApp menu without changing its route', () => {
+        page.props.features = { whatsapp: true };
+        render(<AppLayout title="t">x</AppLayout>);
+
+        const flowLink = [...document.querySelectorAll('a')]
+            .find((link) => link.getAttribute('href') === '/admin/whatsapp');
+
+        expect(flowLink).toHaveTextContent('Flujos');
+        expect(flowLink.querySelector('svg')).toHaveClass('w-4', 'h-4', 'shrink-0');
+    });
 });
 
 describe('AppLayout campaign wording and the "Campañas electorales" entry', () => {
