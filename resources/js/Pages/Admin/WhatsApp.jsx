@@ -33,6 +33,16 @@ const COST_PER_WHATSAPP_MESSAGE_USD = 0.0125;
 
 const normalizeStatus = (status) => String(status ?? '').toLowerCase();
 
+export const getFilteredSummary = (recipients) => ({
+    pendiente: recipients.filter((item) => normalizeStatus(item.status) === 'pendiente').length,
+    enviando: recipients.filter((item) => normalizeStatus(item.status) === 'enviando').length,
+    enviado: recipients.filter((item) =>
+        ['enviando', 'enviado', 'leido'].includes(normalizeStatus(item.status))
+    ).length,
+    leido: recipients.filter((item) => normalizeStatus(item.status) === 'leido').length,
+    error: recipients.filter((item) => normalizeStatus(item.status) === 'error').length,
+});
+
 export const filterHistoryRecipients = (
     recipients,
     statusFilter = 'todos',
@@ -1121,14 +1131,6 @@ export default function WhatsApp({
         eventHistoryPhoneFilter,
         eventHistoryErrorFilter
     );
-
-    const getFilteredSummary = (recipients) => ({
-        pendiente: recipients.filter((item) => normalizeStatus(item.status) === 'pendiente').length,
-        enviando: recipients.filter((item) => normalizeStatus(item.status) === 'enviando').length,
-        enviado: recipients.filter((item) => normalizeStatus(item.status) === 'enviado').length,
-        leido: recipients.filter((item) => normalizeStatus(item.status) === 'leido').length,
-        error: recipients.filter((item) => normalizeStatus(item.status) === 'error').length,
-    });
 
     const handleHistoryExport = async ({
         format,

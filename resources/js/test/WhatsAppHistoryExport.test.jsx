@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import ExcelJS from 'exceljs';
-import WhatsApp, { filterHistoryRecipients } from '@/Pages/Admin/WhatsApp';
+import WhatsApp, {
+    filterHistoryRecipients,
+    getFilteredSummary,
+} from '@/Pages/Admin/WhatsApp';
 import { createHistoryExcelBlob } from '@/Pages/Admin/whatsappHistoryExcel';
 import { createHistoryPdfBlob } from '@/Pages/Admin/whatsappHistoryPdf';
 import {
@@ -55,6 +58,38 @@ afterEach(() => {
     } else {
         delete URL.createObjectURL;
     }
+});
+
+describe('resumen del historial de WhatsApp', () => {
+    it('incluye los mensajes leídos en el total enviado sin alterar los demás indicadores', () => {
+        const recipients = [
+            ...Array.from({ length: 8 }, (_, index) => ({
+                id: `sent-${index}`,
+                status: 'enviando',
+            })),
+            ...Array.from({ length: 15 }, (_, index) => ({
+                id: `delivered-${index}`,
+                status: 'enviado',
+            })),
+            ...Array.from({ length: 114 }, (_, index) => ({
+                id: `read-${index}`,
+                status: 'leido',
+            })),
+            ...Array.from({ length: 57 }, (_, index) => ({
+                id: `failed-${index}`,
+                status: 'error',
+            })),
+            { id: 'pending-1', status: 'pendiente' },
+        ];
+
+        expect(getFilteredSummary(recipients)).toEqual({
+            pendiente: 1,
+            enviando: 8,
+            enviado: 137,
+            leido: 114,
+            error: 57,
+        });
+    });
 });
 
 describe('exportación del historial de WhatsApp', () => {
