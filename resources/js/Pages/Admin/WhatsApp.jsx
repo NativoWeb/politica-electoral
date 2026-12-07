@@ -30,6 +30,13 @@ const FILTER_LABELS = {
 
 const FILTER_ORDER = Object.keys(FILTER_LABELS);
 const COST_PER_WHATSAPP_MESSAGE_USD = 0.0125;
+const WHATSAPP_STATUS_DESCRIPTIONS = {
+    'Enviados': 'Mensajes entregados correctamente al destinatario.',
+    'Leídos': 'Mensajes que el destinatario ya leyó.',
+    'Con error': 'Mensajes que no pudieron entregarse.',
+    'Pendientes': 'Mensajes que aún esperan ser enviados.',
+    'En curso': 'Mensajes cuyo envío está en proceso.',
+};
 
 const normalizeStatus = (status) => String(status ?? '').toLowerCase();
 
@@ -1899,17 +1906,32 @@ export default function WhatsApp({
                                                 { label: 'Con error', value: getFilteredSummary(filteredBirthdayRecipients).error, style: 'bg-red-50 text-red-700' },
                                                 { label: 'Pendientes', value: getFilteredSummary(filteredBirthdayRecipients).pendiente, style: 'bg-gray-100 text-gray-700' },
                                                 { label: 'En curso', value: getFilteredSummary(filteredBirthdayRecipients).enviando, style: 'bg-blue-50 text-blue-700' },
-                                            ].map((item) => (
+                                            ].map((item, index) => (
                                                 <div
                                                     key={item.label}
-                                                    className={`min-w-0 rounded-lg p-3 ${item.style}`}
+                                                    className={`group relative min-w-0 rounded-lg p-3 ${item.style}`}
                                                 >
-                                                    <p className="text-[10px] font-bold uppercase tracking-wider">
+                                                    <p className="pr-5 text-[10px] font-bold uppercase tracking-wider">
                                                         {item.label}
                                                     </p>
                                                     <p className="mt-1 text-2xl font-extrabold">
                                                         {item.value}
                                                     </p>
+                                                    <button
+                                                        type="button"
+                                                        aria-label={`Información sobre ${item.label}`}
+                                                        aria-describedby={`whatsapp-birthday-stat-${index}-tooltip`}
+                                                        className="absolute right-2 top-2 flex h-4 w-4 items-center justify-center rounded-full border border-current text-[10px] font-bold leading-none opacity-70 transition-opacity hover:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current"
+                                                    >
+                                                        !
+                                                    </button>
+                                                    <span
+                                                        id={`whatsapp-birthday-stat-${index}-tooltip`}
+                                                        role="tooltip"
+                                                        className="invisible absolute right-0 top-full z-20 mt-2 w-48 rounded-md bg-gray-900 px-3 py-2 text-left text-xs font-normal normal-case leading-relaxed text-white opacity-0 shadow-lg transition-opacity group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100"
+                                                    >
+                                                        {WHATSAPP_STATUS_DESCRIPTIONS[item.label]}
+                                                    </span>
                                                 </div>
                                             ))}
                                         </div>
@@ -2155,17 +2177,32 @@ export default function WhatsApp({
                                                     value: getFilteredSummary(filteredEventRecipients).enviando,
                                                     style: 'bg-blue-50 text-blue-700',
                                                 },
-                                            ].map((item) => (
+                                            ].map((item, index) => (
                                                 <div
                                                     key={item.label}
-                                                    className={`min-w-0 rounded-lg p-3 ${item.style}`}
+                                                    className={`group relative min-w-0 rounded-lg p-3 ${item.style}`}
                                                 >
-                                                    <p className="text-[10px] font-bold uppercase tracking-wider">
+                                                    <p className="pr-5 text-[10px] font-bold uppercase tracking-wider">
                                                         {item.label}
                                                     </p>
                                                     <p className="mt-1 text-2xl font-extrabold">
                                                         {item.value}
                                                     </p>
+                                                    <button
+                                                        type="button"
+                                                        aria-label={`Información sobre ${item.label}`}
+                                                        aria-describedby={`whatsapp-event-stat-${index}-tooltip`}
+                                                        className="absolute right-2 top-2 flex h-4 w-4 items-center justify-center rounded-full border border-current text-[10px] font-bold leading-none opacity-70 transition-opacity hover:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current"
+                                                    >
+                                                        !
+                                                    </button>
+                                                    <span
+                                                        id={`whatsapp-event-stat-${index}-tooltip`}
+                                                        role="tooltip"
+                                                        className="invisible absolute right-0 top-full z-20 mt-2 w-48 rounded-md bg-gray-900 px-3 py-2 text-left text-xs font-normal normal-case leading-relaxed text-white opacity-0 shadow-lg transition-opacity group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100"
+                                                    >
+                                                        {WHATSAPP_STATUS_DESCRIPTIONS[item.label]}
+                                                    </span>
                                                 </div>
                                             ))}
                                         </div>
