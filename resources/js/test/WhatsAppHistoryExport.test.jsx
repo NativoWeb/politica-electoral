@@ -250,6 +250,101 @@ describe('acciones del historial de WhatsApp', () => {
             'noopener,noreferrer'
         );
     });
+
+    it.each([
+        {
+            scenario: 'varias coincidencias',
+            message: 'No se pudo actualizar el celular porque esta persona tiene varios contactos actuales con el mismo número registrado en el historial. Revisa sus contactos antes de realizar el cambio.',
+        },
+        {
+            scenario: 'ninguna coincidencia',
+            message: 'No se pudo actualizar el celular porque el número del historial no coincide con ninguno de los celulares actuales de esta persona. Revisa sus contactos antes de realizar el cambio.',
+        },
+        {
+            scenario: 'registro ambiguo',
+            message: 'No se pudo identificar de forma única el registro de esta persona. Se requiere una revisión manual.',
+        },
+    ])('muestra el mensaje de $scenario y permite reintentar o cancelar', async ({ message }) => {
+        const historyRecipient = {
+            id: 'conflict-recipient',
+            name: 'Ana Pérez',
+            phone: '3001112233',
+            status: 'error',
+            error_reason: 'Número no disponible',
+            message_text: 'Mensaje de prueba',
+            image_url: null,
+        };
+        const historyUrl = '/admin/whatsapp/events/history';
+        const updateUrl = '/admin/whatsapp/history/recipients/conflict-recipient/phone';
+        const json = (body, status = 200) => new Response(JSON.stringify(body), {
+            status,
+            headers: { 'Content-Type': 'application/json' },
+        });
+
+        originalFetch = globalThis.fetch;
+        globalThis.fetch = vi.fn((url, options = {}) => {
+            if (url.startsWith(`${historyUrl}?`)) {
+                return Promise.resolve(json({
+                    date: '2025-04-02',
+                    campaigns_count: 1,
+                    recipients_count: 1,
+                    recipients: [historyRecipient],
+                }));
+            }
+
+            if (url === updateUrl && options.method === 'PATCH') {
+                return Promise.resolve(json({ message }, 409));
+            }
+
+            return Promise.resolve(json({ message: 'Solicitud inesperada.' }, 501));
+        });
+
+        render(
+            <WhatsApp
+                contacts={{ data: [], current_page: 1, last_page: 1, per_page: 100, total: 0 }}
+                templates={[eventTemplate]}
+                filters={{ template_id: eventTemplate.id }}
+            />
+        );
+
+        fireEvent.click(screen.getByRole('button', { name: /Historial de eventos/ }));
+        fireEvent.click(screen.getByRole('button', { name: 'Consultar historial' }));
+        const oldPhone = await screen.findByText('3001112233');
+        const row = oldPhone.closest('tr');
+
+        fireEvent.click(within(row).getByRole('button', { name: 'Editar celular de Ana Pérez' }));
+        const phoneInput = within(row).getByRole('textbox', { name: 'Celular de Ana Pérez' });
+        fireEvent.change(phoneInput, { target: { value: '3012223344' } });
+        fireEvent.click(within(row).getByRole('button', { name: 'Guardar celular de Ana Pérez' }));
+
+        expect(await within(row).findByRole('alert')).toHaveTextContent(message);
+        expect(phoneInput).toHaveValue('3012223344');
+        expect(within(row).getByRole('button', { name: 'Guardar celular de Ana Pérez' }))
+            .toBeEnabled();
+        expect(globalThis.fetch).toHaveBeenLastCalledWith(updateUrl, expect.objectContaining({
+            method: 'PATCH',
+            body: JSON.stringify({ phone: '3012223344' }),
+        }));
+
+        const saveButton = within(row).getByRole('button', { name: 'Guardar celular de Ana Pérez' });
+        fireEvent.click(saveButton);
+        await waitFor(() => expect(saveButton).toBeEnabled());
+
+        const patchRequests = globalThis.fetch.mock.calls.filter(
+            ([url, options]) => url === updateUrl && options.method === 'PATCH'
+        );
+        expect(patchRequests).toHaveLength(2);
+        expect(patchRequests[1][1]).toEqual(expect.objectContaining({
+            method: 'PATCH',
+            body: JSON.stringify({ phone: '3012223344' }),
+        }));
+        expect(within(row).getByRole('alert')).toHaveTextContent(message);
+
+        fireEvent.click(within(row).getByRole('button', { name: 'Cancelar edición del celular de Ana Pérez' }));
+
+        expect(within(row).getByText('3001112233')).toBeInTheDocument();
+        expect(within(row).queryByRole('alert')).not.toBeInTheDocument();
+    });
 });
 
 describe('exportación del historial de WhatsApp', () => {

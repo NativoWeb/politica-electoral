@@ -551,6 +551,10 @@ Route::middleware(['auth', 'password.changed', 'audit'])->group(function () {
             Route::get('/whatsapp/events/history', [WhatsAppController::class, 'eventHistory'])
                 ->name('whatsapp.events.history');
 
+            Route::patch('/whatsapp/history/recipients/{recipientId}/phone', [WhatsAppController::class, 'updateHistoryRecipientPhone'])
+                ->whereNumber('recipientId')
+                ->name('whatsapp.history.recipients.phone');
+
             Route::post('/whatsapp/prepare', [WhatsAppController::class, 'prepare'])
                 ->name('whatsapp.prepare');
 

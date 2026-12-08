@@ -153,6 +153,8 @@ class CampaignAdminTest extends TestCase
             $t->string('value_normalized')->nullable();
             $t->boolean('is_current')->default(true);
             $t->boolean('allow_export')->default(true);
+            $t->string('data_classification')->default('confidential');
+            $t->timestamps();
         });
         Schema::create('candidacies', function (Blueprint $t) {
             $t->uuid('id')->primary();
@@ -677,6 +679,387 @@ class CampaignAdminTest extends TestCase
             ->assertOk()->assertJsonPath('recipients.*.name', ['Ana CD']);
         $this->actingAs($this->adminY)->getJson("/admin/whatsapp/birthdays/history?date={$date}")
             ->assertOk()->assertJsonPath('recipients.*.name', ['Ceci Y']);
+    }
+
+    public function test_birthday_history_phone_edit_updates_only_the_owned_error_lider(): void
+    {
+        $leaderId = $this->lider($this->campY, 'Líder con error');
+        $otherLeaderId = $this->lider($this->campY, 'Otro destinatario');
+        $templateId = $this->template($this->campY, 'Cumpleaños');
+        $sendId = DB::table('whatsapp_sends')->insertGetId([
+            'template_id' => $templateId,
+            'campaign_type' => 'birthday',
+            'campaign_date' => now()->toDateString(),
+            'campaign_id' => $this->campY,
+        ]);
+        $recipientId = DB::table('whatsapp_send_recipients')->insertGetId([
+            'whatsapp_send_id' => $sendId,
+            'person_id' => $leaderId,
+            'name' => 'Líder con error',
+            'phone' => '3001112233',
+            'status' => 'error',
+        ]);
+        $otherRecipientId = DB::table('whatsapp_send_recipients')->insertGetId([
+            'whatsapp_send_id' => $sendId,
+            'person_id' => $otherLeaderId,
+            'name' => 'Otro destinatario',
+            'phone' => '3001112233',
+            'status' => 'pendiente',
+        ]);
+
+        $this->actingAs($this->adminY)
+            ->patchJson("/admin/whatsapp/history/recipients/{$recipientId}/phone", [
+                'phone' => '12345',
+            ])
+            ->assertUnprocessable();
+
+        $this->actingAs($this->adminY)
+            ->patchJson("/admin/whatsapp/history/recipients/{$recipientId}/phone", [
+                'phone' => '+57 301 222 3344',
+            ])
+            ->assertOk()
+            ->assertJsonPath('phone', '+57 301 222 3344');
+
+        $this->assertDatabaseHas('lideres', [
+            'id' => $leaderId,
+            'nombre' => 'Líder con error',
+            'telefono' => '+57 301 222 3344',
+        ]);
+        $this->assertDatabaseHas('lideres', [
+            'id' => $otherLeaderId,
+            'telefono' => '3001112233',
+        ]);
+        $this->assertDatabaseHas('whatsapp_send_recipients', [
+            'id' => $recipientId,
+            'phone' => '+57 301 222 3344',
+            'status' => 'error',
+        ]);
+
+        $this->actingAs($this->adminY)
+            ->patchJson("/admin/whatsapp/history/recipients/{$otherRecipientId}/phone", [
+                'phone' => '3012223344',
+            ])
+            ->assertNotFound();
+
+        $foreignSendId = DB::table('whatsapp_sends')->insertGetId([
+            'template_id' => $this->template($this->campX, 'Cumpleaños X'),
+            'campaign_type' => 'birthday',
+            'campaign_date' => now()->toDateString(),
+            'campaign_id' => $this->campX,
+        ]);
+        $foreignRecipientId = DB::table('whatsapp_send_recipients')->insertGetId([
+            'whatsapp_send_id' => $foreignSendId,
+            'person_id' => (string) Str::uuid(),
+            'name' => 'Destinatario de otra campaña',
+            'phone' => '3001234567',
+            'status' => 'error',
+        ]);
+
+        $this->actingAs($this->adminY)
+            ->patchJson("/admin/whatsapp/history/recipients/{$foreignRecipientId}/phone", [
+                'phone' => '3012223344',
+            ])
+            ->assertNotFound();
+    }
+
+    public function test_event_history_phone_edit_updates_only_the_matching_person_mobile(): void
+    {
+        $personId = (string) Str::uuid();
+        $otherPersonId = (string) Str::uuid();
+        $targetContactId = (string) Str::uuid();
+        $otherContactId = (string) Str::uuid();
+        DB::table('persons')->insert([
+            ['id' => $personId, 'full_name' => 'Persona del evento'],
+            ['id' => $otherPersonId, 'full_name' => 'Otra persona'],
+        ]);
+        DB::table('person_contact_points')->insert([
+            [
+                'id' => $targetContactId,
+                'person_id' => $personId,
+                'type' => 'mobile',
+                'value_raw' => '3001112233',
+                'value_normalized' => '+573001112233',
+                'is_current' => true,
+            ],
+            [
+                'id' => $otherContactId,
+                'person_id' => $personId,
+                'type' => 'mobile',
+                'value_raw' => '3004445566',
+                'value_normalized' => '+573004445566',
+                'is_current' => true,
+            ],
+            [
+                'id' => (string) Str::uuid(),
+                'person_id' => $otherPersonId,
+                'type' => 'mobile',
+                'value_raw' => '3001112233',
+                'value_normalized' => '+573001112233',
+                'is_current' => true,
+            ],
+        ]);
+        $templateId = $this->template(Campaign::DEFAULT_ID, 'Invitacion Evento');
+        DB::table('whatsapp_templates')->where('id', $templateId)->update([
+            'meta_name' => 'invitacion_evento',
+        ]);
+        $sendId = DB::table('whatsapp_sends')->insertGetId([
+            'template_id' => $templateId,
+            'campaign_type' => 'event',
+            'campaign_date' => now()->toDateString(),
+            'campaign_id' => Campaign::DEFAULT_ID,
+        ]);
+        $recipientId = DB::table('whatsapp_send_recipients')->insertGetId([
+            'whatsapp_send_id' => $sendId,
+            'person_id' => $personId,
+            'name' => 'Persona del evento',
+            'phone' => '3001112233',
+            'status' => 'error',
+        ]);
+
+        $this->actingAs($this->adminCd)
+            ->patchJson("/admin/whatsapp/history/recipients/{$recipientId}/phone", [
+                'phone' => '301 222 3344',
+            ])
+            ->assertOk()
+            ->assertJsonPath('phone', '301 222 3344');
+
+        $this->assertDatabaseHas('persons', [
+            'id' => $personId,
+            'full_name' => 'Persona del evento',
+        ]);
+        $this->assertDatabaseHas('person_contact_points', [
+            'id' => $targetContactId,
+            'value_raw' => '301 222 3344',
+            'value_normalized' => '+573012223344',
+        ]);
+        $this->assertDatabaseHas('person_contact_points', [
+            'id' => $otherContactId,
+            'value_raw' => '3004445566',
+            'value_normalized' => '+573004445566',
+        ]);
+        $this->assertDatabaseHas('person_contact_points', [
+            'person_id' => $otherPersonId,
+            'value_raw' => '3001112233',
+        ]);
+        $this->assertDatabaseHas('whatsapp_send_recipients', [
+            'id' => $recipientId,
+            'phone' => '301 222 3344',
+            'status' => 'error',
+        ]);
+    }
+
+    public function test_event_history_phone_edit_rejects_multiple_matching_mobiles_without_changes(): void
+    {
+        $personId = (string) Str::uuid();
+        $contactIds = [(string) Str::uuid(), (string) Str::uuid()];
+        DB::table('persons')->insert([
+            'id' => $personId,
+            'full_name' => 'Persona con celulares duplicados',
+        ]);
+        foreach ($contactIds as $contactId) {
+            DB::table('person_contact_points')->insert([
+                'id' => $contactId,
+                'person_id' => $personId,
+                'type' => 'mobile',
+                'value_raw' => '3001112233',
+                'value_normalized' => '+573001112233',
+                'is_current' => true,
+            ]);
+        }
+
+        $sendId = DB::table('whatsapp_sends')->insertGetId([
+            'template_id' => $this->template(Campaign::DEFAULT_ID, 'Invitacion Evento'),
+            'campaign_type' => 'event',
+            'campaign_date' => now()->toDateString(),
+            'campaign_id' => Campaign::DEFAULT_ID,
+        ]);
+        $recipientId = DB::table('whatsapp_send_recipients')->insertGetId([
+            'whatsapp_send_id' => $sendId,
+            'person_id' => $personId,
+            'name' => 'Persona con celulares duplicados',
+            'phone' => '3001112233',
+            'status' => 'error',
+        ]);
+
+        $this->actingAs($this->adminCd)
+            ->patchJson("/admin/whatsapp/history/recipients/{$recipientId}/phone", [
+                'phone' => '3012223344',
+            ])
+            ->assertStatus(409)
+            ->assertJsonPath(
+                'message',
+                'No se pudo actualizar el celular porque esta persona tiene varios contactos actuales con el mismo número registrado en el historial. Revisa sus contactos antes de realizar el cambio.'
+            );
+
+        foreach ($contactIds as $contactId) {
+            $this->assertDatabaseHas('person_contact_points', [
+                'id' => $contactId,
+                'value_raw' => '3001112233',
+                'value_normalized' => '+573001112233',
+                'is_current' => true,
+            ]);
+        }
+        $this->assertDatabaseHas('whatsapp_send_recipients', [
+            'id' => $recipientId,
+            'phone' => '3001112233',
+            'status' => 'error',
+        ]);
+    }
+
+    public function test_event_history_phone_edit_rejects_unmatched_current_mobile_without_changes(): void
+    {
+        $personId = (string) Str::uuid();
+        $contactId = (string) Str::uuid();
+        DB::table('persons')->insert([
+            'id' => $personId,
+            'full_name' => 'Persona con otro celular',
+        ]);
+        DB::table('person_contact_points')->insert([
+            'id' => $contactId,
+            'person_id' => $personId,
+            'type' => 'mobile',
+            'value_raw' => '3004445566',
+            'value_normalized' => '+573004445566',
+            'is_current' => true,
+        ]);
+        $sendId = DB::table('whatsapp_sends')->insertGetId([
+            'template_id' => $this->template(Campaign::DEFAULT_ID, 'Invitacion Evento'),
+            'campaign_type' => 'event',
+            'campaign_date' => now()->toDateString(),
+            'campaign_id' => Campaign::DEFAULT_ID,
+        ]);
+        $recipientId = DB::table('whatsapp_send_recipients')->insertGetId([
+            'whatsapp_send_id' => $sendId,
+            'person_id' => $personId,
+            'name' => 'Persona con otro celular',
+            'phone' => '3001112233',
+            'status' => 'error',
+        ]);
+
+        $this->actingAs($this->adminCd)
+            ->patchJson("/admin/whatsapp/history/recipients/{$recipientId}/phone", [
+                'phone' => '3012223344',
+            ])
+            ->assertStatus(409)
+            ->assertJsonPath(
+                'message',
+                'No se pudo actualizar el celular porque el número del historial no coincide con ninguno de los celulares actuales de esta persona. Revisa sus contactos antes de realizar el cambio.'
+            );
+
+        $this->assertDatabaseHas('person_contact_points', [
+            'id' => $contactId,
+            'value_raw' => '3004445566',
+            'value_normalized' => '+573004445566',
+            'is_current' => true,
+        ]);
+        $this->assertDatabaseHas('whatsapp_send_recipients', [
+            'id' => $recipientId,
+            'phone' => '3001112233',
+            'status' => 'error',
+        ]);
+    }
+
+    public function test_event_history_phone_edit_creates_mobile_when_person_has_no_current_mobile(): void
+    {
+        $personId = (string) Str::uuid();
+        $inactiveContactId = (string) Str::uuid();
+        DB::table('persons')->insert([
+            'id' => $personId,
+            'full_name' => 'Persona sin celular actual',
+        ]);
+        DB::table('person_contact_points')->insert([
+            'id' => $inactiveContactId,
+            'person_id' => $personId,
+            'type' => 'mobile',
+            'value_raw' => '3001112233',
+            'value_normalized' => '+573001112233',
+            'is_current' => false,
+        ]);
+        $sendId = DB::table('whatsapp_sends')->insertGetId([
+            'template_id' => $this->template(Campaign::DEFAULT_ID, 'Invitacion Evento'),
+            'campaign_type' => 'event',
+            'campaign_date' => now()->toDateString(),
+            'campaign_id' => Campaign::DEFAULT_ID,
+        ]);
+        $recipientId = DB::table('whatsapp_send_recipients')->insertGetId([
+            'whatsapp_send_id' => $sendId,
+            'person_id' => $personId,
+            'name' => 'Persona sin celular actual',
+            'phone' => '3001112233',
+            'status' => 'error',
+        ]);
+
+        $this->actingAs($this->adminCd)
+            ->patchJson("/admin/whatsapp/history/recipients/{$recipientId}/phone", [
+                'phone' => '3012223344',
+            ])
+            ->assertOk()
+            ->assertJsonPath('phone', '3012223344');
+
+        $this->assertDatabaseHas('person_contact_points', [
+            'id' => $inactiveContactId,
+            'value_raw' => '3001112233',
+            'is_current' => false,
+        ]);
+        $this->assertDatabaseHas('person_contact_points', [
+            'person_id' => $personId,
+            'type' => 'mobile',
+            'value_raw' => '3012223344',
+            'value_normalized' => '+573012223344',
+            'is_current' => true,
+        ]);
+        $this->assertDatabaseHas('whatsapp_send_recipients', [
+            'id' => $recipientId,
+            'phone' => '3012223344',
+            'status' => 'error',
+        ]);
+    }
+
+    public function test_history_phone_edit_rejects_ambiguous_leader_and_person_without_changes(): void
+    {
+        $personId = $this->lider(Campaign::DEFAULT_ID, 'Líder ambiguo');
+        DB::table('persons')->insert([
+            'id' => $personId,
+            'full_name' => 'Persona ambigua',
+        ]);
+        $sendId = DB::table('whatsapp_sends')->insertGetId([
+            'template_id' => $this->template(Campaign::DEFAULT_ID, 'Cumpleaños'),
+            'campaign_type' => 'birthday',
+            'campaign_date' => now()->toDateString(),
+            'campaign_id' => Campaign::DEFAULT_ID,
+        ]);
+        $recipientId = DB::table('whatsapp_send_recipients')->insertGetId([
+            'whatsapp_send_id' => $sendId,
+            'person_id' => $personId,
+            'name' => 'Líder ambiguo',
+            'phone' => '3001112233',
+            'status' => 'error',
+        ]);
+
+        $this->actingAs($this->adminCd)
+            ->patchJson("/admin/whatsapp/history/recipients/{$recipientId}/phone", [
+                'phone' => '3012223344',
+            ])
+            ->assertStatus(409)
+            ->assertJsonPath(
+                'message',
+                'No se pudo identificar de forma única el registro de esta persona. Se requiere una revisión manual.'
+            );
+
+        $this->assertDatabaseHas('lideres', [
+            'id' => $personId,
+            'nombre' => 'Líder ambiguo',
+            'telefono' => '3001112233',
+        ]);
+        $this->assertDatabaseHas('persons', [
+            'id' => $personId,
+            'full_name' => 'Persona ambigua',
+        ]);
+        $this->assertDatabaseHas('whatsapp_send_recipients', [
+            'id' => $recipientId,
+            'phone' => '3001112233',
+            'status' => 'error',
+        ]);
     }
 
     // --- Shared props ---

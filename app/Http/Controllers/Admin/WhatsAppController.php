@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Campaign;
 use App\Models\Lider;
 use App\Models\Person;
+use App\Models\PersonContactPoint;
 use App\Models\WhatsAppSend;
 use App\Models\WhatsAppSendRecipient;
 use App\Models\WhatsAppTemplate;
@@ -1462,6 +1463,138 @@ class WhatsAppController extends Controller
         ]);
     }
 
+    public function updateHistoryRecipientPhone(Request $request, int $recipientId)
+    {
+        $validated = $request->validate([
+            'phone' => ['required', 'string', 'max:30', 'regex:/^[0-9+\s().-]+$/'],
+        ]);
+        $phone = trim($validated['phone']);
+        $phoneDigits = preg_replace('/\D+/', '', $phone);
+
+        if (strlen($phoneDigits) < 10 || strlen($phoneDigits) > 15) {
+            return response()->json([
+                'message' => 'Ingresa un número de celular válido (entre 10 y 15 dígitos).',
+            ], 422);
+        }
+
+        $updatedRecipient = DB::transaction(function () use (
+            $recipientId,
+            $phone,
+            $phoneDigits
+        ) {
+            $recipient = WhatsAppSendRecipient::query()
+                ->whereKey($recipientId)
+                ->whereRaw('LOWER(status) = ?', ['error'])
+                ->whereHas('send', function ($query) {
+                    $query->where('campaign_id', $this->ownCampaignId())
+                        ->where(function ($typeQuery) {
+                            $typeQuery->where('campaign_type', 'birthday')
+                                ->orWhere(function ($eventQuery) {
+                                    $eventQuery->where('campaign_type', 'event')
+                                        ->whereHas('template', fn ($templateQuery) => $templateQuery
+                                            ->where('meta_name', 'invitacion_evento'));
+                                });
+                        });
+                })
+                ->lockForUpdate()
+                ->first();
+
+            if (! $recipient) {
+                abort(404, 'El destinatario no existe, no pertenece a esta campaña o ya no tiene estado de error.');
+            }
+
+            $leader = DB::table('lideres')
+                ->where('id', $recipient->person_id)
+                ->where('campaign_id', $this->ownCampaignId())
+                ->lockForUpdate()
+                ->first();
+
+            $person = Person::query()
+                ->whereKey($recipient->person_id)
+                ->whereNull('merged_into_id')
+                ->lockForUpdate()
+                ->first();
+
+            if ($leader && $person) {
+                abort(409, 'No se pudo identificar de forma única el registro de esta persona. Se requiere una revisión manual.');
+            }
+
+            if ($leader) {
+                DB::table('lideres')
+                    ->where('id', $recipient->person_id)
+                    ->where('campaign_id', $this->ownCampaignId())
+                    ->update([
+                        'telefono' => $phone,
+                        'updated_at' => now(),
+                    ]);
+            } elseif ($person && $this->includesPersons()) {
+                $contacts = PersonContactPoint::query()
+                    ->where('person_id', $person->id)
+                    ->where('type', 'mobile')
+                    ->where('is_current', true)
+                    ->lockForUpdate()
+                    ->get();
+
+                $oldPhoneKey = $this->historyPhoneKey($recipient->phone);
+                $matchingContacts = $oldPhoneKey === ''
+                    ? collect()
+                    : $contacts->filter(fn (PersonContactPoint $contact) => (
+                        $this->historyPhoneKey($contact->value_normalized)
+                            === $oldPhoneKey
+                        || $this->historyPhoneKey($contact->value_raw)
+                            === $oldPhoneKey
+                    ));
+
+                if ($contacts->isEmpty()) {
+                    PersonContactPoint::create([
+                        'person_id' => $person->id,
+                        'type' => 'mobile',
+                        'value_raw' => $phone,
+                        'value_normalized' => $this->normalizedHistoryPhone($phoneDigits),
+                        'is_current' => true,
+                        'data_classification' => 'confidential',
+                    ]);
+                } elseif ($matchingContacts->count() !== 1) {
+                    abort(409, $matchingContacts->isNotEmpty()
+                        ? 'No se pudo actualizar el celular porque esta persona tiene varios contactos actuales con el mismo número registrado en el historial. Revisa sus contactos antes de realizar el cambio.'
+                        : 'No se pudo actualizar el celular porque el número del historial no coincide con ninguno de los celulares actuales de esta persona. Revisa sus contactos antes de realizar el cambio.');
+                } else {
+                    $matchingContacts->first()->update([
+                        'value_raw' => $phone,
+                        'value_normalized' => $this->normalizedHistoryPhone($phoneDigits),
+                    ]);
+                }
+            } else {
+                abort(404, 'No se encontró el registro personal del destinatario en esta campaña.');
+            }
+
+            $recipient->update(['phone' => $phone]);
+
+            return $recipient->fresh();
+        });
+
+        return response()->json([
+            'success' => true,
+            'recipient_id' => $updatedRecipient->id,
+            'phone' => $updatedRecipient->phone,
+        ]);
+    }
+
+    private function historyPhoneKey(?string $phone): string
+    {
+        $digits = preg_replace('/\D+/', '', (string) $phone);
+
+        return strlen($digits) === 12 && str_starts_with($digits, '57')
+            ? substr($digits, 2)
+            : $digits;
+    }
+
+    private function normalizedHistoryPhone(string $digits): string
+    {
+        return strlen($digits) === 10
+            ? '+57'.$digits
+            : '+'.$digits;
+    }
 
     // Bulk WhatsApp works on the user's OWN campaign only: its templates, its sends and its lideres, never a
     // subcampaign's (the root campaign does not message the lideres of its subcampaigns).

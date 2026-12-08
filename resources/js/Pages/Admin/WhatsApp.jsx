@@ -3,7 +3,10 @@ import ConfirmDialog from '@/Components/ConfirmDialog';
 import { Head, router } from '@inertiajs/react';
 import {
     DocumentArrowDownIcon,
+    CheckIcon,
+    PencilSquareIcon,
     TableCellsIcon,
+    XMarkIcon,
 } from '@heroicons/react/24/outline';
 import { useMemo, useState, useEffect } from 'react';
 import { getHistoryReportFilename } from './whatsappHistoryReportData';
@@ -319,6 +322,9 @@ export default function WhatsApp({
     const [birthdayHistory, setBirthdayHistory] = useState(null);
     const [birthdayHistoryLoading, setBirthdayHistoryLoading] = useState(false);
     const [birthdayHistoryError, setBirthdayHistoryError] = useState('');
+    const [editingHistoryPhone, setEditingHistoryPhone] = useState(null);
+    const [savingHistoryPhoneId, setSavingHistoryPhoneId] = useState(null);
+    const [historyPhoneFeedback, setHistoryPhoneFeedback] = useState(null);
 
         // Historial de eventos
     const [eventMode, setEventMode] = useState('manual');
@@ -970,6 +976,172 @@ export default function WhatsApp({
         } finally {
             setEventHistoryLoading(false);
         }
+    };
+
+    const saveHistoryRecipientPhone = async (recipient, historyType) => {
+        if (
+            !editingHistoryPhone
+            || editingHistoryPhone.id !== recipient.id
+            || editingHistoryPhone.type !== historyType
+        ) {
+            return;
+        }
+
+        const phone = editingHistoryPhone.value.trim();
+
+        if (!phone) {
+            setHistoryPhoneFeedback({
+                recipientId: recipient.id,
+                type: 'error',
+                message: 'Ingresa un número de celular.',
+            });
+            return;
+        }
+
+        setSavingHistoryPhoneId(recipient.id);
+        setHistoryPhoneFeedback(null);
+
+        try {
+            const response = await fetch(
+                `/admin/whatsapp/history/recipients/${recipient.id}/phone`,
+                {
+                    method: 'PATCH',
+                    headers: {
+                        Accept: 'application/json',
+                        'Content-Type': 'application/json',
+                        'X-Requested-With': 'XMLHttpRequest',
+                        'X-CSRF-TOKEN':
+                            document.querySelector('meta[name="csrf-token"]')
+                                ?.getAttribute('content') ?? '',
+                    },
+                    body: JSON.stringify({ phone }),
+                }
+            );
+            const data = await response.json();
+
+            if (!response.ok) {
+                throw new Error(
+                    data?.message ?? 'No fue posible actualizar el celular.'
+                );
+            }
+
+            const savedPhone = data.phone ?? phone;
+            const updateHistory = (setHistory) => setHistory((history) => (
+                history
+                    ? {
+                        ...history,
+                        recipients: history.recipients.map((item) => (
+                            item.id === recipient.id
+                                ? { ...item, phone: savedPhone }
+                                : item
+                        )),
+                    }
+                    : history
+            ));
+
+            if (historyType === 'birthday') {
+                updateHistory(setBirthdayHistory);
+            } else {
+                updateHistory(setEventHistory);
+            }
+
+            setEditingHistoryPhone(null);
+            setHistoryPhoneFeedback({
+                recipientId: recipient.id,
+                type: 'success',
+                message: 'El número de celular se actualizó correctamente.',
+            });
+        } catch (error) {
+            setHistoryPhoneFeedback({
+                recipientId: recipient.id,
+                type: 'error',
+                message: error?.message ?? 'Ocurrió un error al guardar el celular.',
+            });
+        } finally {
+            setSavingHistoryPhoneId(null);
+        }
+    };
+
+    const renderHistoryPhone = (recipient, historyType) => {
+        const isEditing = editingHistoryPhone?.id === recipient.id
+            && editingHistoryPhone?.type === historyType;
+        const feedback = historyPhoneFeedback?.recipientId === recipient.id
+            ? historyPhoneFeedback
+            : null;
+
+        return (
+            <div className="space-y-1">
+                {isEditing ? (
+                    <div className="flex items-center gap-1">
+                        <input
+                            type="tel"
+                            value={editingHistoryPhone.value}
+                            onChange={(event) => setEditingHistoryPhone((current) => (
+                                current
+                                    ? { ...current, value: event.target.value }
+                                    : current
+                            ))}
+                            maxLength={30}
+                            aria-label={`Celular de ${recipient.name}`}
+                            className="w-32 min-w-0 rounded-md border border-[var(--color-line)] bg-white px-2 py-1 text-[11px] text-[var(--color-ink)] focus:border-[var(--color-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)]"
+                        />
+                        <button
+                            type="button"
+                            onClick={() => saveHistoryRecipientPhone(recipient, historyType)}
+                            disabled={savingHistoryPhoneId === recipient.id}
+                            title="Guardar número"
+                            aria-label={`Guardar celular de ${recipient.name}`}
+                            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-green-700 hover:bg-green-50 disabled:opacity-50"
+                        >
+                            <CheckIcon className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setEditingHistoryPhone(null);
+                                setHistoryPhoneFeedback(null);
+                            }}
+                            disabled={savingHistoryPhoneId === recipient.id}
+                            title="Cancelar edición"
+                            aria-label={`Cancelar edición del celular de ${recipient.name}`}
+                            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-gray-500 hover:bg-gray-100 disabled:opacity-50"
+                        >
+                            <XMarkIcon className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                    </div>
+                ) : (
+                    <div className="flex items-center gap-1">
+                        <span>{recipient.phone || 'Sin celular'}</span>
+                        {normalizeStatus(recipient.status) === 'error' && (
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setEditingHistoryPhone({
+                                        id: recipient.id,
+                                        type: historyType,
+                                        value: recipient.phone ?? '',
+                                    });
+                                    setHistoryPhoneFeedback(null);
+                                }}
+                                title="Editar celular"
+                                aria-label={`Editar celular de ${recipient.name}`}
+                                className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-gray-500 hover:bg-gray-100 hover:text-[var(--color-primary)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-primary)]"
+                            >
+                                <PencilSquareIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                            </button>
+                        )}
+                    </div>
+                )}
+                {feedback && (
+                    <p
+                        role={feedback.type === 'error' ? 'alert' : 'status'}
+                        className={`text-[10px] ${feedback.type === 'error' ? 'text-red-600' : 'text-green-700'}`}
+                    >
+                        {feedback.message}
+                    </p>
+                )}
+            </div>
+        );
     };
 
     // Consulta las analíticas semanales almacenadas en Laravel.
@@ -1999,7 +2171,7 @@ export default function WhatsApp({
                                                                     </p>
                                                                 </td>
                                                                 <td className="px-4 py-3 text-[11px] text-[var(--color-ink)]">
-                                                                    {recipient.phone || 'Sin celular'}
+                                                                    {renderHistoryPhone(recipient, 'birthday')}
                                                                 </td>
                                                                 <td className="px-4 py-3 text-[11px] text-[var(--color-ink)]">
                                                                     {formatBirthDate(recipient.birth_date)}
@@ -2271,7 +2443,7 @@ export default function WhatsApp({
                                                                 </td>
 
                                                                 <td className="px-4 py-3 text-[11px] text-[var(--color-ink)]">
-                                                                    {recipient.phone || 'Sin celular'}
+                                                                    {renderHistoryPhone(recipient, 'event')}
                                                                 </td>
 
 
