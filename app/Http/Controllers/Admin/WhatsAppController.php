@@ -2,7 +2,11 @@
 
 namespace App\Http\Controllers\Admin;
 
+use App\Actions\Votantes\UpdateVotante;
+use App\Http\Controllers\Concerns\ScopesTerritory;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Eventos\AttendeeInput;
+use App\Models\AuditLog;
 use App\Models\Campaign;
 use App\Models\Lider;
 use App\Models\Person;
@@ -24,6 +28,8 @@ use Inertia\Inertia;
 
 class WhatsAppController extends Controller
 {
+    use ScopesTerritory;
+
     // The screen's template filters over the lideres, in SQL: field => expression of the contact value it shows.
     private const CONTACT_FILTER_SQL = [
         'provincia' => 'l.provincia',
@@ -1468,14 +1474,20 @@ class WhatsAppController extends Controller
         $validated = $request->validate([
             'phone' => ['required', 'string', 'max:30', 'regex:/^[0-9+\s().-]+$/'],
         ]);
-        $phone = trim($validated['phone']);
-        $phoneDigits = preg_replace('/\D+/', '', $phone);
+        // Digits without the 57 country code: what lideres.telefono holds and what is validated below.
+        $phone = AttendeeInput::phone($validated['phone']);
 
-        if (strlen($phoneDigits) < 10 || strlen($phoneDigits) > 15) {
+        if ($phone === null || ! preg_match('/^3\d{9}$/', $phone)) {
             return response()->json([
-                'message' => 'Ingresa un número de celular válido (entre 10 y 15 dígitos).',
+                'message' => 'Ingresa un celular colombiano de 10 dígitos que empiece por 3 (se acepta el +57).',
             ], 422);
         }
+        if (preg_match('/^3(\d)\1{8}$/', $phone) || $phone === '3123456789') {
+            return response()->json([
+                'message' => 'Ese número de celular no parece real. Revísalo e inténtalo de nuevo.',
+            ], 422);
+        }
+        $phoneDigits = $phone;
 
         $updatedRecipient = DB::transaction(function () use (
             $recipientId,
@@ -1520,14 +1532,25 @@ class WhatsAppController extends Controller
             }
 
             if ($leader) {
-                DB::table('lideres')
-                    ->where('id', $recipient->person_id)
-                    ->where('campaign_id', $this->ownCampaignId())
-                    ->update([
-                        'telefono' => $phone,
-                        'updated_at' => now(),
-                    ]);
+                // A ficha outside the user's territory is refused before anything else is said about it.
+                $this->authorizeLiderRow($leader, true);
+
+                if ($leader->fallecido || ! $leader->is_active) {
+                    abort(422, $leader->fallecido
+                        ? 'Esta persona figura como fallecida y no recibe mensajes. No se cambió el celular.'
+                        : 'Esta persona está inactiva y no recibe mensajes. No se cambió el celular.');
+                }
+
+                // The ficha's normal path: before/after of the change and the pending "Teléfono" cleared.
+                $action = app(UpdateVotante::class);
+                $action->handle($leader->id, ['telefono' => $phone]);
+                $this->auditHistoryPhone('lider', $leader->id, $recipient->id, $action->before, $action->after);
+                // lideres.telefono holds the 10 digits, and so does the recipient of a ficha (birthday list).
+                $recipientPhone = $phone;
             } elseif ($person && $this->includesPersons()) {
+                $this->authorizePersonOrLider($person->id, true);
+                // person_contact_points.value_normalized is E.164 (+57...), and so is the recipient of a person.
+                $recipientPhone = $this->normalizedHistoryPhone($phoneDigits);
                 $contacts = PersonContactPoint::query()
                     ->where('person_id', $person->id)
                     ->where('type', 'mobile')
@@ -1550,25 +1573,29 @@ class WhatsAppController extends Controller
                         'person_id' => $person->id,
                         'type' => 'mobile',
                         'value_raw' => $phone,
-                        'value_normalized' => $this->normalizedHistoryPhone($phoneDigits),
+                        'value_normalized' => $recipientPhone,
                         'is_current' => true,
                         'data_classification' => 'confidential',
                     ]);
+                    $this->auditHistoryPhone('persona', $person->id, $recipient->id, [], ['telefono' => $recipientPhone]);
                 } elseif ($matchingContacts->count() !== 1) {
                     abort(409, $matchingContacts->isNotEmpty()
                         ? 'No se pudo actualizar el celular porque esta persona tiene varios contactos actuales con el mismo número registrado en el historial. Revisa sus contactos antes de realizar el cambio.'
                         : 'No se pudo actualizar el celular porque el número del historial no coincide con ninguno de los celulares actuales de esta persona. Revisa sus contactos antes de realizar el cambio.');
                 } else {
-                    $matchingContacts->first()->update([
+                    $contact = $matchingContacts->first();
+                    $previous = $contact->value_normalized ?: $contact->value_raw;
+                    $contact->update([
                         'value_raw' => $phone,
-                        'value_normalized' => $this->normalizedHistoryPhone($phoneDigits),
+                        'value_normalized' => $recipientPhone,
                     ]);
+                    $this->auditHistoryPhone('persona', $person->id, $recipient->id, ['telefono' => $previous], ['telefono' => $recipientPhone]);
                 }
             } else {
                 abort(404, 'No se encontró el registro personal del destinatario en esta campaña.');
             }
 
-            $recipient->update(['phone' => $phone]);
+            $recipient->update(['phone' => $recipientPhone]);
 
             return $recipient->fresh();
         });
@@ -1577,6 +1604,26 @@ class WhatsAppController extends Controller
             'success' => true,
             'recipient_id' => $updatedRecipient->id,
             'phone' => $updatedRecipient->phone,
+        ]);
+    }
+
+    // Trace on the ficha or person itself; AuditLog masks the numbers to their last 4 digits.
+    private function auditHistoryPhone(string $entity, string $id, int $recipientId, array $before, array $after): void
+    {
+        if ($before === $after) {
+            return;
+        }
+
+        AuditLog::create([
+            'user_id' => request()->user()?->id,
+            'action' => 'WHATSAPP_HISTORY_PHONE_UPDATE',
+            'entity_type' => $entity,
+            'entity_id' => $id,
+            'metadata' => ['recipient_id' => $recipientId],
+            'before_state' => $before ?: null,
+            'after_state' => $after,
+            'ip_address' => request()->ip(),
+            'user_agent' => request()->userAgent(),
         ]);
     }
 

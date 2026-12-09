@@ -718,12 +718,12 @@ class CampaignAdminTest extends TestCase
                 'phone' => '+57 301 222 3344',
             ])
             ->assertOk()
-            ->assertJsonPath('phone', '+57 301 222 3344');
+            ->assertJsonPath('phone', '3012223344');
 
         $this->assertDatabaseHas('lideres', [
             'id' => $leaderId,
             'nombre' => 'Líder con error',
-            'telefono' => '+57 301 222 3344',
+            'telefono' => '3012223344',
         ]);
         $this->assertDatabaseHas('lideres', [
             'id' => $otherLeaderId,
@@ -731,7 +731,7 @@ class CampaignAdminTest extends TestCase
         ]);
         $this->assertDatabaseHas('whatsapp_send_recipients', [
             'id' => $recipientId,
-            'phone' => '+57 301 222 3344',
+            'phone' => '3012223344',
             'status' => 'error',
         ]);
 
@@ -760,6 +760,185 @@ class CampaignAdminTest extends TestCase
                 'phone' => '3012223344',
             ])
             ->assertNotFound();
+    }
+
+    // Send of $campaignId with one recipient (in $status) for $personId.
+    private function historyRecipient(string $personId, string $campaignId = Campaign::DEFAULT_ID, string $status = 'error'): int
+    {
+        $sendId = DB::table('whatsapp_sends')->insertGetId([
+            'template_id' => $this->template($campaignId, 'Cumpleaños '.Str::random(4)),
+            'campaign_type' => 'birthday',
+            'campaign_date' => now()->toDateString(),
+            'campaign_id' => $campaignId,
+        ]);
+
+        return DB::table('whatsapp_send_recipients')->insertGetId([
+            'whatsapp_send_id' => $sendId, 'person_id' => $personId, 'name' => 'Destinatario',
+            'phone' => '3001112233', 'status' => $status,
+        ]);
+    }
+
+    private function phoneUrl(int $recipientId): string
+    {
+        return "/admin/whatsapp/history/recipients/{$recipientId}/phone";
+    }
+
+    private function limitedUser(string $key, string $campaignId, string $role, array $permissions, string $geoId): User
+    {
+        $user = $this->user($key, $campaignId, $role, $permissions);
+        $user->forceFill(['territory_scope' => [$geoId]])->save();
+
+        return $user->fresh();
+    }
+
+    public function test_history_phone_edit_refuses_a_ficha_outside_the_users_territory_without_changes(): void
+    {
+        $otherMun = (string) Str::uuid();
+        DB::table('geographic_units')->insert(['id' => $otherMun, 'type' => 'municipality', 'canonical_name' => 'Piedecuesta']);
+        $limited = $this->limitedUser('limitada-y', $this->campY, 'R02_ADMIN_FUNCIONAL', self::CAMPAIGN_ADMIN_PERMS, $otherMun);
+
+        $outside = $this->lider($this->campY, 'Fuera de territorio');
+        $inside = $this->lider($this->campY, 'Dentro de territorio');
+        DB::table('lideres')->where('id', $inside)->update(['geographic_unit_id' => $otherMun]);
+        $outsideRecipient = $this->historyRecipient($outside, $this->campY);
+        $insideRecipient = $this->historyRecipient($inside, $this->campY);
+
+        $this->actingAs($limited)->patchJson($this->phoneUrl($outsideRecipient), ['phone' => '3012223344'])->assertForbidden();
+
+        $this->assertDatabaseHas('lideres', ['id' => $outside, 'telefono' => '3001112233']);
+        $this->assertDatabaseHas('whatsapp_send_recipients', ['id' => $outsideRecipient, 'phone' => '3001112233']);
+        $this->assertDatabaseMissing('audit_logs', ['action' => 'WHATSAPP_HISTORY_PHONE_UPDATE']);
+
+        $this->actingAs($limited)->patchJson($this->phoneUrl($insideRecipient), ['phone' => '3012223344'])->assertOk();
+        $this->assertDatabaseHas('lideres', ['id' => $inside, 'telefono' => '3012223344']);
+    }
+
+    public function test_history_phone_edit_refuses_a_person_outside_the_users_territory_without_changes(): void
+    {
+        $otherMun = (string) Str::uuid();
+        DB::table('geographic_units')->insert(['id' => $otherMun, 'type' => 'municipality', 'canonical_name' => 'Piedecuesta']);
+        $limited = $this->limitedUser('limitada-cd', Campaign::DEFAULT_ID, 'R09_CAMPO', self::ADMIN_PERMS, $otherMun);
+
+        $personId = (string) Str::uuid();
+        $contactId = (string) Str::uuid();
+        $contestId = (string) Str::uuid();
+        DB::table('persons')->insert(['id' => $personId, 'full_name' => 'Persona de Girón']);
+        DB::table('person_contact_points')->insert([
+            'id' => $contactId, 'person_id' => $personId, 'type' => 'mobile',
+            'value_raw' => '3001112233', 'value_normalized' => '+573001112233', 'is_current' => true,
+        ]);
+        Schema::create('contests', function (Blueprint $t) {
+            $t->uuid('id')->primary();
+            $t->uuid('geographic_unit_id')->nullable();
+        });
+        Schema::create('electoral_results', function (Blueprint $t) {
+            $t->uuid('candidacy_id')->nullable();
+            $t->uuid('geographic_unit_id')->nullable();
+        });
+        DB::table('contests')->insert(['id' => $contestId, 'geographic_unit_id' => $this->mun]);
+        DB::table('candidacies')->insert(['id' => (string) Str::uuid(), 'person_id' => $personId, 'contest_id' => $contestId]);
+        $recipientId = $this->historyRecipient($personId);
+
+        $this->actingAs($limited)->patchJson($this->phoneUrl($recipientId), ['phone' => '3012223344'])->assertForbidden();
+
+        $this->assertDatabaseHas('person_contact_points', ['id' => $contactId, 'value_normalized' => '+573001112233']);
+        $this->assertDatabaseHas('whatsapp_send_recipients', ['id' => $recipientId, 'phone' => '3001112233']);
+        $this->assertDatabaseMissing('audit_logs', ['action' => 'WHATSAPP_HISTORY_PHONE_UPDATE']);
+    }
+
+    public function test_history_phone_edit_only_accepts_recipients_in_error_status(): void
+    {
+        $leaderId = $this->lider($this->campY, 'Ya enviado');
+        foreach (['enviado', 'pendiente', 'leido'] as $status) {
+            $recipientId = $this->historyRecipient($leaderId, $this->campY, $status);
+            $this->actingAs($this->adminY)->patchJson($this->phoneUrl($recipientId), ['phone' => '3012223344'])->assertNotFound();
+        }
+
+        $this->assertDatabaseHas('lideres', ['id' => $leaderId, 'telefono' => '3001112233']);
+    }
+
+    public function test_history_phone_edit_validates_the_number_after_normalizing_it(): void
+    {
+        $leaderId = $this->lider($this->campY, 'Validación');
+        $recipientId = $this->historyRecipient($leaderId, $this->campY);
+
+        foreach (['', '12345', '0000000000', '2012223344', '301222334', '30122233445', '3333333333', '3000000000', '3123456789',
+            '+57 201 222 3344', '+1 301 222 3344', '301-ABC-3344', '573012223'] as $bad) {
+            $this->actingAs($this->adminY)->patchJson($this->phoneUrl($recipientId), ['phone' => $bad])
+                ->assertUnprocessable()->assertJsonStructure(['message']);
+        }
+        $this->actingAs($this->adminY)->patchJson($this->phoneUrl($recipientId), ['phone' => '0000000000'])
+            ->assertJsonPath('message', 'Ingresa un celular colombiano de 10 dígitos que empiece por 3 (se acepta el +57).');
+        $this->actingAs($this->adminY)->patchJson($this->phoneUrl($recipientId), ['phone' => '3333333333'])
+            ->assertJsonPath('message', 'Ese número de celular no parece real. Revísalo e inténtalo de nuevo.');
+
+        $this->assertDatabaseHas('lideres', ['id' => $leaderId, 'telefono' => '3001112233']);
+        $this->assertDatabaseHas('whatsapp_send_recipients', ['id' => $recipientId, 'phone' => '3001112233']);
+
+        foreach (['+57 (301) 222-3344', '57 3012223344', ' 301 222 3344 '] as $good) {
+            $this->actingAs($this->adminY)->patchJson($this->phoneUrl($recipientId), ['phone' => $good])
+                ->assertOk()->assertJsonPath('phone', '3012223344');
+        }
+        $this->assertDatabaseHas('lideres', ['id' => $leaderId, 'telefono' => '3012223344']);
+        $this->assertDatabaseHas('whatsapp_send_recipients', ['id' => $recipientId, 'phone' => '3012223344']);
+    }
+
+    public function test_history_phone_edit_refuses_inactive_or_deceased_fichas_without_changes(): void
+    {
+        $inactive = $this->lider($this->campY, 'Inactiva');
+        $deceased = $this->lider($this->campY, 'Fallecida');
+        DB::table('lideres')->where('id', $inactive)->update(['is_active' => false]);
+        DB::table('lideres')->where('id', $deceased)->update(['fallecido' => true]);
+
+        foreach ([[$inactive, 'inactiva'], [$deceased, 'fallecida']] as [$id, $word]) {
+            $recipientId = $this->historyRecipient($id, $this->campY);
+            $response = $this->actingAs($this->adminY)->patchJson($this->phoneUrl($recipientId), ['phone' => '3012223344'])
+                ->assertUnprocessable();
+            $this->assertStringContainsString($word, $response->json('message'));
+            $this->assertDatabaseHas('lideres', ['id' => $id, 'telefono' => '3001112233']);
+            $this->assertDatabaseHas('whatsapp_send_recipients', ['id' => $recipientId, 'phone' => '3001112233']);
+        }
+    }
+
+    public function test_history_phone_edit_audits_the_ficha_with_masked_before_and_after(): void
+    {
+        $leaderId = $this->lider($this->campY, 'Auditada');
+        $recipientId = $this->historyRecipient($leaderId, $this->campY);
+
+        $this->actingAs($this->adminY)->patchJson($this->phoneUrl($recipientId), ['phone' => '+57 301 222 3344'])->assertOk();
+
+        $logs = DB::table('audit_logs')->where('action', 'WHATSAPP_HISTORY_PHONE_UPDATE')->get();
+        $this->assertCount(1, $logs);
+        $log = $logs->first();
+        $this->assertSame('lider', $log->entity_type);
+        $this->assertSame($leaderId, $log->entity_id);
+        $this->assertSame($this->adminY->id, $log->user_id);
+        $this->assertSame(['telefono_last4' => '2233'], json_decode($log->before_state, true));
+        $this->assertSame(['telefono_last4' => '3344'], json_decode($log->after_state, true));
+        $this->assertSame(['recipient_id' => $recipientId], json_decode($log->metadata, true));
+        $allAudit = json_encode(DB::table('audit_logs')->get()->all());
+        $this->assertStringNotContainsString('3012223344', $allAudit);
+        $this->assertStringNotContainsString('3001112233', $allAudit);
+    }
+
+    public function test_history_phone_edit_audits_the_person_with_masked_before_and_after(): void
+    {
+        $personId = (string) Str::uuid();
+        DB::table('persons')->insert(['id' => $personId, 'full_name' => 'Persona auditada']);
+        DB::table('person_contact_points')->insert([
+            'id' => (string) Str::uuid(), 'person_id' => $personId, 'type' => 'mobile',
+            'value_raw' => '3001112233', 'value_normalized' => '+573001112233', 'is_current' => true,
+        ]);
+        $recipientId = $this->historyRecipient($personId);
+
+        $this->actingAs($this->adminCd)->patchJson($this->phoneUrl($recipientId), ['phone' => '301 222 3344'])->assertOk();
+
+        $log = DB::table('audit_logs')->where('action', 'WHATSAPP_HISTORY_PHONE_UPDATE')->first();
+        $this->assertSame('persona', $log->entity_type);
+        $this->assertSame($personId, $log->entity_id);
+        $this->assertSame(['telefono_last4' => '2233'], json_decode($log->before_state, true));
+        $this->assertSame(['telefono_last4' => '3344'], json_decode($log->after_state, true));
+        $this->assertStringNotContainsString('3012223344', json_encode(DB::table('audit_logs')->get()->all()));
     }
 
     public function test_event_history_phone_edit_updates_only_the_matching_person_mobile(): void
@@ -821,7 +1000,7 @@ class CampaignAdminTest extends TestCase
                 'phone' => '301 222 3344',
             ])
             ->assertOk()
-            ->assertJsonPath('phone', '301 222 3344');
+            ->assertJsonPath('phone', '+573012223344');
 
         $this->assertDatabaseHas('persons', [
             'id' => $personId,
@@ -829,7 +1008,7 @@ class CampaignAdminTest extends TestCase
         ]);
         $this->assertDatabaseHas('person_contact_points', [
             'id' => $targetContactId,
-            'value_raw' => '301 222 3344',
+            'value_raw' => '3012223344',
             'value_normalized' => '+573012223344',
         ]);
         $this->assertDatabaseHas('person_contact_points', [
@@ -843,7 +1022,7 @@ class CampaignAdminTest extends TestCase
         ]);
         $this->assertDatabaseHas('whatsapp_send_recipients', [
             'id' => $recipientId,
-            'phone' => '301 222 3344',
+            'phone' => '+573012223344',
             'status' => 'error',
         ]);
     }
@@ -994,7 +1173,7 @@ class CampaignAdminTest extends TestCase
                 'phone' => '3012223344',
             ])
             ->assertOk()
-            ->assertJsonPath('phone', '3012223344');
+            ->assertJsonPath('phone', '+573012223344');
 
         $this->assertDatabaseHas('person_contact_points', [
             'id' => $inactiveContactId,
@@ -1010,7 +1189,7 @@ class CampaignAdminTest extends TestCase
         ]);
         $this->assertDatabaseHas('whatsapp_send_recipients', [
             'id' => $recipientId,
-            'phone' => '3012223344',
+            'phone' => '+573012223344',
             'status' => 'error',
         ]);
     }

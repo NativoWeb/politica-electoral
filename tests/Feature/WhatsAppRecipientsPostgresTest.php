@@ -93,17 +93,17 @@ class WhatsAppRecipientsPostgresTest extends TestCase
 
         $this->assertSame(120, $first['contacts']['total']);
         $this->assertSame('todos', $first['filters']['source']);
-        $this->assertCount(15, $first['contacts']['data']);
+        $this->assertCount(10, $first['contacts']['data']);
         $this->assertSame('Zzwa Persona 000', $first['contacts']['data'][0]['name']);
-        $this->assertSame('Zzwa Persona 014', $first['contacts']['data'][14]['name']);
+        $this->assertSame('Zzwa Persona 009', $first['contacts']['data'][9]['name']);
         $this->assertSame('3009000000', $first['contacts']['data'][0]['phone']);
         $this->assertSame(self::MUNICIPIO, $first['contacts']['data'][0]['municipio']);
         $this->assertContains(self::MUNICIPIO, $first['filter_options']['municipio']);
 
         $second = $this->screen(['page' => 2]);
-        $this->assertCount(15, $second['contacts']['data']);
-        $this->assertSame('Zzwa Persona 015', $second['contacts']['data'][0]['name']);
-        $this->assertSame('Zzwa Persona 029', $second['contacts']['data'][14]['name']);
+        $this->assertCount(10, $second['contacts']['data']);
+        $this->assertSame('Zzwa Persona 010', $second['contacts']['data'][0]['name']);
+        $this->assertSame('Zzwa Persona 019', $second['contacts']['data'][9]['name']);
     }
 
     public function test_select_all_over_the_cap_is_refused_before_reading_the_fichas(): void
