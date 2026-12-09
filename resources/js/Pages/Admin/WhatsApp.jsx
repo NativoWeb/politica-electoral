@@ -2071,13 +2071,12 @@ export default function WhatsApp({
                                             </select>
                                         </div>
                                     </div>
-                                        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+                                        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
                                             {[
                                                 { label: 'Enviados', value: getFilteredSummary(filteredBirthdayRecipients).enviado, style: 'bg-green-50 text-green-700' },
                                                 { label: 'Leídos', value: getFilteredSummary(filteredBirthdayRecipients).leido, style: 'bg-purple-50 text-purple-700' },
                                                 { label: 'Con error', value: getFilteredSummary(filteredBirthdayRecipients).error, style: 'bg-red-50 text-red-700' },
                                                 { label: 'Pendientes', value: getFilteredSummary(filteredBirthdayRecipients).pendiente, style: 'bg-gray-100 text-gray-700' },
-                                                { label: 'En curso', value: getFilteredSummary(filteredBirthdayRecipients).enviando, style: 'bg-blue-50 text-blue-700' },
                                             ].map((item, index) => (
                                                 <div
                                                     key={item.label}
@@ -2322,7 +2321,7 @@ export default function WhatsApp({
                                             </div>
                                         </div>
                                         {/* Resumen */}
-                                        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+                                        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
                                             {[
                                                 {
                                                     label: 'Enviados',
@@ -2343,11 +2342,6 @@ export default function WhatsApp({
                                                     label: 'Pendientes',
                                                     value: getFilteredSummary(filteredEventRecipients).pendiente,
                                                     style: 'bg-gray-100 text-gray-700',
-                                                },
-                                                {
-                                                    label: 'En curso',
-                                                    value: getFilteredSummary(filteredEventRecipients).enviando,
-                                                    style: 'bg-blue-50 text-blue-700',
                                                 },
                                             ].map((item, index) => (
                                                 <div
