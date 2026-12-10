@@ -174,7 +174,8 @@ class ImportadorAlcanceExcel
                 foreach ($bloque as $f) {
                     $clave = TextoExcel::clave($f->nombre);
                     // A deceased ficha counts as inactive.
-                    $this->fichas[$f->id] = [$clave, (bool) $f->is_active && ! ($f->fallecido ?? false), $f->geographic_unit_id];
+                    $orden = TextoExcel::palabras($f->nombre);
+                    $this->fichas[$f->id] = [$clave, (bool) $f->is_active && ! ($f->fallecido ?? false), $f->geographic_unit_id, $orden[0] ?? '', $orden ? end($orden) : ''];
                     if (($f->origen ?? null) === self::ORIGEN) {
                         $this->deCarga[$f->id] = true;
                     }
@@ -304,10 +305,11 @@ class ImportadorAlcanceExcel
 
         // Names that share words: the postings of the two rarest words, then the ones that share enough of them.
         $parecidas = [];
+        $relacionadas = [];
         if ($palabras) {
             usort($palabras, fn ($a, $b) => count($this->porPalabra[$a] ?? []) <=> count($this->porPalabra[$b] ?? []));
             $candidatas = [];
-            foreach (array_slice($palabras, 0, 2) as $palabra) {
+            foreach (array_slice($palabras, 0, 3) as $palabra) {
                 foreach ($this->porPalabra[$palabra] ?? [] as $id) {
                     $candidatas[$id] = true;
                 }
@@ -315,7 +317,12 @@ class ImportadorAlcanceExcel
             $minimo = min(2, count($palabras));
             foreach (array_keys($candidatas) as $id) {
                 $clavePosible = $this->fichas[$id][0];
-                if (count(array_intersect($palabras, explode(' ', $clavePosible))) >= $minimo) {
+                $comunes = count(array_intersect($palabras, explode(' ', $clavePosible)));
+                // A ficha (active or not, with any phone) whose words contain the Excel's or are contained in them.
+                if ($comunes >= 2 && ($comunes === count($palabras) || $comunes === count(explode(' ', $clavePosible)))) {
+                    $relacionadas[$id] = true;
+                }
+                if ($comunes >= $minimo) {
                     $sim = TextoExcel::similitud($clave, $clavePosible);
                     if ($sim >= self::SIMILITUD_MIN) {
                         $parecidas[$id] = $sim;
@@ -323,19 +330,46 @@ class ImportadorAlcanceExcel
                 }
             }
         }
-        $todas = fn () => array_slice(array_values(array_unique([...$porTelefono, ...$exactas, ...array_keys($parecidas)])), 0, self::MAX_CANDIDATAS);
+        // The candidates, the best match first (same phone, then the most alike name).
+        $porFicha = array_flip($porTelefono);
+        $todas = function () use ($porTelefono, $exactas, $parecidas, $porFicha, $clave) {
+            $ids = array_values(array_unique([...$porTelefono, ...$exactas, ...array_keys($parecidas)]));
+            usort($ids, fn ($a, $b) => [isset($porFicha[$b]), TextoExcel::similitud($clave, $this->fichas[$b][0])] <=> [isset($porFicha[$a]), TextoExcel::similitud($clave, $this->fichas[$a][0])]);
+
+            return array_slice($ids, 0, self::MAX_CANDIDATAS);
+        };
         $ambigua = fn (string $razon) => ['tipo' => 'ambigua', 'razon' => $razon, 'candidatas' => $todas()];
 
         // With a matching phone the name must be the same words or very alike (0.8): a sibling or a relative who shares the
         // phone (MARIA PEREZ GOMEZ / JUAN PEREZ GOMEZ) is not the same person.
         $mismoNombre = fn (string $id) => $this->fichas[$id][0] === $clave
             || (TextoExcel::similitud($clave, $this->fichas[$id][0]) >= self::SIMILITUD_ALTA && ! TextoExcel::diferenciaDePersona($clave, $this->fichas[$id][0]));
-        $conTelefonoYNombre = array_values(array_filter($porTelefono, $mismoNombre));
+        // Or an incomplete name: a matching phone and every word of one name is inside the other («ZZANA SALAS» /
+        // «ZZANA MILENA SALAS CORZO»), at least two words, no JR/SR/II/III/HIJO/PADRE on either side.
+        $contenido = fn (string $id) => $this->nombreContenido($persona['nombre'], $this->fichas[$id][0]);
+        $compatibles = array_values(array_filter($porTelefono, fn ($id) => $mismoNombre($id) || $contenido($id)));
 
-        if (count($conTelefonoYNombre) === 1) {
-            return ['tipo' => 'confirmada', 'ficha' => $conTelefonoYNombre[0], 'criterio' => 'teléfono y nombre'];
+        if (count($compatibles) === 1) {
+            $id = $compatibles[0];
+            if ($mismoNombre($id)) {
+                return ['tipo' => 'confirmada', 'ficha' => $id, 'criterio' => 'teléfono y nombre'];
+            }
+            // An incomplete name confirms only when nothing else could be the person: (a) the phone is of this ficha ALONE in
+            // the whole campaign (active or not, main phone or contact); (b) the longer name has three words or more and the
+            // shorter two or more; (c) they share the first word or the last one («MARIA JOSE» is not «MARIA JOSE RODRIGUEZ»
+            // of a family that shares a phone); and (d) no other ficha has the same words or contains / is contained in them,
+            // even with another phone («JUAN PEREZ» may be the ficha «Juan Perez», not «Juan Perez Gomez»). In doubt: ambiguous.
+            $otras = array_diff(array_unique([...array_keys($relacionadas), ...$exactas]), [$id]);
+            if (count($porTelefono) !== 1 || $otras) {
+                return $ambigua('varias fichas posibles');
+            }
+            if (! $this->contenidoConfirmable($persona['nombre'], $id)) {
+                return $ambigua('nombre incompleto sin respaldo suficiente');
+            }
+
+            return ['tipo' => 'confirmada', 'ficha' => $id, 'criterio' => 'telefono+nombre_contenido'];
         }
-        if (count($conTelefonoYNombre) > 1) {
+        if (count($compatibles) > 1) {
             return $ambigua('varias fichas posibles');
         }
         if ($porTelefono) {
@@ -439,6 +473,37 @@ class ImportadorAlcanceExcel
         }
 
         return $this->catalogoPartidos;
+    }
+
+    // Every word of one name is among the words of the other (either way), two words at least, and neither has a
+    // generational mark: «ZZANA REYES» is inside «ZZANA ALIRIO REYES SILVA»; «LOPEZ RUIZ» is not inside «LOPEZ RUIZ JR».
+    private function nombreContenido(string $nombreExcel, string $claveFicha): bool
+    {
+        $a = TextoExcel::palabras($nombreExcel);
+        $b = $claveFicha === '' ? [] : explode(' ', $claveFicha);
+        if (min(count($a), count($b)) < 2 || array_intersect([...$a, ...$b], ['JR', 'SR', 'II', 'III', 'HIJO', 'PADRE'])) {
+            return false;
+        }
+
+        return ! array_diff($a, $b) || ! array_diff($b, $a);
+    }
+
+    // The name-contained match is solid enough: the container (the longer name) has 3 words or more, the contained one 2 or
+    // more, and they start or end with the same word.
+    private function contenidoConfirmable(string $nombreExcel, string $id): bool
+    {
+        $excel = TextoExcel::palabras($nombreExcel);
+        [$clave, , , $primera, $ultima] = $this->fichas[$id];
+        $ficha = $clave === '' ? [] : explode(' ', $clave);
+        if (! array_diff($excel, $ficha)) {
+            [$contenidas, $contenedoras] = [count($excel), count($ficha)];
+            $comparte = $excel[0] === $primera || end($excel) === $ultima;
+        } else {
+            [$contenidas, $contenedoras] = [count($ficha), count($excel)];
+            $comparte = $primera === $excel[0] || $ultima === end($excel);
+        }
+
+        return $contenedoras >= 3 && $contenidas >= 2 && $comparte;
     }
 
     // What each confirmed municipio will do, from the ficha's current state.
@@ -694,6 +759,8 @@ class ImportadorAlcanceExcel
                 array_map(fn ($l) => [implode(',', $l['persona']['filas']), $l['municipio'], $l['ficha'], $l['municipio_origen'], $l['criterio'], $l['accion'], $nombres($l['persona']), $telefono($l['persona'])], $a['confirmadas'])],
             'ya_viven_alli.csv' => [['fila_excel', 'municipio', 'id_ficha', 'municipio_origen', 'nombre_excel'],
                 array_map(fn ($l) => [implode(',', $l['persona']['filas']), $l['municipio'], $l['ficha'], $l['municipio_origen'], $nombres($l['persona'])], $a['ya_viven'])],
+            'ambiguas_revisar.csv' => [['fila_excel', 'municipio', 'nombre_excel', 'telefono_excel', 'razon', 'candidata_1', 'candidata_2', 'candidata_3', 'candidata_4', 'candidata_5', 'decision'],
+                $this->filasRevisar($a['ambiguas'])],
             'ambiguas.csv' => [['fila_excel', 'municipios', 'nombre_excel', 'telefono_excel', 'razon', 'id_candidata', 'nombre_candidata', 'telefono_candidata', 'municipio_candidata'], $this->filasAmbiguas($a['ambiguas'])],
             'nuevas.csv' => [['fila_excel', 'municipios', 'nombre', 'telefono', 'cargo', 'partido', 'votos'],
                 array_map(fn ($n) => [implode(',', $n['persona']['filas']), implode(', ', $n['persona']['municipios']), $n['persona']['nombre'], $telefono($n['persona']), $n['persona']['cargo'], $n['persona']['partido'], $n['persona']['votos']], $a['nuevas'])],
@@ -715,7 +782,10 @@ class ImportadorAlcanceExcel
         return array_keys($archivos);
     }
 
-    private function filasAmbiguas(array $ambiguas): array
+    private const CANDIDATAS_REVISAR = 5;
+
+    // The candidate fichas (id, nombre, telefono, municipio) of some ambiguous people, by id.
+    private function datosCandidatas(array $ambiguas): array
     {
         $ids = array_values(array_unique(array_merge(...array_map(fn ($a) => $a['candidatas'], $ambiguas) ?: [[]])));
         $datos = [];
@@ -724,6 +794,157 @@ class ImportadorAlcanceExcel
                 $datos[$f->id] = $f;
             }
         }
+
+        return $datos;
+    }
+
+    // ONE line per person of the Excel (not per candidate) for the person who decides: up to 5 candidates, the best match first,
+    // each as «id | nombre | teléfono | municipio de origen», and an empty «decision» column to fill in.
+    private function filasRevisar(array $ambiguas): array
+    {
+        $datos = $this->datosCandidatas($ambiguas);
+        $out = [];
+        foreach ($ambiguas as $a) {
+            $celdas = array_map(function ($id) use ($datos) {
+                $f = $datos[$id] ?? null;
+
+                return $f ? implode(' | ', [$id, $f->nombre, $f->telefono ?? '', $f->municipio ?? '']) : $id;
+            }, array_slice($a['candidatas'], 0, self::CANDIDATAS_REVISAR));
+            $out[] = [implode(',', $a['persona']['filas']), implode(', ', $a['persona']['municipios']), $a['persona']['nombre'], $a['persona']['contacto'],
+                $a['razon'], ...array_pad($celdas, self::CANDIDATAS_REVISAR, ''), ''];
+        }
+
+        return $out;
+    }
+
+    // ---------------------------------------------------------------- decisions on the ambiguous ones
+
+    // The revised ambiguas_revisar.csv: [fila_excel => [nombre, decision]] (the «decision» of a line: the id of a ficha,
+    // «nueva», or «omitir»/empty).
+    public function leerDecisiones(string $csv): array
+    {
+        if (! is_file($csv) || ($contenido = file_get_contents($csv)) === false) {
+            throw new RuntimeException('No se pudo abrir el archivo de decisiones.');
+        }
+        // What Excel saves: a BOM, «;» as the delimiter in Spanish, and UTF-8 or Windows-1252.
+        $contenido = preg_replace('/^\xEF\xBB\xBF/', '', $contenido);
+        if (! mb_check_encoding($contenido, 'UTF-8')) {
+            $contenido = mb_convert_encoding($contenido, 'UTF-8', 'Windows-1252');
+        }
+        $primera = strtok($contenido, "\r\n") ?: '';
+        $delimitador = substr_count($primera, ';') > substr_count($primera, ',') ? ';' : ',';
+
+        $flujo = fopen('php://memory', 'r+');
+        fwrite($flujo, $contenido);
+        rewind($flujo);
+        $lineas = [];
+        while (($l = fgetcsv($flujo, 0, $delimitador, '"', '')) !== false) {
+            if ($l !== [null]) {
+                $lineas[] = $l;
+            }
+        }
+        fclose($flujo);
+
+        $col = array_flip(array_map(fn ($c) => TextoExcel::mayusculas((string) $c), array_shift($lineas) ?? []));
+        foreach (['FILA EXCEL', 'NOMBRE EXCEL', 'DECISION'] as $necesaria) {
+            if (! isset($col[$necesaria])) {
+                throw new RuntimeException('El CSV de decisiones no tiene la columna '.strtolower(str_replace(' ', '_', $necesaria)).' (guárdalo desde Excel como CSV UTF-8, con los encabezados de ambiguas_revisar.csv).');
+            }
+        }
+        $out = [];
+        foreach ($lineas as $l) {
+            $out[trim((string) ($l[$col['FILA EXCEL']] ?? ''))] = [(string) ($l[$col['NOMBRE EXCEL']] ?? ''), trim((string) ($l[$col['DECISION']] ?? ''))];
+        }
+
+        return $out;
+    }
+
+    // Applies (or, with $apply false, only counts) the decisions over the ambiguous people of an analysis:
+    // a ficha id adds the alcance to that ficha (of the campaign, active, alive), «nueva» creates the ficha as the new ones
+    // are, «omitir» or empty does nothing. A decision whose line is not an ambiguous one of this Excel, or whose name is not the
+    // line's, is not applied. Idempotent: the alcance is added only once, and a ficha this load created is found again.
+    public function aplicarDecisiones(array $analisis, array $decisiones, string $campaignId, string $marca, string $archivo, bool $apply): array
+    {
+        $cuenta = ['a_ficha' => 0, 'nueva' => 0, 'omitidas' => 0, 'invalidas_no_coincide' => 0, 'invalidas_ficha' => 0, 'alcances_agregados' => 0, 'fichas_creadas' => 0];
+        $nota = self::nota($marca);
+        $porFila = [];
+        foreach ($analisis['ambiguas'] as $a) {
+            $porFila[implode(',', $a['persona']['filas'])] = $a;
+        }
+        $creadas = null;
+
+        foreach ($decisiones as $fila => [$nombre, $decision]) {
+            if ($decision === '' || TextoExcel::mayusculas($decision) === 'OMITIR') {
+                $cuenta['omitidas']++;
+
+                continue;
+            }
+            $a = $porFila[$fila] ?? null;
+            if (! $a || TextoExcel::clave($nombre) !== $a['persona']['clave']) {
+                $cuenta['invalidas_no_coincide']++;
+
+                continue;
+            }
+            $persona = $a['persona'];
+
+            if (TextoExcel::mayusculas($decision) === 'NUEVA') {
+                $cuenta['nueva']++;
+                if ($apply) {
+                    $creadas ??= $this->fichasDeCarga($campaignId);
+                    $previa = $creadas[$persona['clave']] ?? null;
+                    $r = DB::transaction(function () use ($persona, $previa, $campaignId, $marca, $archivo, $nota) {
+                        $id = $previa ?? $this->crearFicha($this->normalizarNueva($persona), $campaignId, $marca, $archivo);
+                        $r = $this->set->agregarSistema($id, array_keys($persona['municipios']), $nota);
+                        $this->auditar($id, $marca, $r, $previa === null);
+
+                        return $r;
+                    });
+                    $previa === null ? $cuenta['fichas_creadas']++ : null;
+                    $cuenta['alcances_agregados'] += count($r['agregadas']) + count($r['volteadas']);
+                }
+
+                continue;
+            }
+
+            // A ficha id: of this campaign, active and alive.
+            $ficha = Str::isUuid($decision) ? DB::table('lideres')->where('id', $decision)->where('campaign_id', $campaignId)->first() : null;
+            if (! $ficha || ! $ficha->is_active || ($this->col('lideres', 'fallecido') && ($ficha->fallecido ?? false))) {
+                $cuenta['invalidas_ficha']++;
+
+                continue;
+            }
+            $cuenta['a_ficha']++;
+            if ($apply) {
+                $r = DB::transaction(function () use ($ficha, $persona, $marca, $nota) {
+                    $r = $this->set->agregarSistema($ficha->id, array_keys($persona['municipios']), $nota);
+                    $this->auditar($ficha->id, $marca, $r, false);
+
+                    return $r;
+                });
+                $cuenta['alcances_agregados'] += count($r['agregadas']) + count($r['volteadas']);
+            }
+        }
+
+        return $cuenta;
+    }
+
+    // The fichas an earlier run of this load created in the campaign: [name key => id].
+    private function fichasDeCarga(string $campaignId): array
+    {
+        if (! $this->col('lideres', 'origen')) {
+            return [];
+        }
+        $out = [];
+        foreach (DB::table('lideres')->where('campaign_id', $campaignId)->where('origen', self::ORIGEN)->get(['id', 'nombre']) as $f) {
+            $out[TextoExcel::clave($f->nombre)] ??= $f->id;
+        }
+
+        return $out;
+    }
+
+    private function filasAmbiguas(array $ambiguas): array
+    {
+        $datos = $this->datosCandidatas($ambiguas);
         $out = [];
         foreach ($ambiguas as $a) {
             foreach ($a['candidatas'] as $id) {

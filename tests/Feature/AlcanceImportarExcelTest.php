@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Console\Commands\ImportarAlcanceExcel;
 use App\Models\Campaign;
+use App\Services\Alcance\ImportadorAlcanceExcel;
 use App\Services\Alcance\TextoExcel;
 use App\Support\AlcancePolitico;
 use Illuminate\Database\Schema\Blueprint;
@@ -82,6 +83,24 @@ class AlcanceImportarExcelTest extends TestCase
         $this->f['doble'] = $this->ficha('Zzxaa Doble Telefono', '3001234567', 'Bucaramanga');
         $this->f['ilegible'] = $this->ficha('Zzxac Con Ficha', null, 'Bucaramanga');
         $this->f['junior'] = $this->ficha('Zzxae Lopez Ruiz', '3001110030', 'Bucaramanga');
+        // Incomplete names that share the phone (the Excel lacks a name or a surname) and the cases that look alike but are not.
+        $this->f['cont1'] = $this->ficha('Zzxba Milena Salas Corzo', '3001110041', 'Bucaramanga');
+        $this->f['cont2'] = $this->ficha('Zzxbb Reyes Silva', '3001110042', 'Bucaramanga');
+        $this->f['cont3a'] = $this->ficha('Zzxbc Perez Mora', '3001110043', 'Bucaramanga');
+        $this->f['cont3b'] = $this->ficha('Zzxbc Perez Mora Diaz', '3001110043', 'Bucaramanga');
+        $this->f['hermano'] = $this->ficha('Zzxbd Ana Gomez', '3001110044', 'Bucaramanga');
+        $this->f['padre'] = $this->ficha('Zzxbf Mora Luna Jr', '3001110046', 'Bucaramanga');
+        $this->f['cont_sin_tel'] = $this->ficha('Zzxbg Milena Salas Corzo', null, 'Bucaramanga');
+        // Incomplete names that look contained but are not safe (family on the phone, double first names, another ficha with that name).
+        $this->f['ca1'] = $this->ficha('Zzxca Juan Perez Gomez', '3001110051', 'Bucaramanga');
+        $this->f['ca2'] = $this->ficha('Zzxca Juan Perez', '3001110052', 'Bucaramanga');
+        $this->f['cb1'] = $this->ficha('Zzxcb Maria Jose Rodriguez', '3001110053', 'Bucaramanga');
+        $this->f['cb2'] = $this->ficha('Zzxcb Pedro Rodriguez', '3001110053', 'Bucaramanga');
+        $this->f['cc1'] = $this->ficha('Zzxcc Luis Figueroa Moreno', '3001110054', 'Bucaramanga');
+        $this->f['cc2'] = $this->ficha('Zzxcc Ana Figueroa Moreno', '3001110054', 'Bucaramanga');
+        $this->f['cd1'] = $this->ficha('Zzxcd Carlos Alberto Gomez Perez', '3001110055', 'Bucaramanga');
+        $this->f['cd2'] = $this->ficha('Zzxcd Ana Gomez', '3001110055', 'Bucaramanga');
+        $this->f['cf'] = $this->ficha('Zzxcf Abelardo Quintero Barrera Mora', '3001110056', 'Bucaramanga');
         $this->f['otrogrupo'] = $this->ficha('Zzxi Otro Grupo', '3001110009', 'Bucaramanga', [], self::CAMPANA_Y);
 
         $this->dir = sys_get_temp_dir().DIRECTORY_SEPARATOR.'alc_'.Str::random(8);
@@ -116,6 +135,17 @@ class AlcanceImportarExcelTest extends TestCase
             ['SANTANDER', 'SOCORRO', 'ZZXAC CON FICHA', 'LIDER', '300888000000', '', '', ''],
             ['SANTANDER', 'SOCORRO', 'ZZXAD CIENTIFICO UNO', 'LIDER', '3.00999E+9', '', '', ''],
             ['SANTANDER', 'SOCORRO', 'ZZXAE LOPEZ RUIZ JR', 'LIDER', '3001110030', '', '', ''],
+            ['SANTANDER', 'SOCORRO', 'ZZXBA MILENA SALAS', 'LIDER', '3001110041', '', '', ''],
+            ['SANTANDER', 'SUAITA', 'ZZXBB ALIRIO REYES SILVA', 'LIDER', '3001110042', '', '', ''],
+            ['SANTANDER', 'SOCORRO', 'ZZXBC PEREZ', 'LIDER', '3001110043', '', '', ''],
+            ['SANTANDER', 'SOCORRO', 'ZZXBD LUIS GOMEZ', 'LIDER', '3001110044', '', '', ''],
+            ['SANTANDER', 'SOCORRO', 'ZZXBF MORA LUNA', 'LIDER', '3001110046', '', '', ''],
+            ['SANTANDER', 'SOCORRO', 'ZZXBG MILENA SALAS', 'LIDER', '', '', '', ''],
+            ['SANTANDER', 'SOCORRO', 'ZZXCA JUAN PEREZ', 'LIDER', '3001110051', '', '', ''],
+            ['SANTANDER', 'SOCORRO', 'ZZXCB MARIA JOSE', 'LIDER', '3001110053', '', '', ''],
+            ['SANTANDER', 'SOCORRO', 'ZZXCC LUIS FIGUEROA', 'LIDER', '3001110054', '', '', ''],
+            ['SANTANDER', 'SOCORRO', 'ZZXCD CARLOS GOMEZ', 'LIDER', '3001110055', '', '', ''],
+            ['SANTANDER', 'SOCORRO', 'QUINTERO BARRERA', 'LIDER', '3001110056', '', '', ''],
             ['SANTANDER', self::MOJIBAKE_1252, 'ZZXU NUEVA PARTIDO', 'LIDER', '', '', 'CD', ''],
             ['SANTANDER', 'GUADALUPE', 'ZZXUB OTRA NUEVA', 'ALCALDE LOCAL', '300-999-0001', '', 'PARTIDO RARO', 'Obs'],
         ]);
@@ -378,12 +408,15 @@ class AlcanceImportarExcelTest extends TestCase
                 [$this->f['telefono'], 'Socorro', 'agregar alcance'], [$this->f['orden'], 'Suaita', 'agregar alcance'],
                 [$this->f['inactiva'], 'Guadalupe', 'omitida: ficha inactiva'], [$this->f['tres_sin_tel'], 'Socorro', 'agregar alcance'],
                 [$this->f['tres_con_tel'], 'Socorro', 'agregar alcance'], [$this->f['fallecida'], 'Socorro', 'omitida: ficha inactiva'],
-                [$this->f['doble'], 'Socorro', 'agregar alcance'],
+                [$this->f['doble'], 'Socorro', 'agregar alcance'], [$this->f['cont1'], 'Socorro', 'agregar alcance'], [$this->f['cont2'], 'Suaita', 'agregar alcance'],
             ],
             $confirmadas->map(fn ($l) => [$l[2], $l[1], $l[5]])->values()->all(),
         );
         $this->assertSame('teléfono y nombre', $confirmadas->first(fn ($l) => $l[2] === $this->f['telefono'])[4]);
         $this->assertSame('nombre', $confirmadas->first(fn ($l) => $l[2] === $this->f['orden'])[4]);
+        // The Excel lacks a name or a surname and the phone is of ONE ficha: the Excel's words inside the ficha's, or the ficha's inside the Excel's.
+        $this->assertSame('telefono+nombre_contenido', $confirmadas->first(fn ($l) => $l[2] === $this->f['cont1'])[4]);
+        $this->assertSame('telefono+nombre_contenido', $confirmadas->first(fn ($l) => $l[2] === $this->f['cont2'])[4]);
         $this->assertSame('teléfono y nombre', $confirmadas->first(fn ($l) => $l[2] === $this->f['doble'])[4], '3009990001-3001234567 are two phones: the second is hers');
         $this->assertSame('nombre', $confirmadas->first(fn ($l) => $l[2] === $this->f['tres_sin_tel'])[4], 'the ficha has no phone at all');
         $this->assertSame('nombre', $confirmadas->first(fn ($l) => $l[2] === $this->f['tres_con_tel'])[4], 'the Excel row has no phone');
@@ -394,7 +427,8 @@ class AlcanceImportarExcelTest extends TestCase
         // By the name in the Excel (the candidates also list the other fichas that look like it).
         $razon = fn (string $excel) => $ambiguas->first(fn ($l) => $l[2] === $excel)[4];
         $this->assertEqualsCanonicalizing(
-            ['ZZXC LOPEZ', 'ZZXE DISTINTO NOMBRE', 'ZZXJ ALBARRACIN', 'JUAN ZZXN GOMEZ', 'ZZXO LOPEZ RUIZ', 'ZZXP LOPEZ', 'ZZXAC CON FICHA', 'ZZXAE LOPEZ RUIZ JR'],
+            ['ZZXC LOPEZ', 'ZZXE DISTINTO NOMBRE', 'ZZXJ ALBARRACIN', 'JUAN ZZXN GOMEZ', 'ZZXO LOPEZ RUIZ', 'ZZXP LOPEZ', 'ZZXAC CON FICHA', 'ZZXAE LOPEZ RUIZ JR', 'ZZXBC PEREZ', 'ZZXBD LUIS GOMEZ', 'ZZXBF MORA LUNA', 'ZZXBG MILENA SALAS',
+                'ZZXCA JUAN PEREZ', 'ZZXCB MARIA JOSE', 'ZZXCC LUIS FIGUEROA', 'ZZXCD CARLOS GOMEZ', 'QUINTERO BARRERA'],
             $ambiguas->pluck(2)->unique()->values()->all(),
         );
         $this->assertSame('varias fichas posibles', $razon('ZZXC LOPEZ'));
@@ -407,6 +441,23 @@ class AlcanceImportarExcelTest extends TestCase
         $this->assertSame('mismo nombre con otro teléfono', $razon('ZZXO LOPEZ RUIZ'));
         $this->assertContains($this->f['homonimo_tel'], $ambiguas->where(2, 'ZZXO LOPEZ RUIZ')->pluck(5)->all());
         $this->assertStringStartsWith('nombre de solo 2 palabras', $razon('ZZXP LOPEZ'));
+        // The incomplete name is NEVER confirmed when something else could be the person:
+        // another ficha with that very name and another phone («Juan Perez» / «Juan Perez Gomez»)...
+        $this->assertSame('varias fichas posibles', $razon('ZZXCA JUAN PEREZ'));
+        $this->assertContains($this->f['ca2'], $ambiguas->where(2, 'ZZXCA JUAN PEREZ')->pluck(5)->all());
+        // ...a double first name with a family on the phone («Maria Jose Rodriguez» / «Pedro Rodriguez»)...
+        $this->assertSame('varias fichas posibles', $razon('ZZXCB MARIA JOSE'));
+        // ...a relative in the same phone («Luis Figueroa Moreno» / «Ana Figueroa Moreno», «Carlos Alberto Gomez Perez» / «Ana Gomez»)...
+        $this->assertSame('varias fichas posibles', $razon('ZZXCC LUIS FIGUEROA'));
+        $this->assertSame('varias fichas posibles', $razon('ZZXCD CARLOS GOMEZ'));
+        // ...or a name that is only the middle of the longer one (no shared first or last word).
+        $this->assertSame('nombre incompleto sin respaldo suficiente', $razon('QUINTERO BARRERA'));
+        // Two fichas with that phone contain the name: ambiguous, not the first one.
+        $this->assertSame('varias fichas posibles', $razon('ZZXBC PEREZ'));
+        // A sibling who shares the phone is not contained; a «Jr» is never contained; without phone the contained name never confirms.
+        $this->assertSame('mismo teléfono con otro nombre', $razon('ZZXBD LUIS GOMEZ'));
+        $this->assertSame('mismo teléfono con otro nombre', $razon('ZZXBF MORA LUNA'));
+        $this->assertSame('nombre parecido sin teléfono', $razon('ZZXBG MILENA SALAS'));
         // A phone that cannot be read never confirms by name alone.
         $this->assertSame('teléfono que no se pudo interpretar', $razon('ZZXAC CON FICHA'));
         // «… RUIZ» and «… RUIZ JR» share the phone and are father and son.
@@ -660,6 +711,133 @@ class AlcanceImportarExcelTest extends TestCase
         $this->assertSame(0, DB::table('lider_contactos')->count());
         $this->assertNotNull(DB::table('lideres')->where('id', $zzxi)->first(), 'an edited ficha is kept');
         $this->assertSame(1, DB::table('audit_logs')->where('action', 'ALCANCE_EXCEL_REVERSA')->count());
+    }
+
+    private function filaRevisar(string $nombreExcel): array
+    {
+        return collect($this->csv('ambiguas_revisar.csv'))->skip(1)->first(fn ($l) => $l[2] === $nombreExcel);
+    }
+
+    // The revised copy of ambiguas_revisar.csv: [name in the Excel => decision].
+    private function escribirDecisiones(array $decisiones, array $extra = []): string
+    {
+        $lineas = $this->csv('ambiguas_revisar.csv');
+        $ruta = $this->dir.DIRECTORY_SEPARATOR.'decisiones.csv';
+        $f = fopen($ruta, 'w');
+        fputcsv($f, $lineas[0]);
+        foreach (array_slice($lineas, 1) as $l) {
+            $l[10] = $decisiones[$l[2]] ?? '';
+            fputcsv($f, $l);
+        }
+        foreach ($extra as $l) {
+            fputcsv($f, $l);
+        }
+        fclose($f);
+
+        return $ruta;
+    }
+
+    public function test_the_review_file_has_one_line_per_person_with_up_to_five_candidates_best_first(): void
+    {
+        $this->correr();
+
+        $lineas = collect($this->csv('ambiguas_revisar.csv'));
+        $this->assertSame(['fila_excel', 'municipio', 'nombre_excel', 'telefono_excel', 'razon', 'candidata_1', 'candidata_2', 'candidata_3', 'candidata_4', 'candidata_5', 'decision'], $lineas[0]);
+        $filas = $lineas->skip(1);
+        $this->assertSame($filas->pluck(2)->unique()->count(), $filas->count(), 'one line per row of the Excel, not per candidate');
+        $this->assertCount(17, $filas);
+        $this->assertSame('', $filas->first()[10], 'the decision column is empty');
+
+        $mismoTelefono = $this->filaRevisar('ZZXBC PEREZ');
+        $this->assertSame('3001110043', $mismoTelefono[3]);
+        // Both have the phone; the one whose name is closer to the Excel's comes first.
+        $this->assertStringStartsWith($this->f['cont3a'].' | Zzxbc Perez Mora | 3001110043 | Bucaramanga', $mismoTelefono[5]);
+        $this->assertStringStartsWith($this->f['cont3b'].' | Zzxbc Perez Mora Diaz | 3001110043 | Bucaramanga', $mismoTelefono[6]);
+        // The candidate with the same phone comes before the one that only looks alike.
+        $this->assertStringStartsWith($this->f['ilegible'], $this->filaRevisar('ZZXAC CON FICHA')[5]);
+    }
+
+    public function test_decisions_apply_only_the_valid_ones_and_a_dry_run_only_counts(): void
+    {
+        $this->correr();
+        $ruta = $this->escribirDecisiones([
+            'ZZXC LOPEZ' => $this->f['homonimo1'],
+            'ZZXE DISTINTO NOMBRE' => 'nueva',
+            'ZZXJ ALBARRACIN' => 'omitir',
+            'JUAN ZZXN GOMEZ' => $this->f['inactiva'],
+            'ZZXO LOPEZ RUIZ' => $this->f['otrogrupo'],
+            'ZZXAC CON FICHA' => 'no-es-un-id',
+        ], [['999', 'SOCORRO', 'ZZXQQ NO ESTA', '', 'x', '', '', '', '', '', $this->f['telefono']]]);
+
+        $antes = $this->foto();
+        [$codigo, $salida] = $this->correr(['--decisiones' => $ruta]);
+        $this->assertSame(0, $codigo);
+        $this->assertSame($antes, $this->foto(), 'a dry run writes nothing');
+        $this->assertStringContainsString('ENSAYO de las decisiones', $salida);
+        $this->assertMatchesRegularExpression('/a_ficha\s*\|\s*1\b/', $salida);
+        $this->assertMatchesRegularExpression('/nueva\s*\|\s*1\b/', $salida);
+        $this->assertMatchesRegularExpression('/invalidas_ficha\s*\|\s*3\b/', $salida);
+        $this->assertMatchesRegularExpression('/invalidas_no_coincide\s*\|\s*1\b/', $salida);
+        $this->assertStringNotContainsString('Zzx', $salida);
+
+        [, $salida] = $this->correr(['--decisiones' => $ruta, '--apply' => true]);
+        $marca = $this->marca($salida);
+        $this->assertSame(['Socorro'], $this->alcance($this->f['homonimo1']), 'the id Marly chose gets the alcance');
+        $this->assertSame([], $this->alcance($this->f['homonimo2']));
+        $this->assertSame([], $this->alcance($this->f['inactiva']), 'inactive: refused');
+        $this->assertSame([], $this->alcance($this->f['otrogrupo']), 'another campaign: refused');
+        $this->assertSame([], $this->alcance($this->f['telefono'] ?? ''), 'a line that is not an ambiguous one of this Excel is not applied');
+        $nueva = DB::table('lideres')->where('origen', 'excel_alcance')->where('nombre', 'Zzxe Distinto Nombre')->sole();
+        $this->assertSame(['Socorro'], $this->alcance($nueva->id));
+        $this->assertSame($marca, json_decode($nueva->origen_meta, true)['alcance_excel']['marca']);
+        $this->assertSame(0, DB::table('lideres')->where('origen', 'excel_alcance')->where('nombre', 'Zzxj Albarracin')->count(), 'omitir: nothing');
+        $log = DB::table('audit_logs')->where('action', 'ALCANCE_EXCEL')->where('entity_id', $this->f['homonimo1'])->sole();
+        $this->assertNull($log->user_id);
+
+        // Idempotent: the same decisions again change nothing (the new ficha is found again, not duplicated).
+        $despues = $this->foto();
+        $this->correr(['--decisiones' => $ruta, '--apply' => true]);
+        $this->assertSame($despues, $this->foto());
+
+        // And the same revert undoes them.
+        Artisan::call('alcance:importar-excel', ['--campaign' => Campaign::DEFAULT_ID, '--revert' => $marca, '--apply' => true]);
+        $this->assertSame([], $this->alcance($this->f['homonimo1']));
+        $this->assertSame(0, DB::table('lideres')->where('nombre', 'Zzxe Distinto Nombre')->count());
+    }
+
+    public function test_the_decisions_file_reads_what_excel_saves(): void
+    {
+        $importador = app(ImportadorAlcanceExcel::class);
+        $esperado = ['12' => ['ZZXÑ NOMBRE UNO', 'omitir'], '13,40' => ['ZZXA NOMBRE DOS', 'nueva']];
+        $comas = "fila_excel,nombre_excel,decision\n12,ZZXÑ NOMBRE UNO,omitir\n\"13,40\",\"ZZXA NOMBRE DOS\",nueva\n";
+        $puntoYComa = "fila_excel;nombre_excel;decision\r\n12;ZZXÑ NOMBRE UNO;omitir\r\n\"13,40\";\"ZZXA\nNOMBRE DOS\";nueva\r\n";
+        $variantes = [
+            'comas utf8' => $comas,
+            'bom y comas' => "\xEF\xBB\xBF".$comas,
+            'punto y coma con bom' => "\xEF\xBB\xBF".str_replace("ZZXA\nNOMBRE DOS", 'ZZXA NOMBRE DOS', $puntoYComa),
+            'windows-1252' => mb_convert_encoding(str_replace("ZZXA\nNOMBRE DOS", 'ZZXA NOMBRE DOS', $puntoYComa), 'Windows-1252', 'UTF-8'),
+        ];
+        foreach ($variantes as $nombre => $contenido) {
+            file_put_contents($this->dir.DIRECTORY_SEPARATOR.'d.csv', $contenido);
+            $this->assertSame($esperado, $importador->leerDecisiones($this->dir.DIRECTORY_SEPARATOR.'d.csv'), $nombre);
+        }
+
+        // A line break inside quotes stays inside its cell.
+        file_put_contents($this->dir.DIRECTORY_SEPARATOR.'d.csv', $puntoYComa);
+        $leido = $importador->leerDecisiones($this->dir.DIRECTORY_SEPARATOR.'d.csv');
+        $this->assertSame("ZZXA\nNOMBRE DOS", $leido['13,40'][0]);
+        $this->assertSame('nueva', $leido['13,40'][1]);
+    }
+
+    public function test_the_decisions_file_needs_its_columns(): void
+    {
+        file_put_contents($this->dir.DIRECTORY_SEPARATOR.'malo.csv', "a,b\n1,2\n");
+
+        [$codigo, $salida] = $this->correr(['--decisiones' => $this->dir.DIRECTORY_SEPARATOR.'malo.csv']);
+
+        $this->assertSame(1, $codigo);
+        $this->assertStringContainsString('fila_excel', $salida);
+        $this->assertSame(1, $this->correr(['--decisiones' => $this->dir.DIRECTORY_SEPARATOR.'no-existe.csv'])[0]);
     }
 
     public function test_the_text_helpers(): void

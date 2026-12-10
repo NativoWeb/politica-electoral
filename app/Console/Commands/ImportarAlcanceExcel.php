@@ -19,6 +19,7 @@ class ImportarAlcanceExcel extends Command
         {--hoja=COMUNERA : Hoja del Excel}
         {--apply : Escribe en la base de datos (sin esta opción es siempre un ensayo)}
         {--out= : Carpeta de los CSV (por defecto storage/app/private/alcance-excel/<marca>)}
+        {--decisiones= : CSV revisado de ambiguas_revisar.csv: aplica SOLO esas decisiones (id de ficha, «nueva» u «omitir»); sin --apply solo cuenta}
         {--revert= : Marca de una carga anterior: quita su alcance y las fichas que creó (con --apply; sin él solo cuenta)}';
 
     protected $description = 'Carga el alcance político de los líderes del Excel de la provincia comunera';
@@ -59,6 +60,24 @@ class ImportarAlcanceExcel extends Command
             $this->error($e->getMessage());
 
             return self::FAILURE;
+        }
+
+        if ($this->option('decisiones')) {
+            try {
+                $decisiones = $importador->leerDecisiones((string) $this->option('decisiones'));
+            } catch (RuntimeException $e) {
+                $this->error($e->getMessage());
+
+                return self::FAILURE;
+            }
+            $this->line($apply ? "APLICANDO LAS DECISIONES (marca {$marca})" : 'ENSAYO de las decisiones: no se escribe nada (usa --apply).');
+            $cuenta = $importador->aplicarDecisiones($analisis, $decisiones, $campaignId, $marca, $archivo, $apply);
+            $this->table(['Decisiones', 'Total'], collect($cuenta)->map(fn ($n, $k) => [$k, $n])->values()->all());
+            if ($apply) {
+                $this->info("Para deshacerla: php artisan alcance:importar-excel --campaign={$this->option('campaign')} --revert={$marca} --apply");
+            }
+
+            return self::SUCCESS;
         }
 
         $this->line($apply ? "APLICANDO (marca {$marca})" : 'ENSAYO: no se escribe nada en la base de datos (usa --apply).');

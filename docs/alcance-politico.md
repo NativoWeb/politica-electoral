@@ -208,7 +208,7 @@ similitud tipo `pg_trgm`). Un número que no es de 7 o 10 dígitos no es teléfo
 
 | Resultado | Cuándo | Qué hace con `--apply` |
 |-----------|--------|------------------------|
-| confirmada | **(a)** un teléfono del Excel coincide con UNA ficha y el nombre es el mismo conjunto de palabras o tiene similitud ≥ 0,9 (un familiar con el mismo teléfono, «MARIA/JUAN PEREZ GOMEZ», no basta; tampoco «… RUIZ» frente a «… RUIZ JR/SR/II/III/HIJO/PADRE», ni nombres que difieren en una sola palabra corta); **(b)** sin teléfono en común: el mismo conjunto de palabras en UNA sola ficha, con nombre de 3 o más palabras, y la fila del Excel sin teléfono o la ficha sin ningún teléfono (ni en contactos). Una ficha que esta misma carga creó se reencuentra por nombre | agrega el alcance (`alcance_politico = true`, `created_by` nulo, nota «Carga Excel {marca}») sin quitar nada; si es el municipio de origen → `ya_viven_alli`; ficha inactiva o fallecida → se omite |
+| confirmada | **(a)** un teléfono del Excel coincide con UNA ficha y el nombre es el mismo conjunto de palabras, tiene similitud ≥ 0,9 o es un nombre incompleto (criterio `telefono+nombre_contenido`: todas las palabras de uno están dentro de las del otro, mínimo 2 palabras, sin JR/SR/II/III/HIJO/PADRE en ninguno; y SOLO si además: (a) ese teléfono es de UNA sola ficha en toda la campaña (activa o no, principal o contacto); (b) el nombre más largo tiene 3 palabras o más y el contenido 2 o más; (c) comparten la primera palabra o la última; (d) ninguna otra ficha de la campaña tiene las mismas palabras ni las contiene o está contenida en ellas, aunque sea con otro teléfono. En la duda es ambigua («varias fichas posibles» o «nombre incompleto sin respaldo suficiente»): «ZZANA SALAS» ↔ «ZZANA MILENA SALAS CORZO»; el contenido nunca confirma sin teléfono). La similitud exige ≥ 0,9 (un familiar con el mismo teléfono, «MARIA/JUAN PEREZ GOMEZ», no basta; tampoco «… RUIZ» frente a «… RUIZ JR/SR/II/III/HIJO/PADRE», ni nombres que difieren en una sola palabra corta); **(b)** sin teléfono en común: el mismo conjunto de palabras en UNA sola ficha, con nombre de 3 o más palabras, y la fila del Excel sin teléfono o la ficha sin ningún teléfono (ni en contactos). Una ficha que esta misma carga creó se reencuentra por nombre | agrega el alcance (`alcance_politico = true`, `created_by` nulo, nota «Carga Excel {marca}») sin quitar nada; si es el municipio de origen → `ya_viven_alli`; ficha inactiva o fallecida → se omite |
 | ambigua | varias fichas posibles; mismo teléfono con otro nombre (o parecido 0,5–0,8); mismo nombre con otro teléfono (ambos tienen y no coinciden); nombre de solo 2 palabras sin teléfono que lo respalde; nombre parecido (≥ 0,5) sin teléfono | **nunca se aplica**: queda en `ambiguas.csv` con las fichas candidatas |
 | nueva | nada se le parece | crea la ficha activa en ese grupo, `municipio` vacío y sin municipio de origen (`migracion_flags.sin_municipio`), `origen = 'excel_alcance'`, `origen_meta.alcance_excel = {marca, archivo, fecha, filas}`, los demás teléfonos como contactos, y su alcance |
 | revisar manual | el «nombre» es texto libre (coma, dígitos, paréntesis, `/`, `:`, `;`, « - algo», «esposo/hijo/amigo… de», «Y ESPOSA», «ESPOSA X», 6 palabras o más sin contar DE/DEL/LA/LOS/LAS/Y, o restos de codificación rota); o la persona es nueva pero su contacto no se pudo interpretar | **no se cruza ni se crea nada**: `revisar_manual.csv` (fila, municipio, nombre original, teléfono crudo, motivo) para resolverlo a mano; cuenta aparte |
@@ -219,6 +219,25 @@ municipios se comparan sin tildes ni mayúsculas. La codificación doble («CONT
 como Windows-1252 (o ISO-8859-1); si después aún queda «Ã», «Â» o «�», el texto NO se usa (va a `sin_resolver` o a
 `revisar_manual`). Nunca se cambia el nombre, el teléfono ni ningún dato de una ficha existente. Repetir la carga no duplica
 nada. Cada ficha que cambia deja una fila en `audit_logs` (`action = ALCANCE_EXCEL`, sin usuario, solo ids y la marca).
+
+**Revisar las ambiguas.** Cada corrida escribe `ambiguas_revisar.csv`: UNA línea por fila del Excel (`fila_excel`, `municipio`,
+`nombre_excel`, `telefono_excel`, `razon`), hasta 5 candidatas en `candidata_1…5` («id | nombre | teléfono | municipio de origen», la
+mejor coincidencia primero: mismo teléfono, luego nombre más parecido) y una columna `decision` vacía. Quien revisa llena `decision`
+con el **id de una ficha** (se le agrega el alcance; debe ser de la campaña, activa y no fallecida; puede no estar entre las
+candidatas), `nueva` (se crea como las nuevas) u `omitir`/vacío (nada), y se aplica:
+
+```bash
+# ensayo: solo cuenta las decisiones (a_ficha, nueva, omitidas, invalidas_*); no escribe nada
+php artisan alcance:importar-excel "<excel>" --campaign=<slug|id> --decisiones="<ambiguas_revisar revisado>.csv"
+# aplicar SOLO esas decisiones (no repite la carga automática); imprime la marca para la reversa
+php artisan alcance:importar-excel "<excel>" --campaign=<slug|id> --decisiones="<csv>" --apply
+```
+
+El CSV puede venir de Excel: se detecta `;` o `,`, se quita el BOM y se acepta UTF-8 o Windows-1252 (los saltos de línea entre comillas se respetan). Para revisar: **abre `ambiguas_revisar.csv` con Excel, escribe en la columna `decision` y guarda como «CSV UTF-8»**; un archivo sin las columnas `fila_excel`, `nombre_excel` y `decision` se rechaza con un mensaje sin datos personales.
+
+Una decisión solo vale si su `fila_excel` y su `nombre_excel` corresponden a una ambigua de ESTE Excel (si no, `invalidas_no_coincide`);
+un id que no es una ficha activa de la campaña es `invalidas_ficha`. Misma auditoría (`ALCANCE_EXCEL`) y misma reversa por marca;
+repetir no duplica (el alcance se agrega una vez y la ficha `nueva` ya creada se reencuentra por su nombre).
 
 **Cargo y partido de las fichas nuevas.** La columna CARGO del Excel suele ser texto libre («Abogada», «Amigo de…»). Solo se
 guarda como cargo si es uno del catálogo (`cargo_categories`, más Concejal/Líder…: «LIDER» → «Líder», «CONCEJAL» → «Concejal»; un
