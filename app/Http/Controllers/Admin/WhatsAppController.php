@@ -1331,66 +1331,126 @@ class WhatsAppController extends Controller
         $date = $validated['date']
             ?? Carbon::now('America/Bogota')->toDateString();
 
+        $birthday = Carbon::createFromFormat('!Y-m-d', $date);
+        $birthdayPersonIds = Person::query()
+            ->whereNotNull('birth_date')
+            ->whereMonth('birth_date', $birthday->month)
+            ->whereDay('birth_date', $birthday->day)
+            ->pluck('id');
+        $birthdayLeaderIds = Lider::query()
+            ->where('lideres.campaign_id', $this->ownCampaignId())
+            ->whereNotNull('fecha_nacimiento')
+            ->whereMonth('fecha_nacimiento', $birthday->month)
+            ->whereDay('fecha_nacimiento', $birthday->day)
+            ->pluck('id');
+        $birthdayRecipientIds = $birthdayPersonIds
+            ->merge($birthdayLeaderIds)
+            ->unique()
+            ->values();
+
         $sends = WhatsAppSend::query()
             ->with([
                 'template:id,name,meta_name',
-                'recipients:id,whatsapp_send_id,person_id,name,phone,status,error_reason,message_text,image_url,created_at,updated_at',
+                'recipients' => function ($query) use ($birthdayRecipientIds) {
+                    $query->whereIn('person_id', $birthdayRecipientIds)
+                        ->select([
+                            'id',
+                            'whatsapp_send_id',
+                            'person_id',
+                            'name',
+                            'phone',
+                            'status',
+                            'error_reason',
+                            'message_text',
+                            'image_url',
+                            'created_at',
+                            'updated_at',
+                        ]);
+                },
             ])
             ->where('campaign_id', $this->ownCampaignId())
             ->where('campaign_type', 'birthday')
-            ->whereDate('campaign_date', $date)
+            ->whereHas('recipients', function ($query) use ($birthdayRecipientIds) {
+                $query->whereIn('person_id', $birthdayRecipientIds);
+            })
             ->orderBy('id')
             ->get();
 
-        $personIds = $sends
+        $recipientIds = $sends
             ->flatMap(fn (WhatsAppSend $send) => $send->recipients->pluck('person_id'))
             ->filter()
             ->unique()
             ->values();
 
         $personBirthDates = Person::query()
-            ->whereIn('id', $personIds)
+            ->whereIn('id', $recipientIds)
             ->pluck('birth_date', 'id');
 
         $leaderBirthDates = Lider::query()
             ->where('lideres.campaign_id', $this->ownCampaignId())
-            ->whereIn('id', $personIds)
+            ->whereIn('id', $recipientIds)
             ->pluck('fecha_nacimiento', 'id');
+        // person_id has no source discriminator, so do not guess when both tables contain the same ID.
+        $ambiguousRecipientIds = $personBirthDates->keys()
+            ->intersect($leaderBirthDates->keys())
+            ->flip();
 
         $recipients = $sends
             ->flatMap(function (WhatsAppSend $send) use (
                 $personBirthDates,
-                $leaderBirthDates
+                $leaderBirthDates,
+                $ambiguousRecipientIds,
+                $birthday
             ) {
-                return $send->recipients->map(function (
-                    WhatsAppSendRecipient $recipient
-                ) use ($send, $personBirthDates, $leaderBirthDates) {
-                    $birthDate = $personBirthDates->get($recipient->person_id)
-                        ?? $leaderBirthDates->get($recipient->person_id);
+                return $send->recipients
+                    ->filter(function (WhatsAppSendRecipient $recipient) use (
+                        $personBirthDates,
+                        $leaderBirthDates,
+                        $ambiguousRecipientIds,
+                        $birthday
+                    ) {
+                        $personId = $recipient->person_id;
+                        if ($ambiguousRecipientIds->has($personId)) {
+                            return false;
+                        }
 
-                    return [
-                        'id' => $recipient->id,
-                        'send_id' => $send->id,
-                        'name' => $recipient->name,
-                        'phone' => $recipient->phone,
-                        'birth_date' => $this->dateValue($birthDate),
-                        'status' => $recipient->status,
-                        'error_reason' => $recipient->error_reason,
-                        'message_text' => $recipient->message_text,
-                        'image_url' => $recipient->image_url,
-                        'campaign_date' => $this->dateValue(
-                            $send->campaign_date
-                        ),
-                        'created_at' => $recipient->created_at,
-                        'updated_at' => $recipient->updated_at,
-                    ];
-                });
+                        $birthDate = $personBirthDates->get($personId)
+                            ?? $leaderBirthDates->get($personId);
+
+                        return $birthDate
+                            && Carbon::parse($birthDate)->format('m-d') === $birthday->format('m-d');
+                    })
+                    ->map(function (WhatsAppSendRecipient $recipient) use (
+                        $send,
+                        $personBirthDates,
+                        $leaderBirthDates
+                    ) {
+                        $birthDate = $personBirthDates->get($recipient->person_id)
+                            ?? $leaderBirthDates->get($recipient->person_id);
+
+                        return [
+                            'id' => $recipient->id,
+                            'send_id' => $send->id,
+                            'name' => $recipient->name,
+                            'phone' => $recipient->phone,
+                            'birth_date' => $this->dateValue($birthDate),
+                            'status' => $recipient->status,
+                            'error_reason' => $recipient->error_reason,
+                            'message_text' => $recipient->message_text,
+                            'image_url' => $recipient->image_url,
+                            'campaign_date' => $this->dateValue(
+                                $send->campaign_date
+                            ),
+                            'created_at' => $recipient->created_at,
+                            'updated_at' => $recipient->updated_at,
+                        ];
+                    });
             })
             ->values();
 
         return response()->json([
             'date' => $date,
-            'campaigns_count' => $sends->count(),
+            'campaigns_count' => $recipients->pluck('send_id')->unique()->count(),
             'recipients_count' => $recipients->count(),
             'summary' => [
                 'pendiente' => $recipients->where('status', 'pendiente')->count(),

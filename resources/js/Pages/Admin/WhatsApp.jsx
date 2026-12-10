@@ -2016,7 +2016,7 @@ export default function WhatsApp({
                                             htmlFor="birthday-history-date"
                                             className="mb-1 block text-[11px] font-semibold text-[var(--color-ink)]"
                                         >
-                                            Fecha del envío
+                                            Fecha de cumpleaños
                                         </label>
                                         <input
                                             id="birthday-history-date"
@@ -2111,7 +2111,7 @@ export default function WhatsApp({
                                             <div className="flex flex-col gap-3 rounded-lg border border-[var(--color-line)] bg-gray-50 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
                                                 <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-[var(--color-ink-faint)]">
                                                     <span>
-                                                        Fecha: <strong>{formatBirthDate(birthdayHistory.date)}</strong>
+                                                        Cumpleaños: <strong>{formatBirthDate(birthdayHistory.date)}</strong>
                                                     </span>
                                                     <span>
                                                         Envíos: <strong>{birthdayHistory.campaigns_count}</strong>
@@ -2150,6 +2150,9 @@ export default function WhatsApp({
                                                             Fecha de nacimiento
                                                         </th>
                                                         <th className="px-4 py-3 text-[10px] font-bold uppercase tracking-wider text-[var(--color-ink-faint)]">
+                                                            Fecha del envío
+                                                        </th>
+                                                        <th className="px-4 py-3 text-[10px] font-bold uppercase tracking-wider text-[var(--color-ink-faint)]">
                                                             Estado
                                                             </th>
                                                          <th className="px-4 py-3 text-[10px] font-bold uppercase tracking-wider text-[var(--color-ink-faint)]">
@@ -2174,6 +2177,9 @@ export default function WhatsApp({
                                                                 </td>
                                                                 <td className="px-4 py-3 text-[11px] text-[var(--color-ink)]">
                                                                     {formatBirthDate(recipient.birth_date)}
+                                                                </td>
+                                                                <td className="px-4 py-3 text-[11px] text-[var(--color-ink)]">
+                                                                    {formatBirthDate(recipient.campaign_date)}
                                                                 </td>
                                                                 <td className="px-4 py-3">
                                                                     <div className="space-y-1">
@@ -2232,7 +2238,7 @@ export default function WhatsApp({
                                                     ) : (
                                                         <tr>
                                                             <td
-                                                                colSpan={5}
+                                                                colSpan={6}
                                                                 className="px-4 py-8 text-center text-[11px] text-[var(--color-ink-faint)]"
                                                             >
                                                                 No hay destinatarios registrados para esta fecha.

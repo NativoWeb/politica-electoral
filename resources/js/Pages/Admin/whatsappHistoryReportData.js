@@ -42,15 +42,22 @@ export const getHistoryReportColumns = (type) => {
             maxWidth: 22,
             date: true,
         });
+        columns.push({
+            key: 'campaignDate',
+            header: 'Fecha del envío',
+            minWidth: 22,
+            maxWidth: 22,
+            date: true,
+        });
+    } else {
+        columns.push({
+            key: 'date',
+            header: 'Fecha',
+            minWidth: 14,
+            maxWidth: 16,
+            date: true,
+        });
     }
-
-    columns.push({
-        key: 'date',
-        header: 'Fecha',
-        minWidth: 14,
-        maxWidth: 16,
-        date: true,
-    });
 
     return columns;
 };
@@ -64,10 +71,12 @@ export const createHistoryReportRows = ({ history, recipients, type }) => {
         name: recipient.name ?? '',
         phone: recipient.phone ?? '',
         status: recipient.status ?? '',
-        date: toExcelDate(history.date),
         ...(type === 'cumpleanos'
-            ? { birthDate: toExcelDate(recipient.birth_date) }
-            : {}),
+            ? {
+                birthDate: toExcelDate(recipient.birth_date),
+                campaignDate: toExcelDate(recipient.campaign_date),
+            }
+            : { date: toExcelDate(history.date) }),
         errorReason: recipient.error_reason ?? '',
     }));
 };

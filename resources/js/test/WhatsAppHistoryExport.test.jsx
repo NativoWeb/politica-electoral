@@ -348,6 +348,48 @@ describe('acciones del historial de WhatsApp', () => {
 });
 
 describe('exportación del historial de WhatsApp', () => {
+    it('muestra la fecha de cumpleaños consultada y conserva la fecha del envío', async () => {
+        const birthdayDate = '2026-12-07';
+        originalFetch = globalThis.fetch;
+        globalThis.fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+            date: birthdayDate,
+            campaigns_count: 1,
+            recipients_count: 1,
+            recipients: [{
+                id: 21,
+                name: 'Cumpleañera',
+                phone: '3001112233',
+                birth_date: '1985-12-07',
+                campaign_date: '2026-12-08',
+                status: 'enviado',
+            }],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+
+        render(
+            <WhatsApp
+                contacts={{ data: [], current_page: 1, last_page: 1, per_page: 100, total: 0 }}
+                templates={[birthdayTemplate]}
+                filters={{ template_id: birthdayTemplate.id }}
+            />
+        );
+
+        fireEvent.click(within(screen.getByRole('group', { name: 'Modo de cumpleaños' }))
+            .getByRole('button', { name: /Historial de envíos/ }));
+        fireEvent.change(screen.getByLabelText('Fecha de cumpleaños'), {
+            target: { value: birthdayDate },
+        });
+        fireEvent.click(screen.getByRole('button', { name: 'Consultar historial' }));
+
+        expect(await screen.findByText('Cumpleañera')).toBeInTheDocument();
+        expect(screen.getByText('08/12/2026')).toBeInTheDocument();
+        expect(screen.getByRole('columnheader', { name: 'Fecha del envío' })).toBeInTheDocument();
+        expect(screen.getByText('Cumpleaños:').parentElement).toHaveTextContent('07/12/2026');
+        expect(globalThis.fetch).toHaveBeenCalledWith(
+            expect.stringContaining(`date=${birthdayDate}`),
+            expect.any(Object)
+        );
+    });
+
     it('genera un Excel real y un PDF administrativo con los campos y estados originales', async () => {
         const errors = filterHistoryRecipients(recipients, 'error');
         const sent = filterHistoryRecipients(recipients, 'enviado');
@@ -369,7 +411,7 @@ describe('exportación del historial de WhatsApp', () => {
             'Estado del envío',
             'Motivo del error',
             'Fecha de nacimiento',
-            'Fecha',
+            'Fecha del envío',
         ]);
         expect(createHistoryReportRows({ history, recipients: errors, type: 'eventos' }))
             .toEqual([{
@@ -381,9 +423,16 @@ describe('exportación del historial de WhatsApp', () => {
             }]);
         expect(createHistoryReportRows({
             history,
-            recipients: [{ ...recipients[0], birth_date: '1988-04-15' }],
+            recipients: [{
+                ...recipients[0],
+                birth_date: '1988-04-15',
+                campaign_date: '2025-04-08',
+            }],
             type: 'cumpleanos',
-        })[0].birthDate).toEqual(new Date('1988-04-15T00:00:00.000Z'));
+        })[0]).toMatchObject({
+            birthDate: new Date('1988-04-15T00:00:00.000Z'),
+            campaignDate: new Date('2025-04-08T00:00:00.000Z'),
+        });
         expect(getHistoryReportFilename('eventos', history.date, 'error', 'xlsx'))
             .toBe('historial-envios-eventos-2025-04-02-error.xlsx');
         expect(getHistoryReportFilename('eventos', history.date, 'todos', 'pdf'))
@@ -423,13 +472,43 @@ describe('exportación del historial de WhatsApp', () => {
 
         const birthdayExcel = await createHistoryExcelBlob({
             history,
-            recipients: [{ ...recipients[0], birth_date: '1988-04-15' }],
+            recipients: [{
+                ...recipients[0],
+                birth_date: '1988-04-15',
+                campaign_date: '2025-04-08',
+            }],
             type: 'cumpleanos',
         });
         const birthdayWorkbook = new ExcelJS.Workbook();
         await birthdayWorkbook.xlsx.load(await birthdayExcel.arrayBuffer());
-        expect(birthdayWorkbook.getWorksheet('Historial').getRow(1).values.slice(1))
-            .toContain('Fecha de nacimiento');
+        const birthdayWorksheet = birthdayWorkbook.getWorksheet('Historial');
+        expect(birthdayWorksheet.getRow(1).values.slice(1)).toEqual([
+            'Nombre del destinatario',
+            'Número de celular',
+            'Estado del envío',
+            'Motivo del error',
+            'Fecha de nacimiento',
+            'Fecha del envío',
+        ]);
+        expect(birthdayWorksheet.getRow(2).values.slice(1)).toEqual([
+            'Ana Pérez',
+            '3001112233',
+            'error',
+            'Error: "plantilla"; inválida',
+            new Date('1988-04-15T00:00:00.000Z'),
+            new Date('2025-04-08T00:00:00.000Z'),
+        ]);
+        const birthdayPdf = createHistoryPdfBlob({
+            history: { date: '2025-04-15', campaigns_count: 1 },
+            recipients: [{
+                ...recipients[0],
+                birth_date: '1988-04-15',
+                campaign_date: '2025-04-08',
+            }],
+            type: 'cumpleanos',
+        });
+        expect(birthdayPdf.type).toBe('application/pdf');
+        expect(new TextDecoder().decode(await birthdayPdf.arrayBuffer()).startsWith('%PDF-')).toBe(true);
 
         const emptyExcel = await createHistoryExcelBlob({
             history,
