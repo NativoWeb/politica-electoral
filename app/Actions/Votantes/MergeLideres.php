@@ -6,6 +6,7 @@ use App\Exceptions\BusinessRuleException;
 use App\Http\Controllers\Concerns\ScopesTerritory;
 use App\Services\CampanasElectorales\ConfirmacionesCampana;
 use App\Services\Geo\ComunaAssigner;
+use App\Support\AlcancePolitico;
 use App\Support\Cedula;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -100,6 +101,15 @@ class MergeLideres
             }
             $upd = array_filter($final, fn ($value, $col) => $value !== $keep->$col, ARRAY_FILTER_USE_BOTH);
 
+            // Alcance político: the union of both fichas. Where both have the municipio, the mark of the one that goes
+            // survives (the row of the one that stays could be an informative Electo assignment).
+            if (AlcancePolitico::disponible()) {
+                $marcados = DB::table('lider_municipios_influencia')->where('lider_id', $drop->id)->where('alcance_politico', true)->pluck('geographic_unit_id');
+                if ($marcados->isNotEmpty()) {
+                    DB::table('lider_municipios_influencia')->where('lider_id', $keep->id)->whereIn('geographic_unit_id', $marcados->all())
+                        ->update(['alcance_politico' => true]);
+                }
+            }
             foreach (self::references() as [$table, $column]) {
                 $this->moveReferences($table, $column, $drop->id, $keep->id);
             }
@@ -109,6 +119,9 @@ class MergeLideres
             if ($upd) {
                 DB::table('lideres')->where('id', $keep->id)->update($upd + ['updated_at' => now()]);
                 app(ComunaAssigner::class)->refreshRow('lideres', $keep->id);
+            }
+            if (AlcancePolitico::disponible()) {
+                SetAlcancePolitico::limpiarOrigen($keep->id, $final['geographic_unit_id']);
             }
 
             return DB::table('lideres')->where('id', $keep->id)->first();

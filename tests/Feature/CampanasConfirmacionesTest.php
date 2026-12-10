@@ -414,6 +414,44 @@ class CampanasConfirmacionesTest extends TestCase
         $this->assertFalse($fila['confirmado']);
     }
 
+    public function test_alcance_politico_never_enters_the_board_nor_the_list_of_people_of_a_campana(): void
+    {
+        if (! Schema::hasTable('lider_municipios_influencia')) {
+            Schema::create('lider_municipios_influencia', function (Blueprint $t) {
+                $t->uuid('id')->primary();
+                $t->uuid('lider_id');
+                $t->uuid('geographic_unit_id');
+                $t->string('municipio_name')->nullable();
+                $t->string('origen', 20)->nullable();
+                $t->boolean('alcance_politico')->default(false);
+                $t->uuid('created_by')->nullable();
+                $t->timestamps();
+            });
+        }
+        $giron = $this->operadora([$this->giron]);
+        $admin = $this->operadora();
+        $leer = fn () => [
+            collect($this->personas($giron, $this->giron)->assertOk()->json('data'))->pluck('id')->sort()->values()->all(),
+            $this->personas($giron, $this->giron)->json('meta.total'),
+            $this->personas($admin, $this->bucaramanga)->assertOk()->json('meta.total'),
+            $this->actingAs($giron)->getJson("/campanas-electorales/{$this->c->id}/tablero")->assertOk()->json('data.totales'),
+            $this->actingAs($admin)->getJson("/campanas-electorales/{$this->c->id}/tablero")->assertOk()->json('data.totales'),
+        ];
+        $this->marcar($giron, $this->enGiron, ['confirmado' => true])->assertOk();
+        $sin = $leer();
+
+        // A person of Bucaramanga (and a leader of the same comuna) with alcance in Girón, marked by hand.
+        foreach ([$this->comuna1Ids[0], $this->porCargo] as $id) {
+            DB::table('lider_municipios_influencia')->insert([
+                'id' => (string) Str::uuid(), 'lider_id' => $id, 'geographic_unit_id' => $this->giron, 'municipio_name' => 'Girón',
+                'alcance_politico' => true, 'created_at' => now(), 'updated_at' => now(),
+            ]);
+        }
+
+        $this->assertSame($sin, $leer(), 'same people, same totals and same confirmations with and without the marks');
+        $this->marcar($giron, $this->comuna1Ids[0], ['confirmado' => true])->assertNotFound();
+    }
+
     public function test_unifying_two_fichas_keeps_the_confirmation_on_the_one_that_stays(): void
     {
         foreach ([...MergeLideres::references(), ['favorites', 'user_id'], ['taggables', 'tag_id'], ['lider_municipios_influencia', 'geographic_unit_id']] as [$tabla, $columna]) {

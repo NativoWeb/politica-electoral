@@ -35,7 +35,11 @@ class AgentFicha
         }
 
         $data = app(MapaPoliticoController::class)->persona($id)->getData(true);
-        unset($data['partidos'], $data['foto']);
+        // The agent never gets the alcance político (only the web opens a ficha through it): a ficha seen only by alcance is refused.
+        if (! empty($data['via_alcance'])) {
+            abort(403, 'Este registro está fuera de tu territorio.');
+        }
+        unset($data['partidos'], $data['foto'], $data['via_alcance'], $data['alcance_politico'], $data['asignaciones_electo'], $data['alcance_fuera_de_territorio']);
 
         $liderId = $data['source'] === 'lider' ? $data['id'] : null;
         $data['datos_autorizados'] = $liderId !== null && ContactDataPolicy::authorized((object) ['autoriza_datos' => $data['autoriza_datos'] ?? null]);

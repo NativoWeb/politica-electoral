@@ -475,6 +475,7 @@ class ElectoImportPostgresTest extends TestCase
         $this->assertSame($this->geo['68276'], $influencia->geographic_unit_id);
         $this->assertStringContainsString('COMERCIANTE', $influencia->nota);
         $this->assertSame('electo', $influencia->origen);
+        $this->assertFalse((bool) $influencia->alcance_politico, 'Electo assignments are informative: never alcance político (docs/alcance-politico.md).');
     }
 
     public function test_contracts_never_store_the_salary_and_only_the_superadmin_sees_them(): void

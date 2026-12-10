@@ -17,8 +17,10 @@ class LiderMunicipioInfluencia extends Model
     public $incrementing = false;
 
     protected $fillable = [
-        'lider_id', 'geographic_unit_id', 'municipio_name', 'provincia_name', 'nota',
+        'lider_id', 'geographic_unit_id', 'municipio_name', 'provincia_name', 'nota', 'alcance_politico', 'created_by',
     ];
+
+    protected $casts = ['alcance_politico' => 'boolean'];
 
     public function lider(): BelongsTo
     {

@@ -70,7 +70,8 @@ class ExportController extends Controller
             $total = app(VotanteController::class)->listing($request)->count();
             if ($total > self::streamAfterRows()) {
                 $max = Ajuste::int('votantes.export_max_filas');
-                $rows = $this->votantesQuery($request)->limit($max)->cursor()->map(fn ($l) => $this->votanteRow($l));
+                $porAlcance = app(VotanteController::class)->porAlcanceDe($request);
+                $rows = $this->votantesQuery($request)->limit($max)->cursor()->map(fn ($l) => $this->votanteRow($l, $porAlcance));
 
                 return StreamedXlsx::download($rows, $columns, $title, $filename,
                     notice: $total > $max ? self::cutNotice($max, $total) : null, heading: $heading);
@@ -252,7 +253,8 @@ class ExportController extends Controller
             // The listing's rows for the same filters (municipio, campaign, tipos...), already unified, each person
             // section up to MapaPoliticoController::EXPORT_MAX_ROWS (or $limit).
             $result = app(MapaPoliticoController::class)->rows($request, forExport: true, sectionLimit: $limit);
-            $rows = $this->withLiderObservations(array_map(fn ($r) => $r + ['tipo' => $r['tipo_registro'] ?? null], $result['data']));
+            // «Por alcance político»: the Mapa's own rows already say it (only the ones that show by alcance carry the mark).
+            $rows = $this->withLiderObservations(array_map(fn ($r) => array_merge($r, ['tipo' => $r['tipo_registro'] ?? null, 'por_alcance' => ! empty($r['por_alcance']) ? 'Sí' : 'No']), $result['data']));
 
             return [$rows, $result['approxTotal'] ?? count($rows)];
         }
@@ -306,23 +308,27 @@ class ExportController extends Controller
     // Only the exported columns: select() drops the listing's referidos_count subquery.
     private function getVotantesData(Request $request, ?int $limit = null): array
     {
+        $porAlcance = app(VotanteController::class)->porAlcanceDe($request);
+
         return $this->votantesQuery($request)
             ->when($limit, fn ($q) => $q->limit($limit))
             ->get()
-            ->map(fn ($l) => $this->votanteRow($l))->all();
+            ->map(fn ($l) => $this->votanteRow($l, $porAlcance))->all();
     }
 
     private function votantesQuery(Request $request)
     {
         return app(VotanteController::class)->listing($request)
-            ->select(['lideres.nombre', 'lideres.municipio', 'lideres.cargo', 'lideres.partido', 'lideres.telefono', 'lideres.votos', 'lideres.observacion', 'lideres.cedula'])
+            ->select(['lideres.nombre', 'lideres.geographic_unit_id', 'lideres.municipio', 'lideres.cargo', 'lideres.partido', 'lideres.telefono', 'lideres.votos', 'lideres.observacion', 'lideres.cedula'])
             ->orderBy('lideres.nombre')
             ->orderBy('lideres.id');
     }
 
-    private function votanteRow(object $l): array
+    // $porAlcance: the screen's predicate (VotanteController::porAlcanceDe), null when nobody has alcance in the list.
+    private function votanteRow(object $l, ?\Closure $porAlcance = null): array
     {
         return [
+            'por_alcance' => $porAlcance && $porAlcance($l) ? 'Sí' : 'No',
             'nombre' => $l->nombre,
             'municipio' => $l->municipio,
             'tipo' => 'Votante',

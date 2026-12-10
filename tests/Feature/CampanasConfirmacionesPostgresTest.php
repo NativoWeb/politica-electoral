@@ -133,8 +133,11 @@ class CampanasConfirmacionesPostgresTest extends TestCase
         $this->assertSame(1, DB::table(ConfirmacionesCampana::TABLA)->where('lider_id', $id)->count());
 
         $h = $this->actingAs($this->user)->getJson("/campanas-electorales/{$c->id}/confirmaciones/{$id}/historial")->assertOk()->json('data');
-        $this->assertCount(2, $h, 'The JSON filter on audit_logs finds only this person');
-        $this->assertSame('Ya votó', $h[0]['despues']['descripcion']);
+        // The history is what stands today: confirmed by whom, and the current note with who wrote it. The JSON filter
+        // on audit_logs (metadata->lider_id) finds the author of the note of this person and of no other.
+        $this->assertTrue($h['confirmado']);
+        $this->assertSame('Ya votó', $h['descripcion']);
+        $this->assertSame($this->user->name, $h['descripcion_por']);
     }
 
     public function test_dario_finds_dario_with_accent_in_the_board_list_and_in_votantes(): void

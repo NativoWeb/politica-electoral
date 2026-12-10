@@ -9,6 +9,9 @@ import UnificarModal from '@/Components/UnificarModal';
 import ReferenteFields from '@/Components/ReferenteFields';
 import ComunaSelector from '@/Components/ComunaSelector';
 import MigracionAviso from '@/Components/MigracionAviso';
+import AlcancePoliticoSelector from '@/Components/AlcancePoliticoSelector';
+import { ViaAlcanceNotice } from '@/Components/AlcanceBadge';
+import { alcanceDisponible, municipiosAsignables } from '@/lib/alcancePolitico';
 import CasillaEsLider from '@/Components/CampanasElectorales/CasillaEsLider';
 import { muestraEsLider } from '@/lib/campanas';
 import { forbiddenMessage, useCampaign } from '@/lib/campaign';
@@ -36,19 +39,21 @@ const TAG_FIELDS = [
     { key: 'fallecido', label: 'Fallecido' },
 ];
 
-function Accordion({ title, defaultOpen = false, children }) {
+// keepMounted: the content stays in the page (hidden) when folded, so a draft inside it is not lost.
+function Accordion({ title, defaultOpen = false, keepMounted = false, children }) {
     const [open, setOpen] = useState(defaultOpen);
     return (
         <div className="border-b border-[var(--color-line)] last:border-0">
             <button
                 type="button"
                 onClick={() => setOpen(!open)}
+                aria-expanded={open}
                 className="w-full flex items-center justify-between py-3 text-left"
             >
                 <span className="text-[13px] font-bold text-[var(--color-ink)] uppercase tracking-wider">{title}</span>
                 <svg className={`w-4 h-4 text-[var(--color-ink-faint)] transition-transform ${open ? 'rotate-180' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}><path strokeLinecap="round" d="M19 9l-7 7-7-7" /></svg>
             </button>
-            {open && <div className="pb-4">{children}</div>}
+            {(open || keepMounted) && <div className="pb-4" hidden={!open}>{children}</div>}
         </div>
     );
 }
@@ -111,7 +116,7 @@ function buildInitialForm(data) {
 
 export default function VotanteDetail({
     data, loading, creating, onClose, onSaved, onDeleted,
-    apiFetch, municipios: pageMunicipios = [], showToast, campanasActivas = false,
+    apiFetch, municipios: pageMunicipios = [], showToast, campanasActivas = false, onAlcanceSaved,
 }) {
     // A new ficha may live in any municipio of Colombia; the page only lists Santander and the ones with fichas.
     const municipios = useAllMunicipios(pageMunicipios, creating);
@@ -139,6 +144,8 @@ export default function VotanteDetail({
     const [clash, setClash] = useState(null);
     const [nombreError, setNombreError] = useState('');
     const [unificarCon, setUnificarCon] = useState(null);
+    // What the last PUT /votantes/{id}/alcance answered; the ficha's own copy takes over again when it reloads.
+    const [alcanceGuardado, setAlcanceGuardado] = useState(null);
     const cedulaRef = useRef(null);
     // The Electo notice stays open while the ficha reloads after resolving a difference.
     const [avisoAbierto, setAvisoAbierto] = useState(false);
@@ -147,7 +154,10 @@ export default function VotanteDetail({
     const campaignName = campaignReadOnly ? campaign.nameOf(data?.campaign_id) : null;
     // Without write.data the server refuses every write (H1): the ficha is read-only.
     const sinPermisoEscritura = !creating && !authUser?.canWrite;
-    const soloLectura = campaignReadOnly || sinPermisoEscritura;
+    // Opened only through its alcance político (its origin is outside the user's territory): consult, never edit.
+    const viaAlcance = !creating && !!data?.via_alcance;
+    const soloLectura = campaignReadOnly || sinPermisoEscritura || viaAlcance;
+    const alcance = alcanceGuardado ?? data;
     const errorText = (err, fallback) => (err?.status === 403 ? forbiddenMessage(err.message, campaignName) : (err?.message || fallback));
 
     // Escape closes the toggle confirmation first, otherwise the panel just like its X button.
@@ -155,6 +165,7 @@ export default function VotanteDetail({
 
     useEffect(() => {
         setNombreError('');
+        setAlcanceGuardado(null);
         if (creating) {
             setForm(buildInitialForm(null));
             setEditing(true);
@@ -388,7 +399,8 @@ export default function VotanteDetail({
             {/* Scrollable body */}
             <div className="flex-1 overflow-y-auto px-4">
                 {campaignReadOnly && <ReadOnlyCampaignNotice campaignName={campaignName} className="mt-3" />}
-                {!campaignReadOnly && sinPermisoEscritura && <NoWritePermissionNotice className="mt-3" />}
+                {!campaignReadOnly && viaAlcance && <ViaAlcanceNotice className="mt-3" />}
+                {!campaignReadOnly && !viaAlcance && sinPermisoEscritura && <NoWritePermissionNotice className="mt-3" />}
                 {!creating && (
                     <MigracionAviso
                         migracion={data?.migracion}
@@ -560,6 +572,26 @@ export default function VotanteDetail({
                         )}
                     </div>
                 </Accordion>
+
+                {/* Alcance político: municipios adicionales donde aparece la ficha */}
+                {!creating && data?.id && Array.isArray(data.alcance_politico) && (alcanceDisponible(data) || (alcance.asignaciones_electo || []).length > 0) && (
+                    <Accordion title="Alcance político" keepMounted defaultOpen={viaAlcance || (alcance.alcance_politico || []).length > 0}>
+                        <AlcancePoliticoSelector
+                            liderId={data.id}
+                            origenId={data.geographic_unit_id}
+                            origenNombre={data.municipio}
+                            alcance={alcance.alcance_politico || []}
+                            asignacionesElecto={alcance.asignaciones_electo || []}
+                            fueraDeTerritorio={alcance.alcance_fuera_de_territorio || 0}
+                            editable={!soloLectura && !!authUser?.canWrite}
+                            disponible={alcanceDisponible(data)}
+                            asignables={municipiosAsignables(data)}
+                            municipios={pageMunicipios}
+                            onMensaje={showToast}
+                            onSaved={res => { setAlcanceGuardado(res); onAlcanceSaved?.(res); }}
+                        />
+                    </Accordion>
+                )}
 
                 {/* Puesto de Votacion */}
                 <Accordion title="Puesto de Votacion">

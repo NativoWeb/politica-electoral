@@ -15,6 +15,7 @@ use App\Services\Reportes\Catalogo\Columna;
 use App\Services\Reportes\Catalogo\Filtro;
 use App\Services\Reportes\ReporteService;
 use App\Services\Reportes\ReportSpec;
+use App\Support\AlcancePolitico;
 use App\Support\EsLider;
 use App\Support\MigracionFlags;
 use App\Support\NombreFicha;
@@ -75,6 +76,10 @@ class PersonasFuente implements Fuente
 
     private const ESTADOS = ['activas' => 'Activas', 'inactivas' => 'Inactivas', 'todas' => 'Todas'];
 
+    // Alcance político (docs/alcance-politico.md): «origen» (the default, as before) lists the fichas of the
+    // municipio/territory; «ambos» also those with alcance there; «solo» only those that show by alcance.
+    private const ALCANCES = [AlcancePolitico::ORIGEN => 'De este municipio', AlcancePolitico::AMBOS => 'Incluir alcance político', AlcancePolitico::SOLO => 'Solo alcance político'];
+
     // Free-text filters (barrio, partido, profesión...): at most this many values, each this long.
     private const MAX_VALORES = 50;
 
@@ -134,6 +139,8 @@ class PersonasFuente implements Fuente
             ], array_values($this->opcionesComuna())), ayuda: 'Solo para los municipios que tienen comunas.')] : []),
             new Filtro('barrio', 'Barrio', 'buscar', opcionesDe: 'barrios', placeholder: 'Buscar barrio…'),
             new Filtro('zona', 'Zona', 'chips', self::lista(self::ZONAS)),
+            ...(AlcancePolitico::disponible() ? [new Filtro('alcance', 'Alcance político', 'chips', self::lista(self::ALCANCES), multiple: false, porDefecto: AlcancePolitico::ORIGEN,
+                ayuda: 'Personas de otros municipios que también aparecen en el que elijas. No cambia ningún conteo de otras pantallas.')] : []),
         ], abierto: true);
 
         $tipos = $eventos ? self::TIPOS : array_diff_key(self::TIPOS, [ApproveAttendees::TIPO => true]);
@@ -255,6 +262,10 @@ class PersonasFuente implements Fuente
             $c[] = new Columna('por_completar', 'Datos por completar', 'Sistema');
         }
         $c[] = new Columna('grupo', 'Grupo político', 'Sistema');
+        if (AlcancePolitico::disponible()) {
+            $c[] = new Columna('municipios_alcance', 'Municipios de alcance', 'Ubicación');
+            $c[] = new Columna('por_alcance', 'Por alcance político', 'Ubicación');
+        }
         $c[] = new Columna('observacion', 'Observación', 'Sistema', sensible: true);
 
         return collect($c)->keyBy('clave')->all();
@@ -333,6 +344,7 @@ class PersonasFuente implements Fuente
         $out['comuna'] = self::enLista($filtros['comuna'] ?? null, $comunas);
         $out['barrio'] = self::textos($filtros['barrio'] ?? null);
         $out['zona'] = self::enLista($filtros['zona'] ?? null, self::ZONAS);
+        $out['alcance'] = AlcancePolitico::disponible() && in_array($filtros['alcance'] ?? null, [AlcancePolitico::AMBOS, AlcancePolitico::SOLO], true) ? $filtros['alcance'] : null;
         $out['tipo'] = self::enLista($filtros['tipo'] ?? null, $tipos);
         $out['marcas'] = self::enLista($filtros['marcas'] ?? null, self::marcasDisponibles());
         $out['nivel_confianza'] = self::enLista($filtros['nivel_confianza'] ?? null, array_flip(Catalogo::valores('nivel_confianza', true)));
@@ -369,10 +381,14 @@ class PersonasFuente implements Fuente
     }
 
     // Lider query with the user's scope and the (normalized) filters. Global scope = visible grupos políticos.
-    private function consulta(array $f, string $busqueda): Builder
+    private function consulta(array $f, string $busqueda, ?string $alcance = null): Builder
     {
         $q = Lider::query();
-        $this->scopeToTerritory($q, 'lideres.geographic_unit_id');
+        $arm = $this->alcance($f, $alcance);
+        // With an alcance arm the territory, provincia and municipio filters are the «origin» arm (below).
+        if (! $arm['activo']) {
+            $this->scopeToTerritory($q, 'lideres.geographic_unit_id');
+        }
 
         match ($f['estado'] ?? 'activas') {
             'inactivas' => $q->where('lideres.is_active', false),
@@ -383,12 +399,20 @@ class PersonasFuente implements Fuente
             $q->where('lideres.fallecido', false);
         }
 
-        if (isset($f['provincia'])) {
-            $ids = array_keys(array_filter($this->municipiosVisibles(), fn ($m) => in_array($m['provincia_valor'], $f['provincia'], true)));
-            $q->whereIn('lideres.geographic_unit_id', $ids ?: ['00000000-0000-0000-0000-000000000000']);
+        if (! $arm['activo']) {
+            $this->geoOrigen($q, $f);
         }
-        if (isset($f['municipio'])) {
-            $q->whereIn('lideres.geographic_unit_id', $f['municipio']);
+        if ($arm['activo']) {
+            $origen = fn ($w) => $this->geoOrigen($w, $f, true);
+            $porAlcance = AlcancePolitico::liderIdsEn($arm['conjunto']);
+            if ($arm['modo'] === AlcancePolitico::SOLO) {
+                $q->whereIn('lideres.id', $porAlcance)->where(fn ($w) => $w->whereNull('lideres.geographic_unit_id')->orWhereNot($origen));
+            } else {
+                $q->where(fn ($w) => $w->where($origen)->orWhereIn('lideres.id', $porAlcance));
+            }
+        } elseif ($arm['modo'] === AlcancePolitico::SOLO) {
+            // Nobody has alcance where this list looks: there is nothing «only by alcance».
+            $q->whereRaw('1 = 0');
         }
         if (isset($f['comuna'])) {
             // «Sin comuna» of a municipio: its fichas without comuna. "O" with the comunas chosen next to it.
@@ -520,6 +544,41 @@ class PersonasFuente implements Fuente
         return $q;
     }
 
+    // The origin of the fichas: the user's territory, the provincia and the municipio chosen. $conTerritorio = false
+    // when the territory was already applied (it is the first condition of every list).
+    private function geoOrigen($q, array $f, bool $conTerritorio = false): void
+    {
+        if ($conTerritorio) {
+            $this->scopeToTerritory($q, 'lideres.geographic_unit_id');
+        }
+        if (isset($f['provincia'])) {
+            $ids = array_keys(array_filter($this->municipiosVisibles(), fn ($m) => in_array($m['provincia_valor'], $f['provincia'], true)));
+            $q->whereIn('lideres.geographic_unit_id', $ids ?: ['00000000-0000-0000-0000-000000000000']);
+        }
+        if (isset($f['municipio'])) {
+            $q->whereIn('lideres.geographic_unit_id', $f['municipio']);
+        }
+    }
+
+    // The alcance político of a list: [modo, conjunto (municipios the list is restricted to), activo]. «activo» only
+    // when somebody has alcance there; a comuna belongs to the origin, so with a comuna filter there is none.
+    private function alcance(array $f, ?string $forzado = null): array
+    {
+        $modo = $forzado ?? ($f['alcance'] ?? AlcancePolitico::ORIGEN);
+        $conjunto = null;
+        if ($modo !== AlcancePolitico::ORIGEN && ! isset($f['comuna'])) {
+            $porProvincia = isset($f['provincia'])
+                ? array_keys(array_filter($this->municipiosVisibles(), fn ($m) => in_array($m['provincia_valor'], $f['provincia'], true)))
+                : null;
+            $buscados = isset($f['municipio'])
+                ? ($porProvincia === null ? $f['municipio'] : array_values(array_intersect($f['municipio'], $porProvincia)))
+                : $porProvincia;
+            $conjunto = AlcancePolitico::conjunto($buscados, $this->allowedGeoIds());
+        }
+
+        return ['modo' => $modo, 'conjunto' => $conjunto, 'activo' => $conjunto !== null && $conjunto !== [] && AlcancePolitico::hayEn($conjunto)];
+    }
+
     // Who a ficha brought: active, same grupo político, inside the user's territory (as Votantes counts them).
     private function referidosDe($query)
     {
@@ -552,7 +611,8 @@ class PersonasFuente implements Fuente
     public function porMunicipio(ReportSpec $spec, User $user, int $primeros): array
     {
         $nombre = 'coalesce(gm.canonical_name, lideres.municipio)';
-        $grupos = $this->consulta($spec->filtros, $spec->busqueda)->toBase()
+        // By origin, whatever the alcance: the fichas that show by alcance are told apart in por_alcance.
+        $grupos = $this->consulta($spec->filtros, $spec->busqueda, AlcancePolitico::ORIGEN)->toBase()
             ->leftJoin('geographic_units as gm', 'gm.id', '=', 'lideres.geographic_unit_id')
             ->selectRaw("{$nombre} as nombre, count(*) as total")
             ->groupBy(DB::raw($nombre))
@@ -562,7 +622,11 @@ class PersonasFuente implements Fuente
 
         $municipios = $grupos->map(fn ($g) => ['nombre' => self::texto($g->nombre) ?? 'Sin municipio', 'total' => (int) $g->total])->all();
 
-        return ['municipios' => $municipios, 'otros' => max(0, $this->contar($spec, $user) - array_sum(array_column($municipios, 'total')))];
+        $porOrigen = $this->consulta($spec->filtros, $spec->busqueda, AlcancePolitico::ORIGEN)->toBase()->count();
+        $porAlcance = isset($spec->filtros['alcance']) ? $this->consulta($spec->filtros, $spec->busqueda, AlcancePolitico::SOLO)->toBase()->count() : 0;
+
+        return ['municipios' => $municipios, 'otros' => max(0, $porOrigen - array_sum(array_column($municipios, 'total')))]
+            + ($porAlcance > 0 ? ['por_alcance' => $porAlcance] : []);
     }
 
     // ---------------------------------------------------------------- rows
@@ -652,6 +716,19 @@ class PersonasFuente implements Fuente
         if (isset($cols['grupo'])) {
             $q->leftJoin('campaigns as cg', 'cg.id', '=', 'lideres.campaign_id')->addSelect('cg.name as grupo_nombre');
         }
+        if (isset($cols['municipios_alcance']) && AlcancePolitico::disponible()) {
+            // Only the alcance inside the territory of who asks: the rest is never named (as in the ficha).
+            $permitidos = $user->allowedGeoIds();
+            $q->selectSub(DB::table('lider_municipios_influencia as lm')->whereColumn('lm.lider_id', 'lideres.id')->where('lm.alcance_politico', true)
+                ->when($permitidos !== null, fn ($x) => $x->whereIn('lm.geographic_unit_id', $permitidos))
+                ->selectRaw(self::agregar('lm.municipio_name')), 'alcance_raw');
+        }
+        if (isset($cols['por_alcance']) && AlcancePolitico::disponible()) {
+            $arm = $this->alcance($spec->filtros);
+            $arm['activo']
+                ? $q->selectRaw('CASE WHEN lideres.geographic_unit_id IN ('.implode(',', array_fill(0, count($arm['conjunto']), '?')).') THEN 0 ELSE 1 END AS por_alcance', $arm['conjunto'])
+                : $q->selectRaw('0 AS por_alcance');
+        }
         if (isset($cols['referente'])) {
             $q->selectSub(DB::table('lideres as rn')->select('rn.nombre')
                 ->whereColumn('rn.campaign_id', 'lideres.campaign_id')->whereColumn('rn.cedula', 'lideres.referente_documento')
@@ -724,6 +801,8 @@ class PersonasFuente implements Fuente
                 'origen' => $this->origenEtiqueta($row, $user),
                 'por_completar' => self::porCompletarDe($row->migracion_flags ?? null),
                 'grupo' => $row->grupo_nombre ?? null,
+                'municipios_alcance' => self::nombres($row->alcance_raw ?? null),
+                'por_alcance' => self::si($row->por_alcance ?? 0) ? 'Sí' : 'No',
                 default => self::texto($row->{$col} ?? null),
             };
         }
@@ -818,6 +897,9 @@ class PersonasFuente implements Fuente
         }
         if (isset($f['grupo'])) {
             $partes[] = $nombres($f['grupo'], array_column($this->campaign()->visibleCampaigns(), 'name', 'id'));
+        }
+        if (isset($f['alcance'])) {
+            $partes[] = $f['alcance'] === AlcancePolitico::SOLO ? 'Solo por alcance político' : 'Incluye alcance político';
         }
         if ($spec->busqueda !== '') {
             $partes[] = self::busquedaEnPalabras($spec->busqueda);

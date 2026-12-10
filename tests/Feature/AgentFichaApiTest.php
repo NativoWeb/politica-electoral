@@ -127,6 +127,27 @@ class AgentFichaApiTest extends TestCase
         $response->assertJsonPath('meta.cupo_restante', $quota->remaining($this->campo->id));
     }
 
+    public function test_a_ficha_that_is_only_reachable_by_alcance_politico_is_refused_to_the_agent_json_and_pdf(): void
+    {
+        DB::table('lider_municipios_influencia')->insert([
+            'id' => (string) Str::uuid(), 'lider_id' => $this->carla, 'geographic_unit_id' => $this->giron,
+            'municipio_name' => 'Girón', 'alcance_politico' => true, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $quota = app(AgentContactQuota::class);
+        $before = $quota->used($this->campo->id);
+
+        // The web opens it read-only for the same user; the agent never does.
+        $this->actingAs($this->campo)->getJson("/mapa-politico/persona/{$this->carla}")->assertOk()->assertJsonPath('via_alcance', true);
+        $this->ficha($this->carla)->assertForbidden();
+        $this->agentGet("/api/agent/v1/personas/{$this->carla}/ficha/pdf")->assertForbidden();
+        $this->assertSame($before, $quota->used($this->campo->id), 'nothing delivered, nothing charged');
+
+        // A ficha of its own origin is delivered as ever, without the alcance fields.
+        $ok = $this->ficha($this->bruno)->assertOk()->assertJsonPath('data.cedula', '1011223344');
+        $this->assertArrayNotHasKey('via_alcance', $ok->json('data'));
+        $this->assertArrayNotHasKey('alcance_politico', $ok->json('data'));
+    }
+
     public function test_ficha_is_audited_with_the_resolved_id_and_without_personal_values(): void
     {
         $this->ficha($this->bruno)->assertOk();
@@ -149,7 +170,7 @@ class AgentFichaApiTest extends TestCase
         $web = $this->actingAs($this->campo)->getJson("/mapa-politico/persona/{$this->bruno}")->assertOk()->json();
         $agent = $this->ficha($this->bruno)->assertOk()->json('data');
 
-        $this->assertEqualsCanonicalizing(['foto', 'partidos'], array_values(array_diff(array_keys($web), array_keys($agent))));
+        $this->assertEqualsCanonicalizing(['foto', 'partidos', 'via_alcance', 'alcance_politico', 'asignaciones_electo', 'alcance_fuera_de_territorio'], array_values(array_diff(array_keys($web), array_keys($agent))));
         foreach (array_intersect_key($web, $agent) as $key => $value) {
             $this->assertSame($value, $agent[$key], "La llave {$key} difiere de la web.");
         }

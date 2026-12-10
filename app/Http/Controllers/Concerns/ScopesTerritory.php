@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Concerns;
 
+use App\Support\AlcancePolitico;
 use App\Support\Cedula;
 use App\Support\CurrentCampaign;
 use App\Support\GeoTerritory;
@@ -117,6 +118,40 @@ trait ScopesTerritory
         if ($allowed !== null && (! $geoId || ! in_array($geoId, $allowed, true))) {
             $this->denyOutsideTerritory();
         }
+    }
+
+    // READ-ONLY twin of authorizeLiderRow(): besides the user's territory, a ficha whose origin is outside it is also
+    // reachable when it has alcance político (marked by hand) in one of the user's municipios. Only the routes that
+    // show a ficha use it (show, referidos, the Mapa's persona); every write keeps authorizeLiderRow(write: true).
+    // $lider needs id, campaign_id and geographic_unit_id. Returns true when the ficha is seen only through its alcance.
+    protected function authorizeLiderView(object $lider): bool
+    {
+        $this->authorizeCampaign($lider->campaign_id ?? null);
+        $allowed = $this->allowedGeoIds();
+        $geo = $lider->geographic_unit_id ?? null;
+        if ($allowed === null || ($geo && in_array($geo, $allowed, true))) {
+            return false;
+        }
+        if ($allowed !== [] && ($lider->id ?? null) && AlcancePolitico::hayEn($allowed)
+            && AlcancePolitico::liderIdsEn($allowed)->where('lider_id', $lider->id)->exists()) {
+            return true;
+        }
+        $this->denyOutsideTerritory();
+    }
+
+    // authorizePersonOrLider() for reads: a lider also opens through its alcance. Returns true in that case.
+    protected function authorizePersonOrLiderView(?string $id): bool
+    {
+        if (! $id) {
+            return false;
+        }
+        $lider = DB::table('lideres')->where('id', $id)->first(['id', 'geographic_unit_id', 'campaign_id']);
+        if ($lider) {
+            return $this->authorizeLiderView($lider);
+        }
+        $this->authorizePersonOrLider($id);
+
+        return false;
     }
 
     // A missing lider is left to the caller (404); an existing one outside the territory is denied.

@@ -73,6 +73,9 @@ class UnifyRecordsTest extends TestCase
             $t->uuid('id')->primary();
             $t->uuid('lider_id');
             $t->uuid('geographic_unit_id');
+            $t->boolean('alcance_politico')->default(false);
+            $t->uuid('created_by')->nullable();
+            $t->string('origen', 20)->nullable();
         });
         Schema::create('whatsapp_send_recipients', function (Blueprint $t) {
             $t->id();
@@ -179,6 +182,19 @@ class UnifyRecordsTest extends TestCase
         $this->assertSame($kept, $audit->entity_id);
         $this->assertStringNotContainsString('Deisy', $audit->metadata);
         $this->assertStringNotContainsString('1098151229', $audit->metadata);
+    }
+
+    public function test_unifying_never_leaves_an_alcance_politico_equal_to_the_resulting_origin(): void
+    {
+        $a = $this->lider('Ines Alcance', 'giron');
+        $b = $this->lider('Ines Alcance Lopez', 'lebrija', ['cedula' => '5550001']);
+        // The other record lives in Lebrija and has alcance in Girón, the origin of the one being edited.
+        DB::table('lider_municipios_influencia')->insert(['id' => (string) Str::uuid(), 'lider_id' => $b, 'geographic_unit_id' => $this->geo['giron'], 'alcance_politico' => true]);
+
+        $res = $this->unify($this->user(), $a, $b)->assertOk();
+
+        $this->assertSame($this->geo['giron'], DB::table('lideres')->where('id', $res->json('id'))->value('geographic_unit_id'));
+        $this->assertSame(0, DB::table('lider_municipios_influencia')->where('geographic_unit_id', $this->geo['giron'])->where('alcance_politico', true)->count());
     }
 
     public function test_different_cedulas_ask_which_one_is_right(): void

@@ -13,6 +13,8 @@ import PersonaPanel from '@/Components/PersonaPanel';
 import CrearLiderModal from '@/Components/CrearLiderModal';
 import SearchableDropdown from '@/Components/SearchableDropdown';
 import CampaignChip from '@/Components/CampaignChip';
+import AlcanceBadge from '@/Components/AlcanceBadge';
+import { MODOS_ALCANCE, conteoPorOrigen, esModoAlcance, etiquetaModoAlcance, textoPorAlcance } from '@/lib/alcancePolitico';
 import { useCampaign, useCreateBlocked } from '@/lib/campaign';
 
 const TIPO_ICONS = {
@@ -60,6 +62,7 @@ function PartyAccordion({ partyName, rows, index, onSelectPerson, partyTotal, de
     const totalVotos = partyTotal ? partyTotal.votos : rows.reduce((sum, r) => sum + (r.votos || 0), 0);
     const listaVotos = partyTotal?.lista || 0;
     const electos = rows.filter(r => r.outcome === 'elected' || (r.cargo && r.cargo.includes('Electo')));
+    const porAlcance = rows.filter(r => r.por_alcance).length;
 
     return (
         <div className="border border-[var(--color-line)] rounded-xl overflow-hidden mb-2">
@@ -83,7 +86,8 @@ function PartyAccordion({ partyName, rows, index, onSelectPerson, partyTotal, de
                 <div className="flex-1 text-left">
                     <p className="text-[13px] font-bold text-[var(--color-ink)] uppercase">{partyName || 'Sin partido'}</p>
                     <p className="text-[11px] text-[var(--color-ink-faint)]">
-                        {rows.length} {rows.length === 1 ? 'persona' : 'personas'}
+                        {rows.length - porAlcance} {rows.length - porAlcance === 1 ? 'persona' : 'personas'}
+                        {porAlcance > 0 && <span className="ml-1 text-violet-800 font-semibold">· {textoPorAlcance(porAlcance)}</span>}
                         {electos.length > 0 && <span className="ml-1 text-[var(--color-good)] font-bold">· {electos.length} electo{electos.length > 1 ? 's' : ''}</span>}
                     </p>
                 </div>
@@ -118,7 +122,7 @@ function PartyAccordion({ partyName, rows, index, onSelectPerson, partyTotal, de
                                 onClick={() => onSelectPerson(row.id)}
                                 className={`flex items-center gap-3 px-5 py-2.5 border-b border-[var(--color-line)] last:border-0 hover:bg-blue-50 cursor-pointer transition-colors ${isElecto ? 'bg-emerald-50/60' : ''}`}
                             >
-                                <StarToggle id={row.id} initial={!!row.destacado} campaignId={row.campaign_id} />
+                                <StarToggle id={row.id} initial={!!row.destacado} campaignId={row.campaign_id} porAlcance={!!row.por_alcance} />
                                 <div className="w-1 h-6 rounded-full flex-shrink-0" style={{ backgroundColor: color, opacity: 0.4 }} />
                                 <div className="flex-1 min-w-0">
                                     <div className="flex items-center gap-2">
@@ -127,6 +131,7 @@ function PartyAccordion({ partyName, rows, index, onSelectPerson, partyTotal, de
                                         <CampaignChip campaignId={row.campaign_id} />
                                     </div>
                                     <p className="text-[11px] text-[var(--color-ink-faint)]">{row.municipio ?? ''} · {row.cargo ?? ''}</p>
+                                    {row.por_alcance && <AlcanceBadge origen={row.municipio_origen ?? row.municipio} className="mt-0.5" />}
                                 </div>
                                 {row.telefono && <span className="text-[11px] text-[var(--color-primary)] font-semibold flex-shrink-0">{row.telefono}</span>}
                                 {row.votos > 0 && <span className="text-[12px] font-bold text-[var(--color-ink)] font-[var(--font-mono)] flex-shrink-0">{fmt(row.votos)}</span>}
@@ -149,16 +154,16 @@ function toggleDestacado(personId, currentValue, onDone) {
 }
 
 /* ── Star toggle button (reusable) ── */
-function StarToggle({ id, initial, campaignId }) {
+function StarToggle({ id, initial, campaignId, porAlcance = false }) {
     const [starred, setStarred] = useState(initial);
     const { isOther } = useCampaign();
-    if (isOther(campaignId)) {
+    if (isOther(campaignId) || porAlcance) {
         return (
             <span
                 className="flex-shrink-0"
                 role="img"
                 aria-label={starred ? 'Destacado (solo lectura)' : 'No destacado'}
-                title="Solo su grupo político puede cambiar el destacado"
+                title={porAlcance ? 'Se ve por su alcance político: solo se puede consultar' : 'Solo su grupo político puede cambiar el destacado'}
             >
                 <svg className={`w-5 h-5 ${starred ? 'text-amber-400' : 'text-gray-200'}`} fill="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" /></svg>
             </span>
@@ -185,7 +190,7 @@ function PersonRow({ row, onSelectPerson, color }) {
             onClick={() => onSelectPerson(row.id)}
             className={`flex items-center gap-3 px-4 py-3.5 border-b border-gray-100 last:border-0 active:bg-blue-50 cursor-pointer transition-colors ${isElecto ? 'bg-emerald-50/40' : ''}`}
         >
-            <StarToggle id={row.id} initial={!!row.destacado} campaignId={row.campaign_id} />
+            <StarToggle id={row.id} initial={!!row.destacado} campaignId={row.campaign_id} porAlcance={!!row.por_alcance} />
 
             {/* Avatar */}
             <div
@@ -206,6 +211,7 @@ function PersonRow({ row, onSelectPerson, color }) {
                     {row.municipio ?? ''}
                     {row.partido && <> · <span className="font-semibold">{row.partido}</span></>}
                 </p>
+                {row.por_alcance && <AlcanceBadge origen={row.municipio_origen ?? row.municipio} className="mt-0.5" />}
             </div>
 
             {/* Right: votos or phone + chevron */}
@@ -218,9 +224,12 @@ function PersonRow({ row, onSelectPerson, color }) {
 }
 
 // paging: { total, remaining, loading, error, onLoad } when the server cut the section (or did not load it, like Votantes).
-function CollapsibleSection({ tipo, rows, onSelectPerson, partyTotals, defaultOpen = false, paging = null }) {
+// alcance: how many of the section's rows show only through their alcance político (they are in `total`, not in the count).
+function CollapsibleSection({ tipo, rows, onSelectPerson, partyTotals, defaultOpen = false, paging = null, alcance = 0 }) {
     const [open, setOpen] = useState(defaultOpen);
     const total = paging ? Math.max(paging.total, rows.length) : rows.length;
+    const porAlcance = Math.min(total, Math.max(alcance, rows.filter(r => r.por_alcance).length));
+    const porOrigen = conteoPorOrigen(total, porAlcance);
     // A section sent without rows (Votantes) loads its first page when opened.
     useEffect(() => {
         if (open && paging && rows.length === 0 && paging.remaining > 0 && !paging.loading && !paging.error) paging.onLoad();
@@ -253,11 +262,12 @@ function CollapsibleSection({ tipo, rows, onSelectPerson, partyTotals, defaultOp
                     <h3 className="text-[16px] font-extrabold text-[var(--color-ink)] uppercase">{tipo}</h3>
                     <p className="text-[12px] text-[var(--color-ink-faint)]">
                         {total > rows.length ? `${fmt(rows.length)} de ${fmt(total)} registros` : `${rows.length} ${rows.length === 1 ? 'registro' : 'registros'}`}
+                        {porAlcance > 0 && <span className="text-violet-800 font-semibold"> · incluye {textoPorAlcance(porAlcance).slice(1)}</span>}
                         {byParty.length > 0 && !FLAT_SECTIONS.includes(tipo) && ` · ${byParty.length} partido${byParty.length > 1 ? 's' : ''}`}
                         {totalVotos > 0 && ` · ${fmt(totalVotos)} votos`}
                     </p>
                 </div>
-                <span className={`px-3 py-1 rounded-full text-[13px] font-bold ${colorCls}`}>{fmt(total)}</span>
+                <span className={`px-3 py-1 rounded-full text-[13px] font-bold ${colorCls}`} title={porAlcance > 0 ? `${fmt(porOrigen)} de este territorio, sin contar ${fmt(porAlcance)} por alcance político` : undefined}>{fmt(porOrigen)}</span>
                 <svg className={`w-5 h-5 text-gray-400 transition-transform ${open ? 'rotate-180' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" /></svg>
             </button>
 
@@ -326,7 +336,7 @@ function CollapsibleSection({ tipo, rows, onSelectPerson, partyTotals, defaultOp
 }
 
 /* ── MAIN ── */
-export default function MapaPolitico({ data: serverData = [], municipios = [], provincias = [], municipioInfo, cargosDisponibles = [], cargosPorTipo = {}, cargoCategorias = [], barrios = [], sectionCounts = {}, sectionPaging = {}, partyTotals = {}, filters: serverFilters = {} }) {
+export default function MapaPolitico({ data: serverData = [], municipios = [], provincias = [], municipioInfo, cargosDisponibles = [], cargosPorTipo = {}, cargoCategorias = [], barrios = [], sectionCounts = {}, sectionPaging = {}, sectionAlcance = {}, partyTotals = {}, filters: serverFilters = {} }) {
     const authUser = usePage().props.auth?.user;
     const tipoOptions = tipoOptionsFor(canSeeEventAttendees(authUser));
     // Creating a líder needs write.data on the server (H1).
@@ -550,6 +560,7 @@ export default function MapaPolitico({ data: serverData = [], municipios = [], p
     const openAlcaldia = Boolean(filters.municipio) && typeof window !== 'undefined' && window.matchMedia('(max-width: 1023px)').matches;
 
     // Determine if we should show collapsible sections or flat table
+    const porAlcanceVisibles = data.filter(r => r.por_alcance).length;
     const tipoFilter = filters.tipo ?? 'todos';
     const tipoIsAll = coversAllTipos(tipoFilter, tipoOptions);
     const hasSpecificFilters = filters.search || filters.cargo || filters.barrio || filters.destacado || filters.profesion;
@@ -584,8 +595,11 @@ export default function MapaPolitico({ data: serverData = [], municipios = [], p
             provincia: selectedProv || undefined,
             estado: filters.estado && filters.estado !== 'activos' ? filters.estado : undefined,
             campana: filters.campana,
+            alcance: esModoAlcance(filters.alcance) ? filters.alcance : undefined,
             ...overrides,
         };
+        // The alcance político only means something inside a municipio.
+        if (!params.municipio) delete params.alcance;
         Object.keys(params).forEach(k => { if (!params[k]) delete params[k]; });
 
         if (!isOnline) {
@@ -611,6 +625,7 @@ export default function MapaPolitico({ data: serverData = [], municipios = [], p
     if (filters.municipio) activeChips.push({ key: 'mun', label: municipios.find(m => m.id === filters.municipio)?.name || 'Municipio', onRemove: () => applyFilters({ municipio: undefined }) });
     if (filters.tipo && filters.tipo !== 'todos') filters.tipo.split(',').filter(t => tipoOptions.some(o => o.value === t)).forEach(t => activeChips.push({ key: `tipo-${t}`, label: tipoOptions.find(o => o.value === t).label, onRemove: () => applyFilters({ tipo: removeFromList(filters.tipo, t) || 'todos' }) }));
     if (filters.cargo) filters.cargo.split(',').forEach(c => activeChips.push({ key: `cargo-${c}`, label: c, onRemove: () => { const next = removeFromList(filters.cargo, c); setSelectedCargos(next ? next.split(',') : []); applyFilters({ cargo: next }); } }));
+    if (filters.municipio && esModoAlcance(filters.alcance)) activeChips.push({ key: 'alcance', label: etiquetaModoAlcance(filters.alcance), onRemove: () => applyFilters({ alcance: undefined }) });
     if (filters.partido) activeChips.push({ key: 'partido', label: filters.partido, onRemove: () => applyFilters({ partido: undefined }) });
     if (filters.profesion) activeChips.push({ key: 'profesion', label: filters.profesion, onRemove: () => applyFilters({ profesion: undefined }) });
     if (filters.barrio) filters.barrio.split(',').forEach(b => activeChips.push({ key: `barrio-${b}`, label: b, onRemove: () => applyFilters({ barrio: removeFromList(filters.barrio, b) }) }));
@@ -719,6 +734,19 @@ export default function MapaPolitico({ data: serverData = [], municipios = [], p
                                 placeholder="Todos"
                             />
                         </div>
+                        {filters.municipio && isOnline && (
+                            <div className="col-span-1">
+                                <label htmlFor="mapa-filtro-alcance" className="block text-[12px] font-extrabold uppercase tracking-wider text-[var(--color-ink)] mb-1">Municipio: origen o alcance</label>
+                                <select
+                                    id="mapa-filtro-alcance"
+                                    value={esModoAlcance(filters.alcance) ? filters.alcance : ''}
+                                    onChange={e => applyFilters({ alcance: e.target.value || undefined })}
+                                    className="w-full text-[15px] border border-[var(--color-line)] rounded-lg px-4 py-3 focus:outline-none focus:border-[var(--color-primary)] text-[var(--color-ink)] bg-white"
+                                >
+                                    {MODOS_ALCANCE.map(o => <option key={o.valor} value={o.valor}>{o.etiqueta}</option>)}
+                                </select>
+                            </div>
+                        )}
                         <div className="col-span-1">
                             <SearchableDropdown
                                 label="Tipo"
@@ -826,6 +854,7 @@ export default function MapaPolitico({ data: serverData = [], municipios = [], p
 
                 <div className="flex items-center gap-3 text-[11px] text-[var(--color-ink-faint)] flex-wrap">
                     <span className="font-bold text-[var(--color-ink)]">{data.length} {data.length === 1 ? 'registro' : 'registros'}{cutSections.length > 0 ? ' cargados' : ''}</span>
+                    {porAlcanceVisibles > 0 && <span className="font-semibold text-violet-800">· {textoPorAlcance(porAlcanceVisibles)}</span>}
                     {municipioInfo && <span>· {municipioInfo.name} ({municipioInfo.provincia})</span>}
 
                     {/* Destacados toggle */}
@@ -905,6 +934,7 @@ export default function MapaPolitico({ data: serverData = [], municipios = [], p
                                 defaultOpen={tipo === 'Alcaldía' && openAlcaldia}
                                 rows={rows}
                                 paging={paging}
+                                alcance={sectionAlcance[tipo] || 0}
                                 onSelectPerson={setSelectedPerson}
                                 partyTotals={
                                     tipo === 'Cámara' ? partyTotals['Cámara de Representantes'] :
@@ -952,11 +982,12 @@ export default function MapaPolitico({ data: serverData = [], municipios = [], p
                                     >
                                         <td className="px-4 py-3">
                                             <div className="flex items-center gap-2">
-                                                <StarToggle id={row.id} initial={!!row.destacado} campaignId={row.campaign_id} />
+                                                <StarToggle id={row.id} initial={!!row.destacado} campaignId={row.campaign_id} porAlcance={!!row.por_alcance} />
                                                 <span className="font-bold text-[var(--color-primary)] uppercase hover:underline">{row.nombre}</span>
                                                 {isElecto && <span className="px-1.5 py-0.5 bg-[var(--color-good-light)] text-[var(--color-good)] text-[8px] font-bold uppercase rounded">Electo</span>}
                                                 <CampaignChip campaignId={row.campaign_id} />
                                             </div>
+                                            {row.por_alcance && <AlcanceBadge origen={row.municipio_origen ?? row.municipio} className="mt-0.5" />}
                                             {row.email && <p className="text-[10px] text-[var(--color-ink-faint)] mt-0.5">{row.email}</p>}
                                         </td>
                                         <td className="px-4 py-3 text-[var(--color-ink-soft)]">

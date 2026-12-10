@@ -14,6 +14,9 @@ import UnificarModal from '@/Components/UnificarModal';
 import ReferenteFields from '@/Components/ReferenteFields';
 import ComunaSelector from '@/Components/ComunaSelector';
 import MigracionAviso from '@/Components/MigracionAviso';
+import AlcancePoliticoSelector from '@/Components/AlcancePoliticoSelector';
+import { ViaAlcanceNotice } from '@/Components/AlcanceBadge';
+import { alcanceDisponible, municipiosAsignables } from '@/lib/alcancePolitico';
 import CasillaEsLider from '@/Components/CampanasElectorales/CasillaEsLider';
 import { muestraEsLider } from '@/lib/campanas';
 import { forbiddenMessage, useCampaign } from '@/lib/campaign';
@@ -156,9 +159,6 @@ export default function PersonaPanel({ personId, onClose, onSaved, cargosPorTipo
     const [referidoQuery, setReferidoQuery] = useState('');
     const [referidoResults, setReferidoResults] = useState([]);
     const [referidoSearching, setReferidoSearching] = useState(false);
-    const [influenciaSelId, setInfluenciaSelId] = useState('');
-    const [influenciaNota, setInfluenciaNota] = useState('');
-    const [savingInfluencia, setSavingInfluencia] = useState(false);
 
     // The server may answer a candidate with their linked lider record: every write goes to that id.
     const targetId = data?.id || personId;
@@ -206,7 +206,8 @@ export default function PersonaPanel({ personId, onClose, onSaved, cargosPorTipo
                     setData(d);
                     setLoadError(false);
                     if (!editingRef.current) setForm(nextForm);
-                    if (d?.id) loadPosibles(d.id);
+                    // Possible duplicates are only for who can unite fichas: a ficha seen through its alcance político has none.
+                    if (d?.id && !d.via_alcance) loadPosibles(d.id);
                 } catch {
                     setData(null);
                     setLoadError('app');
@@ -512,36 +513,6 @@ export default function PersonaPanel({ personId, onClose, onSaved, cargosPorTipo
         }, false);
     }
 
-    async function addMunicipioInfluencia() {
-        if (!influenciaSelId) return;
-        setSavingInfluencia(true);
-        try {
-            const r = await apiFetch(`/mapa-politico/persona/${targetId}/municipios-influencia`, {
-                method: 'POST',
-                body: JSON.stringify({ geographic_unit_id: influenciaSelId, nota: influenciaNota || null }),
-            });
-            const res = await r.json();
-            if (!r.ok) { showGlobalToast(r.status === 403 ? deniedMessage(res) : (res.message || 'Error'), 'error'); return; }
-            setData(prev => ({ ...prev, municipios_influencia: res.municipios_influencia }));
-            setInfluenciaSelId('');
-            setInfluenciaNota('');
-            showGlobalToast('Municipio de influencia agregado');
-        } catch { showGlobalToast('Error al agregar', 'error'); }
-        finally { setSavingInfluencia(false); }
-    }
-
-    function removeMunicipioInfluencia(influenciaId) {
-        confirm('Quitar municipio', '¿Seguro que quieres quitar este municipio de influencia?', async () => {
-            try {
-                const r = await apiFetch(`/mapa-politico/persona/${targetId}/municipios-influencia/${influenciaId}`, { method: 'DELETE' });
-                if (r.status === 403) { await deny(r); return; }
-                if (!r.ok) throw new Error();
-                setData(prev => ({ ...prev, municipios_influencia: (prev.municipios_influencia || []).filter(m => m.id !== influenciaId) }));
-                showGlobalToast('Municipio de influencia eliminado');
-            } catch { showGlobalToast('Error al eliminar', 'error'); }
-        }, false);
-    }
-
     function deleteNexo(nexoId) {
         confirm('Eliminar nexo', '¿Seguro que quieres eliminar este nexo familiar?', () => {
             apiFetch(`/mapa-politico/nexos/${nexoId}`, { method: 'DELETE' })
@@ -598,8 +569,29 @@ export default function PersonaPanel({ personId, onClose, onSaved, cargosPorTipo
     const campaignReadOnly = campaign.isOther(data.campaign_id);
     // Without write.data the server refuses every write (H1): no edit, toggle, contact, nexo or referido controls.
     const sinPermisoEscritura = !authUser?.canWrite;
-    const readOnly = campaignReadOnly || sinPermisoEscritura;
+    // Opened only through its alcance político (its origin is outside the user's territory): consult, never edit.
+    const viaAlcance = !!data.via_alcance;
+    const readOnly = campaignReadOnly || sinPermisoEscritura || viaAlcance;
     const campaignName = campaign.nameOf(data.campaign_id);
+    // The alcance político of a lider ficha (the server sends it with the ficha; a copy saved on the phone has none).
+    const alcanceBloque = isLider && Array.isArray(data.alcance_politico) && !data._offline && (alcanceDisponible(data) || (data.asignaciones_electo || []).length > 0) ? (
+        <AlcancePoliticoSelector
+            liderId={data.id}
+            origenId={data.municipio_id}
+            origenNombre={data.municipio}
+            alcance={data.alcance_politico}
+            asignacionesElecto={data.asignaciones_electo || []}
+            fueraDeTerritorio={data.alcance_fuera_de_territorio || 0}
+            editable={!readOnly}
+            disponible={alcanceDisponible(data)}
+            asignables={municipiosAsignables(data)}
+            municipios={municipios}
+            onSaved={res => {
+                setData(prev => ({ ...prev, alcance_politico: res.alcance_politico, asignaciones_electo: res.asignaciones_electo ?? prev.asignaciones_electo, alcance_fuera_de_territorio: res.alcance_fuera_de_territorio ?? 0 }));
+                router.reload({ only: ['data', 'sectionCounts', 'sectionPaging', 'sectionAlcance'] });
+            }}
+        />
+    ) : null;
     const f = (field) => form[field] ?? '';
     const set = (field, value) => setForm(prev => ({ ...prev, [field]: value }));
 
@@ -689,7 +681,8 @@ export default function PersonaPanel({ personId, onClose, onSaved, cargosPorTipo
                     </div>
 
                     {campaignReadOnly && <ReadOnlyCampaignNotice campaignName={campaignName} className="mx-4 lg:mx-8 mt-3" />}
-                    {!campaignReadOnly && sinPermisoEscritura && <NoWritePermissionNotice className="mx-4 lg:mx-8 mt-3" />}
+                    {!campaignReadOnly && viaAlcance && <ViaAlcanceNotice className="mx-4 lg:mx-8 mt-3" />}
+                    {!campaignReadOnly && !viaAlcance && sinPermisoEscritura && <NoWritePermissionNotice className="mx-4 lg:mx-8 mt-3" />}
                     <MigracionAviso
                         migracion={data?.migracion}
                         className="mx-4 lg:mx-8 mt-3"
@@ -983,38 +976,7 @@ export default function PersonaPanel({ personId, onClose, onSaved, cargosPorTipo
                                             <input className={fieldCls} value={f('direccion_puesto')} onChange={e => set('direccion_puesto', e.target.value)} />
                                         </div>
                                     </div>
-                                    <div className="pt-2 border-t border-[var(--color-line)]">
-                                        <p className="text-[12px] font-bold uppercase tracking-wider text-[var(--color-ink-faint)] mb-3">Municipios de influencia política</p>
-                                        {(data.municipios_influencia || []).length > 0 && (
-                                            <div className="space-y-2 mb-3">
-                                                {(data.municipios_influencia || []).map(mi => (
-                                                    <div key={mi.id} className="flex items-center justify-between bg-blue-50 rounded-lg px-3 py-2">
-                                                        <div>
-                                                            <span className="font-medium text-sm">{mi.municipio_name}</span>
-                                                            {mi.provincia_name && <span className="text-xs text-gray-500 ml-2">({mi.provincia_name})</span>}
-                                                            {mi.nota && <p className="text-xs text-gray-500 mt-0.5">{mi.nota}</p>}
-                                                        </div>
-                                                        <button onClick={() => removeMunicipioInfluencia(mi.id)} className="text-red-500 hover:text-red-700 text-xs font-medium ml-2">✕</button>
-                                                    </div>
-                                                ))}
-                                            </div>
-                                        )}
-                                        <div className="flex gap-2 items-end">
-                                            <div className="flex-1">
-                                                <label className={labelCls}>Agregar municipio</label>
-                                                <select className={fieldCls} value={influenciaSelId} onChange={e => setInfluenciaSelId(e.target.value)}>
-                                                    <option value="">Seleccionar municipio...</option>
-                                                    {municipios.filter(m => !(data.municipios_influencia || []).some(mi => mi.geographic_unit_id === m.id) && m.name !== data.municipio).map(m => (
-                                                        <option key={m.id} value={m.id}>{m.name}</option>
-                                                    ))}
-                                                </select>
-                                            </div>
-                                            <button onClick={addMunicipioInfluencia} disabled={!influenciaSelId || savingInfluencia}
-                                                className="px-3 py-2 bg-blue-600 text-white rounded-lg text-sm font-medium hover:bg-blue-700 disabled:opacity-50 whitespace-nowrap">
-                                                {savingInfluencia ? '...' : '+ Agregar'}
-                                            </button>
-                                        </div>
-                                    </div>
+                                    {alcanceBloque && <div className="pt-2 border-t border-[var(--color-line)]">{alcanceBloque}</div>}
                                 </div>
                             ) : (
                                 <div className="space-y-3">
@@ -1042,21 +1004,7 @@ export default function PersonaPanel({ personId, onClose, onSaved, cargosPorTipo
                                             <DataRow label="Dir. puesto" value={data.direccion_puesto} />
                                         </>
                                     )}
-                                    {(data.municipios_influencia || []).length > 0 && (
-                                        <>
-                                            <p className="text-[12px] font-bold uppercase tracking-wider text-[var(--color-ink-faint)] pt-3">Municipios de influencia política</p>
-                                            <div className="space-y-1.5">
-                                                {data.municipios_influencia.map(mi => (
-                                                    <div key={mi.id} className="flex items-center gap-2">
-                                                        <span className="inline-block w-2 h-2 rounded-full bg-blue-500 flex-shrink-0"></span>
-                                                        <span className="text-sm font-medium">{mi.municipio_name}</span>
-                                                        {mi.provincia_name && <span className="text-xs text-gray-400">({mi.provincia_name})</span>}
-                                                        {mi.nota && <span className="text-xs text-gray-400 italic">— {mi.nota}</span>}
-                                                    </div>
-                                                ))}
-                                            </div>
-                                        </>
-                                    )}
+                                    {alcanceBloque && <div className="pt-3">{alcanceBloque}</div>}
                                 </div>
                             )
                         )}

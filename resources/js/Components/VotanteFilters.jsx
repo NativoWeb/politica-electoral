@@ -5,6 +5,7 @@ import { eventOptionLabel } from '@/lib/eventosIntegracion';
 import { catalogoDe, useCatalogos } from '@/lib/catalogos';
 import { isOn } from '@/lib/votantesFiltros';
 import { SIN_COMUNA, gruposComunas } from '@/lib/comunas';
+import { MODOS_ALCANCE, esModoAlcance } from '@/lib/alcancePolitico';
 
 
 // lideres.migracion_flags: the Electo import and the fichas created by an acta (cédula, teléfono, municipio).
@@ -69,6 +70,9 @@ export default function VotanteFilters({ filters, municipios, comunasPorMunicipi
     const [search, setSearch] = useState(filters.search || '');
     const [municipio, setMunicipio] = useState(filters.municipio || '');
     const [comuna, setComuna] = useState(filters.comuna || '');
+    // «Municipio: origen o alcance» (alcance político): ''=todos, 'origen', 'solo'. Only means something with a municipio.
+    const [alcance, setAlcance] = useState(esModoAlcance(filters.alcance) ? filters.alcance : '');
+    useEffect(() => { setAlcance(esModoAlcance(filters.alcance) ? filters.alcance : ''); }, [filters.alcance]);
     const [partido, setPartido] = useState(filters.partido || '');
     const [nivelConfianza, setNivelConfianza] = useState(filters.nivel_confianza || '');
     const [estado, setEstado] = useState(filters.estado || 'activos');
@@ -104,6 +108,7 @@ export default function VotanteFilters({ filters, municipios, comunasPorMunicipi
 
     function elegirMunicipio(nombre) {
         if (nombre !== municipio) setComuna('');
+        if (!nombre) setAlcance('');
         setMunicipio(nombre);
         setMunOpen(false);
         setMunSearch('');
@@ -134,6 +139,7 @@ export default function VotanteFilters({ filters, municipios, comunasPorMunicipi
         const vals = {
             search, municipio, partido,
             ...(comuna && comunasDelMunicipio.length ? { comuna } : {}),
+            ...(municipio && alcance ? { alcance } : {}),
             nivel_confianza: nivelConfianza,
             estado,
             ...(campaign.hasMultiple && campana ? { campana } : {}),
@@ -159,6 +165,7 @@ export default function VotanteFilters({ filters, municipios, comunasPorMunicipi
         setSearch('');
         setMunicipio('');
         setComuna('');
+        setAlcance('');
         setPartido('');
         setNivelConfianza('');
         setEstado('activos');
@@ -186,7 +193,7 @@ export default function VotanteFilters({ filters, municipios, comunasPorMunicipi
     const selectedMunName = municipios.find(m => m.name === municipio)?.name || '';
 
     // What the URL filters by (the search has its own box), for the badge of the folded Filtros button.
-    const activeCount = ['municipio', 'comuna', 'partido', 'nivel_confianza', 'campana', 'evento', 'asistentes_eventos', 'por_completar',
+    const activeCount = ['municipio', 'comuna', 'alcance', 'partido', 'nivel_confianza', 'campana', 'evento', 'asistentes_eventos', 'por_completar',
         'importados_inactivos', 'diferencias', 'nombre_con_numeros', 'verificado', 'gran_elector', 'con_referidos', 'es_lider', 'militante', 'funcionario'].filter(k => filters[k]).length
         + (filters.estado && filters.estado !== 'activos' ? 1 : 0);
 
@@ -271,6 +278,15 @@ export default function VotanteFilters({ filters, municipios, comunasPorMunicipi
                         </div>
                     )}
                 </div>
+
+                {municipio && (
+                    <div>
+                        <label htmlFor={id('alcance')} className={labelCls}>Municipio: origen o alcance</label>
+                        <select id={id('alcance')} value={alcance} onChange={e => setAlcance(e.target.value)} className={inputCls}>
+                            {MODOS_ALCANCE.map(o => <option key={o.valor} value={o.valor}>{o.etiqueta}</option>)}
+                        </select>
+                    </div>
+                )}
 
                 {comunasDelMunicipio.length > 0 && (
                     <div>

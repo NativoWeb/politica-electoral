@@ -1,5 +1,6 @@
 import { router } from '@inertiajs/react';
 import CampaignChip from '@/Components/CampaignChip';
+import AlcanceBadge from '@/Components/AlcanceBadge';
 import { eventCountLabel } from '@/lib/eventosIntegracion';
 import { badgeStyle, colorDe, etiquetaDe, useCatalogos } from '@/lib/catalogos';
 
@@ -82,6 +83,7 @@ export default function VotanteTable({ votantes, selectedId, onSelect, showEvent
                                         <span className="text-[13px] font-semibold text-[var(--color-ink)] line-clamp-1">{v.nombre}</span>
                                         <span className="block sm:hidden text-[11px] text-[var(--color-ink-faint)]">{v.cedula}</span>
                                         <CampaignChip campaignId={v.campaign_id} className="mt-1" />
+                                        {v.por_alcance && <AlcanceBadge origen={v.municipio_origen ?? v.municipio} className="mt-1 block" />}
                                     </td>
                                     <td className="px-3 py-2.5 text-[13px] text-[var(--color-ink-soft)] hidden sm:table-cell font-mono">{v.cedula || '-'}</td>
                                     <td className="px-3 py-2.5 text-[13px] text-[var(--color-ink-soft)] hidden md:table-cell">{v.municipio || '-'}</td>

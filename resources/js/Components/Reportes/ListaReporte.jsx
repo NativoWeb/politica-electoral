@@ -89,6 +89,9 @@ export default function ListaReporte({
 
     const columnas = estado.columnas.map(c => fuente.columnas.find(x => x.clave === c)).filter(Boolean);
     const u = unidadDe(fuente, estado.filtros);
+    // With «Incluir alcance político» or «Solo alcance político» the rows that show only by alcance are told apart by this column.
+    const pideMarcaAlcance = ['ambos', 'solo'].includes(estado.filtros.alcance)
+        && fuente.columnas.some(c => c.clave === 'por_alcance') && !estado.columnas.includes('por_alcance');
     const textoCambiar = u.quienes === 'A quiénes' ? 'Cambiar a quiénes' : 'Cambiar filtros';
 
     function abrir(fila) {
@@ -138,6 +141,9 @@ export default function ListaReporte({
                 {chips.map(c => <span key={c.id}> · {c.texto}</span>)}
             </p>
             {nota && <p className="mt-0.5 text-[13px] text-ink-soft">{nota}</p>}
+            {pideMarcaAlcance && (
+                <p className="mt-0.5 text-[13px] text-ink-soft">Incluye personas por su alcance político. Para ver cuáles son, agrega «Por alcance político» en «Cambiar datos».</p>
+            )}
             <div className="mt-3 flex flex-wrap gap-2">
                 <Boton variante="secundario" onClick={() => onCambiarPaso(2)}>{textoCambiar}</Boton>
                 <Boton variante="secundario" onClick={() => onCambiarPaso(3)}>Cambiar datos</Boton>

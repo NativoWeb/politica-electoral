@@ -2,6 +2,7 @@
 
 namespace Tests;
 
+use App\Support\AlcancePolitico;
 use App\Support\GeoTerritory;
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
 
@@ -11,6 +12,7 @@ abstract class TestCase extends BaseTestCase
     {
         parent::setUp();
         GeoTerritory::flush();
+        AlcancePolitico::olvidar();
     }
 
     // The whole suite runs in one process close to its memory limit: free each test's reference cycles (apps,

@@ -6,6 +6,7 @@ import VotanteTable from '@/Components/VotanteTable';
 import VotanteDetail from '@/Components/VotanteDetail';
 import { isOn, withCardFilters } from '@/lib/votantesFiltros';
 import { useCreateBlocked } from '@/lib/campaign';
+import { textoPorAlcance } from '@/lib/alcancePolitico';
 
 function getCsrf() {
     const cookie = document.cookie.split('; ').find(c => c.startsWith('XSRF-TOKEN='));
@@ -35,7 +36,7 @@ async function apiFetch(url, options = {}) {
 // The text block is min-content wide and the row wraps: when the number or a word of the label does not fit next to the
 // icon (a phone, big text), it drops under the icon instead of spilling out of the card. Its em min-width grows with the
 // text size, so the cards of a row switch together instead of one by one.
-function KpiCard({ icon, label, value, accent, pressed, onClick, hint }) {
+function KpiCard({ icon, label, value, accent, pressed, onClick, hint, nota }) {
     return (
         <button
             type="button"
@@ -59,6 +60,7 @@ function KpiCard({ icon, label, value, accent, pressed, onClick, hint }) {
             <div className="w-min min-w-[5.75em] max-w-full flex-1 text-[13px]">
                 <p className="text-[20px] sm:text-[22px] xl:text-[26px] font-extrabold text-[var(--color-ink)] leading-none whitespace-nowrap tabular-nums">{(value ?? 0).toLocaleString('es-CO')}</p>
                 <p className={`text-[12px] sm:text-[13px] font-semibold uppercase tracking-wide sm:tracking-wider leading-tight break-words mt-1 ${pressed ? 'text-[var(--color-primary)]' : 'text-[var(--color-ink-faint)]'}`}>{label}</p>
+                {nota && <p className="text-[12px] sm:text-[13px] font-semibold leading-tight break-words mt-1 text-violet-800">{nota}</p>}
             </div>
         </button>
     );
@@ -124,6 +126,11 @@ export default function Votantes({ votantes, counters, municipios, comunasPorMun
         }
     }, [creating, selectedId, showToast]);
 
+    // The alcance changes who shows in the lists (and the «+N por alcance»): the list reloads, the open ficha stays.
+    const handleAlcanceSaved = useCallback(() => {
+        router.reload({ only: ['votantes', 'counters'] });
+    }, []);
+
     const handleDeleted = useCallback(() => {
         showToast('Estado actualizado');
         handleCloseDetail();
@@ -152,6 +159,8 @@ export default function Votantes({ votantes, counters, municipios, comunasPorMun
     }, [filters]);
 
     const detailOpen = selectedId || creating;
+    // Rows that show only through their alcance político are not in the cards: a separate line says how many.
+    const porAlcance = filters.alcance === 'origen' ? 0 : (counters.por_alcance || 0);
 
     return (
         <AppLayout title="Votantes">
@@ -195,6 +204,7 @@ export default function Votantes({ votantes, counters, municipios, comunasPorMun
                         icon={<svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z" /></svg>}
                         label="Total Votantes"
                         value={counters.total}
+                        nota={porAlcance > 0 ? textoPorAlcance(porAlcance) : null}
                     />
                     <KpiCard
                         icon={<svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M11.049 2.927c.3-.921 1.603-.921 1.902 0l1.519 4.674a1 1 0 00.95.69h4.915c.969 0 1.371 1.24.588 1.81l-3.976 2.888a1 1 0 00-.363 1.118l1.518 4.674c.3.922-.755 1.688-1.538 1.118l-3.976-2.888a1 1 0 00-1.176 0l-3.976 2.888c-.783.57-1.838-.197-1.538-1.118l1.518-4.674a1 1 0 00-.363-1.118l-3.976-2.888c-.784-.57-.38-1.81.588-1.81h4.914a1 1 0 00.951-.69l1.519-4.674z" /></svg>}
@@ -274,6 +284,7 @@ export default function Votantes({ votantes, counters, municipios, comunasPorMun
                                 municipios={municipios}
                                 showToast={showToast}
                                 campanasActivas={campanasActivas}
+                                onAlcanceSaved={handleAlcanceSaved}
                             />
                         </div>
                     )}
@@ -294,6 +305,7 @@ export default function Votantes({ votantes, counters, municipios, comunasPorMun
                         municipios={municipios}
                         showToast={showToast}
                         campanasActivas={campanasActivas}
+                        onAlcanceSaved={handleAlcanceSaved}
                     />
                 </div>
             )}

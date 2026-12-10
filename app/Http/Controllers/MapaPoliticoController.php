@@ -8,10 +8,12 @@ use App\Actions\Votantes\AddReferido;
 use App\Actions\Votantes\FindPossibleDuplicates;
 use App\Actions\Votantes\LinkCandidateToLider;
 use App\Actions\Votantes\MergeLideres;
+use App\Actions\Votantes\SetAlcancePolitico;
 use App\Actions\Votantes\UnifyRecords;
 use App\Actions\Votantes\UpdateVotante;
 use App\Http\Controllers\Concerns\FiltersByCargo;
 use App\Http\Controllers\Concerns\ScopesTerritory;
+use App\Http\Middleware\AuditActivity;
 use App\Models\Campaign;
 use App\Models\Lider;
 use App\Models\Person;
@@ -24,6 +26,7 @@ use App\Services\Eventos\EventScope;
 use App\Services\FichaCatalogos;
 use App\Services\Geo\ComunaAssigner;
 use App\Services\Geo\ComunaCatalog;
+use App\Support\AlcancePolitico;
 use App\Support\Cedula;
 use App\Support\EsLider;
 use App\Support\GeoTerritory;
@@ -158,7 +161,7 @@ class MapaPoliticoController extends Controller
         [
             'data' => $data, 'municipios' => $municipios, 'provincias' => $provincias, 'municipioInfo' => $municipioInfo,
             'munId' => $munId, 'provinciaIds' => $provinciaIds, 'partido' => $partido, 'campana' => $campana,
-            'applyEstado' => $applyEstado, 'sectionPaging' => $sectionPaging,
+            'applyEstado' => $applyEstado, 'sectionPaging' => $sectionPaging, 'alcancePorSeccion' => $alcancePorSeccion,
         ] = $this->rows($request);
 
         $cargosDisponibles = collect($data)->pluck('cargo')->filter()->flatMap(fn ($c) => array_map('trim', explode(',', $c)))->unique()->filter()->sort()->values()->toArray();
@@ -194,9 +197,13 @@ class MapaPoliticoController extends Controller
             'barrios' => $barrios,
             'sectionCounts' => $sectionCounts,
             'sectionPaging' => $sectionPaging,
+            // label => how many fichas of that section show only by alcance político (they are inside sectionCounts and
+            // sectionPaging.total: subtract them for the count by origin). Empty when nobody has alcance in the listing.
+            'sectionAlcance' => $alcancePorSeccion,
             'partyTotals' => $partyTotals,
             'filters' => array_merge(
                 $request->only(['municipio', 'cargo', 'search', 'provincia', 'partido', 'barrio', 'destacado', 'profesion', 'estado']),
+                AlcancePolitico::modoDe($request) !== AlcancePolitico::AMBOS ? ['alcance' => AlcancePolitico::modoDe($request)] : [],
                 $request->has('tipo') ? ['tipo' => implode(',', self::effectiveTipos($request))] : [],
                 $campana ? ['campana' => $campana] : [],
             ),
@@ -467,6 +474,17 @@ class MapaPoliticoController extends Controller
         };
         $sectionFilters = compact('tipos', 'seesEventos', 'campana', 'munId', 'provinciaIds', 'searchEscaped', 'cedulaSearch',
             'cargos', 'barrios_filter', 'partido', 'destacado', 'profesion', 'applyEstado');
+        // Alcance político (docs/alcance-politico.md): the person sections also list the fichas that have alcance in the
+        // municipios the listing is restricted to. The electoral sections and the candidates never do.
+        $modoAlcance = AlcancePolitico::modoDe($request);
+        $conjuntoAlcance = $munId ? [$munId] : ($provinciaIds ?: null);
+        $alcanceActivo = $modoAlcance !== AlcancePolitico::ORIGEN && $conjuntoAlcance !== null && AlcancePolitico::hayEn($conjuntoAlcance);
+        $sectionFilters['alcance'] = $modoAlcance === AlcancePolitico::ORIGEN ? null
+            : ['modo' => $modoAlcance, 'conjunto' => $conjuntoAlcance, 'activo' => $alcanceActivo];
+        // Only the fichas that show by alcance carry por_alcance and their municipio_origen.
+        $marcarAlcance = fn (array $rows) => $alcanceActivo
+            ? array_map(fn ($r) => AlcancePolitico::esPorAlcance($conjuntoAlcance, null, $r) ? $r + ['por_alcance' => true, 'municipio_origen' => $r['municipio'] ?? null] : $r, $rows)
+            : $rows;
         // A candidate has no cédula: a cédula search reaches it through the own ficha of the same name and municipio,
         // the one its row unifies with below.
         $cedulaFichas = $cedulaSearch !== null && $electoral && $page === null
@@ -477,7 +495,7 @@ class MapaPoliticoController extends Controller
             $query = $this->personSectionQuery($page['section'], $sectionFilters);
             $pageSize = Ajuste::int('mapa.tamano_pagina');
             $rows = $query
-                ? $query->orderBy('nombre')->orderBy('id')->offset($page['offset'])->limit($pageSize + 1)->get()->map(fn ($r) => (array) $r)->toArray()
+                ? $marcarAlcance($query->orderBy('nombre')->orderBy('id')->offset($page['offset'])->limit($pageSize + 1)->get()->map(fn ($r) => (array) $r)->toArray())
                 : [];
 
             $hasMore = count($rows) > $pageSize;
@@ -581,14 +599,19 @@ class MapaPoliticoController extends Controller
         $votantesDeferred = ! $forExport && ! in_array(self::VOTANTES, $tipos, true) && ! $searchEscaped && empty($cargos)
             && empty($barrios_filter) && ! $partido && ! $destacado && ! $profesion;
         $sectionPaging = [];
+        $alcancePorSeccion = [];
         foreach (self::PERSON_SECTIONS as $key => $label) {
             $query = $this->personSectionQuery($key, $sectionFilters);
             if (! $query) {
                 continue;
             }
+            if ($alcanceActivo) {
+                $solo = $this->personSectionQuery($key, ['alcance' => ['modo' => AlcancePolitico::SOLO] + $sectionFilters['alcance']] + $sectionFilters);
+                $alcancePorSeccion[$label] = $solo ? $solo->count() : 0;
+            }
             $take = $key === self::VOTANTES && $votantesDeferred ? 0 : $limit;
             $rows = $take > 0
-                ? (clone $query)->orderBy('nombre')->orderBy('id')->limit($take + 1)->get()->map(fn ($r) => (array) $r)->toArray()
+                ? $marcarAlcance((clone $query)->orderBy('nombre')->orderBy('id')->limit($take + 1)->get()->map(fn ($r) => (array) $r)->toArray())
                 : [];
             if (count($rows) > $take || $take === 0) {
                 $rows = array_slice($rows, 0, $take);
@@ -839,7 +862,7 @@ class MapaPoliticoController extends Controller
 
         $approxTotal = count($data) + array_sum(array_map(fn ($p) => $p['total'] - $p['loaded'], $sectionPaging));
 
-        return compact('data', 'municipios', 'provincias', 'municipioInfo', 'munId', 'provinciaIds', 'partido', 'campana', 'applyEstado', 'multiFicha', 'sectionPaging', 'approxTotal');
+        return compact('data', 'municipios', 'provincias', 'municipioInfo', 'munId', 'provinciaIds', 'partido', 'campana', 'applyEstado', 'multiFicha', 'sectionPaging', 'approxTotal', 'alcancePorSeccion');
     }
 
     // Section => cargo patterns of the own fichas listed there for a group without the electoral results
@@ -863,7 +886,7 @@ class MapaPoliticoController extends Controller
                 continue;
             }
             foreach (['lideres', 'nuevos_lideres'] as $section) {
-                $query = $this->personSectionQuery($section, ['tipos' => [$section]] + $f);
+                $query = $this->personSectionQuery($section, ['tipos' => [$section], 'alcance' => null] + $f);
                 $query->where(fn ($q) => collect($patterns)->each(fn ($p) => $q->orWhereRaw('LOWER(cargo) LIKE ?', [$p])));
                 foreach ($query->orderBy('nombre')->orderBy('id')->limit($limit)->get() as $row) {
                     $rows[] = ['tipo_registro' => $label] + (array) $row;
@@ -1030,10 +1053,23 @@ class MapaPoliticoController extends Controller
             $query->select([...$base, DB::raw("'{$label}' as tipo_registro"), ...$columns]);
         }
 
-        if ($f['munId']) {
-            $query->where('geographic_unit_id', $f['munId']);
-        } elseif ($f['provinciaIds']) {
-            $query->whereIn('geographic_unit_id', $f['provinciaIds']);
+        $origen = function ($q) use ($f) {
+            if ($f['munId']) {
+                $q->where('geographic_unit_id', $f['munId']);
+            } elseif ($f['provinciaIds']) {
+                $q->whereIn('geographic_unit_id', $f['provinciaIds']);
+            }
+        };
+        $alcance = $f['alcance'] ?? null;
+        if ($alcance && $alcance['modo'] === AlcancePolitico::SOLO && ! ($alcance['activo'] ?? false)) {
+            $query->whereRaw('1 = 0');
+        } elseif ($alcance && ($alcance['activo'] ?? false)) {
+            $porAlcance = AlcancePolitico::liderIdsEn($alcance['conjunto']);
+            $alcance['modo'] === AlcancePolitico::SOLO
+                ? $query->whereIn('id', $porAlcance)->where(fn ($q) => $q->whereNull('geographic_unit_id')->orWhereNot($origen))
+                : $query->where(fn ($q) => $q->where($origen)->orWhereIn('id', $porAlcance));
+        } else {
+            $origen($query);
         }
         if ($f['cedulaSearch'] ?? null) {
             $this->whereCedulaSearched($query, $f['cedulaSearch']);
@@ -1226,7 +1262,8 @@ class MapaPoliticoController extends Controller
         if (! Str::isUuid($id)) {
             abort(404);
         }
-        $this->authorizePersonOrLider($id);
+        // Read-only: a ficha of another municipio also opens through its alcance político in the user's territory.
+        $viaAlcance = $this->authorizePersonOrLiderView($id);
 
         $person = DB::table('persons')->where('id', $id)->first();
         $source = 'persona';
@@ -1339,12 +1376,17 @@ class MapaPoliticoController extends Controller
             // Read-only: the candidacy this lider is linked to. Never copied into the editable partido/votos.
             'partido_candidatura' => $candidatePersonId ? $this->candidatePartido($candidatePersonId) : null,
             'votos_candidatura' => $candidatePersonId ? $this->candidateVotos($candidatePersonId) : null,
+            'via_alcance' => $viaAlcance,
+            'alcance_disponible' => AlcancePolitico::disponible(),
         ];
 
         $liderId = $source === 'lider' ? $id : ($bestLider->id ?? null);
         if ($liderId) {
+            // Who has a limited territory sees only the rows inside it; the rest is only counted (alcance_fuera_de_territorio).
+            $territorio = $this->allowedGeoIds();
             $response['municipios_influencia'] = DB::table('lider_municipios_influencia')
                 ->where('lider_id', $liderId)
+                ->when($territorio !== null, fn ($q) => $q->whereIn('geographic_unit_id', $territorio))
                 ->orderBy('municipio_name')
                 ->get()
                 ->map(fn ($r) => [
@@ -1353,7 +1395,9 @@ class MapaPoliticoController extends Controller
                     'municipio_name' => $r->municipio_name,
                     'provincia_name' => $r->provincia_name,
                     'nota' => $r->nota,
+                    'alcance_politico' => (bool) ($r->alcance_politico ?? false),
                 ])->toArray();
+            $response += AlcancePolitico::fichaPayload($liderId, $this->allowedGeoIds());
         } else {
             $response['municipios_influencia'] = [];
         }
@@ -1697,6 +1741,10 @@ class MapaPoliticoController extends Controller
                 $this->authorizeGeo($lider->geographic_unit_id);
                 DB::table('lideres')->where('id', $lider->id)->update($updateData);
                 app(ComunaAssigner::class)->refreshRow('lideres', $lider->id);
+                // A municipio is never both the origin and an alcance político of the same ficha.
+                if (isset($updateData['geographic_unit_id']) && AlcancePolitico::disponible()) {
+                    SetAlcancePolitico::limpiarOrigen($lider->id, $updateData['geographic_unit_id']);
+                }
             }
 
             if ($nuevoNombre && $personaARenombrar) {
@@ -2040,7 +2088,9 @@ class MapaPoliticoController extends Controller
         return response()->json(['success' => true, 'message' => 'Referido eliminado.']);
     }
 
-    public function storeMunicipioInfluencia(Request $request, string $id)
+    // «Municipio de influencia» of the old panel = alcance político (docs/alcance-politico.md): same rules as
+    // PUT /votantes/{id}/alcance (a municipality, not the origin, inside the user's territory when limited).
+    public function storeMunicipioInfluencia(Request $request, string $id, SetAlcancePolitico $set)
     {
         if (! Str::isUuid($id)) {
             abort(404);
@@ -2064,19 +2114,21 @@ class MapaPoliticoController extends Controller
             return response()->json(['success' => false, 'message' => 'Este municipio ya está agregado.'], 422);
         }
 
-        $geo = DB::table('geographic_units')->where('id', $data['geographic_unit_id'])->first();
-        $provName = $geo->parent_id ? DB::table('geographic_units')->where('id', $geo->parent_id)->value('canonical_name') : null;
-
-        DB::table('lider_municipios_influencia')->insert([
-            'id' => Str::uuid(),
-            'lider_id' => $id,
-            'geographic_unit_id' => $data['geographic_unit_id'],
-            'municipio_name' => $geo->canonical_name,
-            'provincia_name' => $provName,
-            'nota' => $data['nota'] ?? null,
-            'created_at' => now(),
-            'updated_at' => now(),
-        ]);
+        if (AlcancePolitico::disponible()) {
+            $set->agregar($id, $data['geographic_unit_id'], $request->user()?->id, $data['nota'] ?? null);
+            $request->attributes->set(AuditActivity::BEFORE_STATE, ['alcance_politico' => $set->antes]);
+            $request->attributes->set(AuditActivity::AFTER_STATE, ['alcance_politico' => $set->despues]);
+        } else {
+            // Without the alcance político column (migration not applied, or the switch off): as before, an
+            // informative assignment that gives no visibility.
+            $geo = DB::table('geographic_units')->where('id', $data['geographic_unit_id'])->first();
+            $provName = $geo->parent_id ? DB::table('geographic_units')->where('id', $geo->parent_id)->value('canonical_name') : null;
+            DB::table('lider_municipios_influencia')->insert([
+                'id' => Str::uuid(), 'lider_id' => $id, 'geographic_unit_id' => $data['geographic_unit_id'],
+                'municipio_name' => $geo->canonical_name, 'provincia_name' => $provName, 'nota' => $data['nota'] ?? null,
+                'created_at' => now(), 'updated_at' => now(),
+            ]);
+        }
 
         $influencia = DB::table('lider_municipios_influencia')
             ->where('lider_id', $id)
@@ -2088,24 +2140,30 @@ class MapaPoliticoController extends Controller
                 'municipio_name' => $r->municipio_name,
                 'provincia_name' => $r->provincia_name,
                 'nota' => $r->nota,
+                'alcance_politico' => (bool) ($r->alcance_politico ?? false),
             ])->toArray();
 
         return response()->json(['success' => true, 'message' => 'Municipio de influencia agregado.', 'municipios_influencia' => $influencia]);
     }
 
-    public function destroyMunicipioInfluencia(string $id, string $influenciaId)
+    public function destroyMunicipioInfluencia(Request $request, string $id, string $influenciaId)
     {
         if (! Str::isUuid($id) || ! Str::isUuid($influenciaId)) {
             abort(404);
         }
         $this->authorizeLiderWrite($id);
 
-        $deleted = DB::table('lider_municipios_influencia')
-            ->where('id', $influenciaId)
-            ->where('lider_id', $id)
-            ->delete();
-
-        abort_if(! $deleted, 404);
+        $row = DB::table('lider_municipios_influencia')->where('id', $influenciaId)->where('lider_id', $id)->first();
+        abort_if(! $row, 404);
+        // Who has a limited territory neither sees nor removes the alcance outside it.
+        if (($row->alcance_politico ?? false) && $this->allowedGeoIds() !== null) {
+            $this->authorizeDestinationGeo($row->geographic_unit_id);
+        }
+        DB::table('lider_municipios_influencia')->where('id', $influenciaId)->delete();
+        if ($row->alcance_politico ?? false) {
+            $request->attributes->set(AuditActivity::BEFORE_STATE, ['alcance_politico' => [$row->geographic_unit_id]]);
+            $request->attributes->set(AuditActivity::AFTER_STATE, ['alcance_politico' => []]);
+        }
 
         return response()->json(['success' => true, 'message' => 'Municipio de influencia eliminado.']);
     }

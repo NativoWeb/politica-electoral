@@ -135,6 +135,9 @@ class TerritoryScopeTest extends TestCase
             $t->uuid('id')->primary();
             $t->uuid('lider_id');
             $t->uuid('geographic_unit_id');
+            $t->boolean('alcance_politico')->default(false);
+            $t->uuid('created_by')->nullable();
+            $t->string('origen', 20)->nullable();
             $t->string('municipio_name')->nullable();
             $t->string('provincia_name')->nullable();
             $t->string('nota')->nullable();

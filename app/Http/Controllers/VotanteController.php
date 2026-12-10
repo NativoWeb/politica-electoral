@@ -6,8 +6,10 @@ use App\Actions\Votantes\AddContacto;
 use App\Actions\Votantes\CreateVotante;
 use App\Actions\Votantes\DeactivateVotante;
 use App\Actions\Votantes\ResolveElectoDiferencia;
+use App\Actions\Votantes\SetAlcancePolitico;
 use App\Actions\Votantes\UpdateVotante;
 use App\Http\Controllers\Concerns\ScopesTerritory;
+use App\Http\Middleware\AuditActivity;
 use App\Models\Lider;
 use App\Models\LiderContacto;
 use App\Models\LiderInfoPolitica;
@@ -16,6 +18,7 @@ use App\Rules\OpcionDeCatalogo;
 use App\Services\CachedQueries;
 use App\Services\Eventos\EventScope;
 use App\Services\Geo\ComunaCatalog;
+use App\Support\AlcancePolitico;
 use App\Support\EsLider;
 use App\Support\MigracionFlags;
 use App\Support\NombreFicha;
@@ -37,6 +40,8 @@ class VotanteController extends Controller
 
     private array $eventFilters = [];
 
+    private array $alcanceContext = [];
+
     private function escapeLike(string $value): string
     {
         // The backslash first: escaping it after % and _ would double the escapes just added.
@@ -46,8 +51,17 @@ class VotanteController extends Controller
     // The Votantes listing with the screen's filters and scope, unpaginated: the screen and its export share it.
     // Without $cardFilters it leaves out the filters of the KPI cards (gran_elector, con_referidos, es_lider): the cards
     // count on that base, so their numbers do not change when one of them is pressed.
-    public function listing(Request $request, bool $cardFilters = true): Builder
+    // $alcance: how the alcance político (docs/alcance-politico.md) takes part: AlcancePolitico::AMBOS (default, what the
+    // request's ?alcance= says), ORIGEN (only the fichas of the municipio/territory: what every counter uses) or SOLO.
+    public function listing(Request $request, bool $cardFilters = true, ?string $alcance = null): Builder
     {
+        $modo = $alcance ?? AlcancePolitico::modoDe($request);
+        $ctx = $this->alcanceContext($request);
+        // Where the listing is restricted by municipio and territory, a ficha with alcance there is added (ambos) or
+        // is the only thing listed (solo). Without that restriction every ficha is already listed once.
+        $arm = $modo !== AlcancePolitico::ORIGEN && $ctx['conjunto'] !== null && ! $ctx['comuna'];
+        $armActive = $arm && $ctx['activo'];
+
         $referidosCount = $this->scopeToTerritory(DB::table('lideres as r'), 'r.geographic_unit_id')
             ->selectRaw('count(*)')
             ->whereNotNull('r.referente_documento')
@@ -77,8 +91,10 @@ class VotanteController extends Controller
             $query->where('is_active', false);
         }
 
-        // Territory scope restriction
-        $this->scopeToTerritory($query, 'lideres.geographic_unit_id');
+        // Territory scope restriction (with an alcance arm it is part of the origin arm, below)
+        if (! $armActive) {
+            $this->scopeToTerritory($query, 'lideres.geographic_unit_id');
+        }
 
         $campana = $this->campaign()->filterId($request->input('campana'));
         if ($campana) {
@@ -99,9 +115,9 @@ class VotanteController extends Controller
         if ($municipio = $request->input('municipio')) {
             // The ficha's geographic unit decides (as in Reportes: «BUCARAMANGA» typed in capitals is still Bucaramanga);
             // the text keeps the fichas that have no unit.
-            $unitIds = DB::table('geographic_units')->where('type', 'municipality')->where('canonical_name', $municipio)->pluck('id')->all();
-            $query->where(fn ($q) => $q->where('municipio', $municipio)
-                ->when($unitIds !== [], fn ($q) => $q->orWhereIn('lideres.geographic_unit_id', $unitIds)));
+            if (! $armActive) {
+                $query->where($this->municipioMatch($municipio, $ctx['unitIds']));
+            }
 
             // Comuna only inside a chosen municipio: «Sin comuna» alone would mean every other municipio too.
             $comuna = $request->input('comuna');
@@ -110,6 +126,10 @@ class VotanteController extends Controller
             } elseif (is_string($comuna) && Str::isUuid($comuna)) {
                 $query->where('lideres.comuna_id', $comuna);
             }
+        }
+
+        if ($armActive || $modo === AlcancePolitico::SOLO) {
+            $this->applyAlcanceArm($query, $ctx, $modo, $armActive);
         }
 
         if ($partido = $request->input('partido')) {
@@ -153,21 +173,112 @@ class VotanteController extends Controller
         return $query;
     }
 
+    // lideres of the municipio filter by name: the ficha's unit decides, the text keeps the fichas without unit.
+    private function municipioMatch(string $municipio, array $unitIds): \Closure
+    {
+        return fn ($q) => $q->where('municipio', $municipio)
+            ->when($unitIds !== [], fn ($q) => $q->orWhereIn('lideres.geographic_unit_id', $unitIds));
+    }
+
+    // What the alcance político needs from the request, resolved once per request: the municipio filter's units,
+    // whether a comuna filter is on (a comuna belongs to the origin, so no alcance), the municipios the listing is
+    // restricted to (the filter and the user's territory; null = no restriction) and whether anybody has alcance there.
+    private function alcanceContext(Request $request): array
+    {
+        $key = spl_object_id($request);
+        if (isset($this->alcanceContext[$key])) {
+            return $this->alcanceContext[$key];
+        }
+        $municipio = $request->input('municipio');
+        $municipio = is_string($municipio) && $municipio !== '' ? $municipio : null;
+        $unitIds = $municipio !== null
+            ? DB::table('geographic_units')->where('type', 'municipality')->where('canonical_name', $municipio)->pluck('id')->all()
+            : [];
+        $comuna = $request->input('comuna');
+        $comunaActiva = $municipio !== null && ($comuna === self::SIN_COMUNA || (is_string($comuna) && Str::isUuid($comuna)));
+        $conjunto = AlcancePolitico::conjunto($municipio !== null ? $unitIds : null, $this->allowedGeoIds());
+
+        return $this->alcanceContext[$key] = [
+            'unitIds' => $unitIds,
+            'comuna' => $comunaActiva,
+            'conjunto' => $conjunto,
+            'municipio' => $municipio,
+            'activo' => $conjunto !== null && ! $comunaActiva && AlcancePolitico::hayEn($conjunto),
+        ];
+    }
+
+    // The origin arm (territory and municipio) OR the fichas with alcance in the restricted municipios; SOLO keeps
+    // only the second. The rest of the filters stay ANDed outside, so they apply to both.
+    private function applyAlcanceArm(Builder $query, array $ctx, string $modo, bool $activo): void
+    {
+        if (! $activo) {
+            // SOLO where nobody has alcance: nothing to list.
+            $query->whereRaw('1 = 0');
+
+            return;
+        }
+        $origen = function ($q) use ($ctx) {
+            $this->scopeToTerritory($q, 'lideres.geographic_unit_id');
+            if ($ctx['municipio'] !== null) {
+                $q->where($this->municipioMatch($ctx['municipio'], $ctx['unitIds']));
+            }
+        };
+        $alcance = AlcancePolitico::liderIdsEn($ctx['conjunto']);
+        if ($modo === AlcancePolitico::SOLO) {
+            $query->whereIn('lideres.id', $alcance)
+                ->where(fn ($q) => $q->whereNull('lideres.geographic_unit_id')->orWhereNot($origen));
+        } else {
+            $query->where(fn ($q) => $q->where($origen)->orWhereIn('lideres.id', $alcance));
+        }
+    }
+
+    // Whether a ficha of this listing shows only by alcance político: null when nobody has alcance in what is listed.
+    private function esPorAlcance(Request $request): ?\Closure
+    {
+        $ctx = $this->alcanceContext($request);
+        if (! $ctx['activo']) {
+            return null;
+        }
+
+        return fn ($ficha) => AlcancePolitico::esPorAlcance($ctx['conjunto'], $ctx['municipio'], $ficha);
+    }
+
+    // The predicate the screen uses to mark its rows, for the web exports of the same list (null: no mark).
+    public function porAlcanceDe(Request $request): ?\Closure
+    {
+        return AlcancePolitico::modoDe($request) === AlcancePolitico::ORIGEN ? null : $this->esPorAlcance($request);
+    }
+
     public function index(Request $request)
     {
         $campana = $this->campaign()->filterId($request->input('campana'));
         $user = $request->user();
         $esLider = EsLider::activo($user);
+        $porAlcance = $this->porAlcanceDe($request);
         $paginated = $this->listing($request)->orderBy('nombre')->orderBy('lideres.id')->paginate(20)->withQueryString()
-            ->through(fn (Lider $l) => ($esLider ? $l : $l->makeHidden('es_lider'))->setAttribute('tipo', EventScope::visibleTipo($l->tipo, $user)));
+            ->through(function (Lider $l) use ($esLider, $user, $porAlcance) {
+                $l = ($esLider ? $l : $l->makeHidden('es_lider'))->setAttribute('tipo', EventScope::visibleTipo($l->tipo, $user));
+                if ($porAlcance && $porAlcance($l)) {
+                    // Only the fichas that show by alcance carry these (docs/alcance-politico.md).
+                    $l->setAttribute('por_alcance', true)->setAttribute('municipio_origen', $l->municipio);
+                }
+
+                return $l;
+            });
 
         // Counters count the rows of the listing with every active filter, territory and campaign, except the two
         // card filters: Total is the base, and each card is the base with its own filter (what the table shows
         // when that card alone is pressed).
-        $counterBase = $this->listing($request, false);
+        // Never by alcance: cards and totals count the fichas of the municipio/territory; the ones that only show by
+        // alcance político are told apart in counters.por_alcance.
+        $counterBase = $this->listing($request, false, AlcancePolitico::ORIGEN);
         $total = (clone $counterBase)->count();
         $granElectorCount = (clone $counterBase)->where('gran_elector', true)->count();
         $conReferidos = (clone $counterBase)->whereExists(fn ($q) => $this->referidosExist($q))->count();
+
+        // «+N por alcance político» under the Total card, with the filters of the card pressed (the same the table shows).
+        // The key only exists when there is something to say: without alcance the counters are exactly the old ones.
+        $porAlcanceTotal = $this->esPorAlcance($request) ? $this->listing($request, true, AlcancePolitico::SOLO)->count() : 0;
 
         $municipios = CachedQueries::filterMunicipios($this->campaign()->visibleIds());
         $allowedGeoIds = $user?->allowedGeoIds();
@@ -185,13 +296,14 @@ class VotanteController extends Controller
                 'total' => $total,
                 'gran_elector' => $granElectorCount,
                 'con_referidos' => $conReferidos,
-            ] + ($esLider ? ['es_lider' => EsLider::where(clone $counterBase)->count()] : []),
+            ] + ($porAlcanceTotal > 0 ? ['por_alcance' => $porAlcanceTotal] : []) + ($esLider ? ['es_lider' => EsLider::where(clone $counterBase)->count()] : []),
             'municipios' => $municipios,
             'comunasPorMunicipio' => $comunasPorMunicipio,
             'filters' => array_merge(
                 $request->only(['search', 'municipio', 'comuna', 'partido', 'nivel_confianza', 'verificado', 'gran_elector', 'militante', 'funcionario', 'estado',
                     'por_completar', 'diferencias', 'importados_inactivos']),
                 filter_var($request->input('nombre_con_numeros'), FILTER_VALIDATE_BOOLEAN) ? ['nombre_con_numeros' => '1'] : [],
+                AlcancePolitico::modoDe($request) !== AlcancePolitico::AMBOS ? ['alcance' => AlcancePolitico::modoDe($request)] : [],
                 $esLider && filter_var($request->input('es_lider'), FILTER_VALIDATE_BOOLEAN) ? ['es_lider' => '1'] : [],
                 filter_var($request->input('con_referidos'), FILTER_VALIDATE_BOOLEAN) ? ['con_referidos' => '1'] : [],
                 $campana ? ['campana' => $campana] : [],
@@ -274,7 +386,8 @@ class VotanteController extends Controller
         if (! $lider) {
             return response()->json(['success' => false, 'message' => 'No encontrado.'], 404);
         }
-        $this->authorizeLiderRow($lider);
+        // Read-only: a ficha of another municipio also opens through its alcance político in the user's territory.
+        $viaAlcance = $this->authorizeLiderView($lider);
         $esLider = EsLider::activo();
         if (! $esLider) {
             $lider->makeHidden('es_lider');
@@ -317,7 +430,9 @@ class VotanteController extends Controller
                 'nexos' => $nexos,
                 'referidos' => $referidos,
                 'referidos_count' => $referidosCount,
-            ], $esLider ? [EsLider::CAMPO_POR_CARGO => ! $lider->fallecido && EsLider::porCargo($lider->tipo, $lider->cargo)] : [], app(ComunaCatalog::class)->fichaPayload($lider->geographic_unit_id, $lider->comuna_id, $lider->comuna_source)),
+                'via_alcance' => $viaAlcance,
+                'alcance_disponible' => AlcancePolitico::disponible(),
+            ], AlcancePolitico::fichaPayload($lider->id, $this->allowedGeoIds()), $esLider ? [EsLider::CAMPO_POR_CARGO => ! $lider->fallecido && EsLider::porCargo($lider->tipo, $lider->cargo)] : [], app(ComunaCatalog::class)->fichaPayload($lider->geographic_unit_id, $lider->comuna_id, $lider->comuna_source)),
         ]);
     }
 
@@ -332,7 +447,7 @@ class VotanteController extends Controller
         if (! $lider) {
             return response()->json(['success' => false, 'message' => 'No encontrado.'], 404);
         }
-        $this->authorizeLiderRow($lider);
+        $this->authorizeLiderView($lider);
         if (! $lider->cedula) {
             return response()->json(['success' => true, 'data' => [], 'total' => 0]);
         }
@@ -352,6 +467,35 @@ class VotanteController extends Controller
             'data' => $referidos,
             'total' => $offset === 0 && $referidos->count() < self::REFERIDOS_LIMIT ? $referidos->count() : $referidosQuery->count(),
         ]);
+    }
+
+    // PUT /votantes/{id}/alcance {municipios: [uuid]}: the full set of municipios (besides its origin) where the ficha
+    // is also listed and opened read-only. Same door as editing the ficha (write.data, own grupo, origin in the
+    // user's territory); who has a limited territory only adds municipios inside it.
+    public function updateAlcance(Request $request, string $id, SetAlcancePolitico $set)
+    {
+        if (! Str::isUuid($id)) {
+            abort(404);
+        }
+        $data = $request->validate([
+            'municipios' => ['present', 'array', 'max:'.AlcancePolitico::MAX_MUNICIPIOS],
+            'municipios.*' => ['required', 'uuid'],
+        ], [
+            'municipios.max' => 'Máximo '.AlcancePolitico::MAX_MUNICIPIOS.' municipios.',
+            'municipios.*.uuid' => 'Hay un municipio que no es válido.',
+        ]);
+        if (! AlcancePolitico::disponible()) {
+            return response()->json(['success' => false, 'message' => 'El alcance político todavía no está disponible.'], 503);
+        }
+
+        $set->handle($id, $data['municipios'], $request->user()?->id);
+        $request->attributes->set(AuditActivity::BEFORE_STATE, ['alcance_politico' => $set->antes]);
+        $request->attributes->set(AuditActivity::AFTER_STATE, ['alcance_politico' => $set->despues]);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Alcance político guardado.',
+        ] + AlcancePolitico::fichaPayload($id, $this->allowedGeoIds()));
     }
 
     private function referidosQuery(Lider $lider): Builder

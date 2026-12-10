@@ -52,6 +52,9 @@ class MergeLideresTest extends TestCase
             $t->uuid('id')->primary();
             $t->uuid('lider_id');
             $t->uuid('geographic_unit_id');
+            $t->boolean('alcance_politico')->default(false);
+            $t->uuid('created_by')->nullable();
+            $t->string('origen', 20)->nullable();
             $t->unique(['lider_id', 'geographic_unit_id']);
         });
         foreach (['nexos_familiares', 'whatsapp_send_recipients'] as $table) {
@@ -297,5 +300,52 @@ class MergeLideresTest extends TestCase
         $this->assertSame(422, $response->getStatusCode());
         $this->assertSame($drop, $response->getData()->duplicado->id);
         $this->assertSame('Paola Villamizar', $response->getData()->duplicado->nombre);
+    }
+
+    private function alcanceRow(string $liderId, string $geoId, bool $alcance, ?string $origen = null): string
+    {
+        $id = (string) Str::uuid();
+        DB::table('lider_municipios_influencia')->insert(['id' => $id, 'lider_id' => $liderId, 'geographic_unit_id' => $geoId, 'alcance_politico' => $alcance, 'origen' => $origen]);
+
+        return $id;
+    }
+
+    public function test_unifying_joins_the_alcance_politico_of_both_fichas_without_repeats_or_orphans(): void
+    {
+        [$x, $y, $z, $w] = [(string) Str::uuid(), (string) Str::uuid(), (string) Str::uuid(), (string) Str::uuid()];
+        $a = $this->lider(['nombre' => 'Ana Duplicada Uno', 'cedula' => '9001', 'telefono' => '3001112222']);
+        $b = $this->lider(['nombre' => 'Ana Duplicada']);
+        // A has alcance X and Y (marked) and Z as an informative Electo row; B has Y and Z marked and W.
+        $this->alcanceRow($a, $x, true);
+        $this->alcanceRow($a, $y, true);
+        $this->alcanceRow($a, $z, false, 'electo');
+        $this->alcanceRow($b, $y, true);
+        $this->alcanceRow($b, $z, true);
+        $this->alcanceRow($b, $w, true);
+
+        $merged = app(MergeLideres::class)->handle($a, $b);
+
+        $rows = DB::table('lider_municipios_influencia')->where('lider_id', $merged->id)->get()->keyBy('geographic_unit_id');
+        $esperado = [$w, $x, $y, $z];
+        sort($esperado);
+        $this->assertSame($esperado, $rows->keys()->sort()->values()->all(), 'X, Y, Z and W once each');
+        $this->assertTrue($rows->every(fn ($r) => (bool) $r->alcance_politico), 'Z: the mark of the ficha that went wins over the Electo row');
+        $this->assertSame(4, DB::table('lider_municipios_influencia')->count(), 'no row left on the ficha that disappeared');
+        $this->assertDatabaseMissing('lider_municipios_influencia', ['lider_id' => $merged->id === $a ? $b : $a]);
+    }
+
+    public function test_an_alcance_that_equals_the_final_origin_is_dropped_on_unify_but_an_electo_row_stays_informative(): void
+    {
+        $other = (string) Str::uuid();
+        $edited = $this->lider(['nombre' => 'Carlos Duplicado Completo', 'cedula' => '9002', 'telefono' => '3003334444']);
+        $dup = $this->lider(['nombre' => 'Carlos Duplicado', 'geographic_unit_id' => $other, 'municipio' => 'Otro']);
+        $this->alcanceRow($dup, $this->municipio, true); // the duplicate lived in «Otro» with alcance in the edited one's municipio
+        $electo = $this->alcanceRow($dup, (string) Str::uuid(), false, 'electo');
+
+        $merged = app(MergeLideres::class)->handle($edited, $dup);
+
+        $this->assertSame($this->municipio, $merged->geographic_unit_id);
+        $this->assertDatabaseMissing('lider_municipios_influencia', ['geographic_unit_id' => $this->municipio, 'alcance_politico' => true]);
+        $this->assertDatabaseHas('lider_municipios_influencia', ['id' => $electo, 'lider_id' => $merged->id, 'alcance_politico' => false, 'origen' => 'electo']);
     }
 }

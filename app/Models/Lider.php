@@ -133,4 +133,10 @@ class Lider extends Model
     {
         return $this->hasMany(LiderMunicipioInfluencia::class);
     }
+
+    // The municipios marked as alcance político (the rest are Electo's informative assignments).
+    public function alcancePolitico(): HasMany
+    {
+        return $this->hasMany(LiderMunicipioInfluencia::class)->where('alcance_politico', true);
+    }
 }

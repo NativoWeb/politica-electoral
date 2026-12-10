@@ -165,6 +165,8 @@ Route::middleware(['auth', 'password.changed', 'audit'])->group(function () {
             Route::delete('/votantes/info-politica/{id}', [VotanteController::class, 'destroyInfoPolitica'])->name('votantes.info-politica.destroy');
             // The comuna chosen by hand in the ficha (persona panel of the map and VotanteDetail): never overwritten.
             Route::patch('/votantes/{id}/comuna', [ComunaController::class, 'updateFicha'])->name('votantes.comuna.update')->whereUuid('id');
+            // Alcance político (docs/alcance-politico.md): the municipios where the ficha is also listed and opened read-only.
+            Route::put('/votantes/{id}/alcance', [VotanteController::class, 'updateAlcance'])->name('votantes.alcance.update')->whereUuid('id');
             // "Diferente en Electo" of the ficha's notice: keep ours or take Electo's value.
             Route::post('/votantes/{id}/electo/diferencias/{campo}', [VotanteController::class, 'resolverDiferenciaElecto'])
                 ->name('votantes.electo.diferencia')->whereUuid('id')->where('campo', '[a-z_]{1,40}');

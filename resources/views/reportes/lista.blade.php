@@ -98,6 +98,13 @@
                 @endfor
             </table>
         @endif
+        @if(($desglose['por_alcance'] ?? 0) > 0)
+            {{-- Who shows up here by their alcance político lives elsewhere: the municipios above count each one at its origin. --}}
+            <table class="desglose" style="margin-top: 4pt;">
+                {{-- Same five cells as a municipio row, so the number lines up with the ones above. --}}
+                <tr><td>Por alcance político (viven en otro municipio)</td><td class="n">{{ number_format($desglose['por_alcance'], 0, ',', '.') }}</td><td class="hueco"></td><td></td><td></td></tr>
+            </table>
+        @endif
     </div>
 
     {{-- Tables of 50 rows: one long table, split page by page, takes DomPDF about 1.6 times the memory. --}}
