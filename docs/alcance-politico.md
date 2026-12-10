@@ -180,3 +180,61 @@ aceptan la columna `por_alcance` en `columns` (valores `Sí` / `No`). Con `alcan
 
 `tests/Feature/AlcancePoliticoTest.php` (SQLite) y `tests/Feature/AlcancePoliticoPostgresTest.php` (opt-in, esquema real, paridad con
 Reportes, EXPLAIN y 128 mil fichas sintéticas); `MergeLideresTest` (unificar); `ElectoImportPostgresTest` (Electo queda en `false`).
+
+## Carga desde Excel: `alcance:importar-excel`
+
+Carga el Excel «lideres provincia comunera.xlsx» (hoja `COMUNERA`; columnas PROVINCIA, MUNICIPIO, NOMBRE, CARGO, CONTACTO, VOTOS,
+PARTIDO, OBSERVACION) como alcance político. **El Excel tiene datos personales: guárdalo fuera del repositorio (que es público),
+y los reportes CSV van a `storage/app/private/` (ignorado por git) o a otra carpeta fuera de `public/` y del repositorio.**
+
+```bash
+# Ensayo (siempre, si no pones --apply): no escribe nada en la base de datos; deja los CSV y un resumen de conteos
+php artisan alcance:importar-excel "D:/ruta/fuera/del/repo/lideres provincia comunera.xlsx" --campaign=centro-democratico
+
+# Aplicar (después de revisar los CSV)
+php artisan alcance:importar-excel "D:/ruta/fuera/del/repo/lideres provincia comunera.xlsx" --campaign=centro-democratico --apply
+
+# Deshacer una carga (la marca sale impresa al aplicar; sin --apply solo cuenta)
+php artisan alcance:importar-excel --campaign=centro-democratico --revert=alcance-excel-20261210-153000-ab12 --apply
+```
+
+Opciones: `--campaign=<slug|id>` **obligatoria** (solo busca y crea fichas de ese grupo; nunca cruza grupos), `--apply`,
+`--out=<carpeta>` de los CSV (por defecto `storage/app/private/alcance-excel/<marca>`; se resuelve contra la carpeta actual y sin `..`, y se rechaza todo lo que caiga en `public/` o en el repositorio fuera de `storage/app/private`), `--hoja=COMUNERA`, `--revert=<marca>`.
+
+**Cruce** (todo en memoria, una pasada por las fichas del grupo: teléfono — 10 dígitos, con o sin 57, o 7 de fijo —, de
+`lideres.telefono` y de `lider_contactos`, y las palabras del nombre sin tildes ni «DE/DEL/LA/LOS», en cualquier orden;
+similitud tipo `pg_trgm`). Un número que no es de 7 o 10 dígitos no es teléfono y no se «arma» con dígitos vecinos
+(`300888000000` no es `8880000000`; `3009990001 6001234` son dos números; `3009990001-3001234567` son dos; `300-999-0001` es uno; `3.00999E+9` y `3009990001.5` son números dañados por Excel). Un contacto con dígitos que no se puede interpretar **nunca confirma por nombre** (queda ambigua si hay ficha) y, si no hay ficha, **no crea una nueva**: va a `revisar_manual.csv` con el texto crudo:
+
+| Resultado | Cuándo | Qué hace con `--apply` |
+|-----------|--------|------------------------|
+| confirmada | **(a)** un teléfono del Excel coincide con UNA ficha y el nombre es el mismo conjunto de palabras o tiene similitud ≥ 0,9 (un familiar con el mismo teléfono, «MARIA/JUAN PEREZ GOMEZ», no basta; tampoco «… RUIZ» frente a «… RUIZ JR/SR/II/III/HIJO/PADRE», ni nombres que difieren en una sola palabra corta); **(b)** sin teléfono en común: el mismo conjunto de palabras en UNA sola ficha, con nombre de 3 o más palabras, y la fila del Excel sin teléfono o la ficha sin ningún teléfono (ni en contactos). Una ficha que esta misma carga creó se reencuentra por nombre | agrega el alcance (`alcance_politico = true`, `created_by` nulo, nota «Carga Excel {marca}») sin quitar nada; si es el municipio de origen → `ya_viven_alli`; ficha inactiva o fallecida → se omite |
+| ambigua | varias fichas posibles; mismo teléfono con otro nombre (o parecido 0,5–0,8); mismo nombre con otro teléfono (ambos tienen y no coinciden); nombre de solo 2 palabras sin teléfono que lo respalde; nombre parecido (≥ 0,5) sin teléfono | **nunca se aplica**: queda en `ambiguas.csv` con las fichas candidatas |
+| nueva | nada se le parece | crea la ficha activa en ese grupo, `municipio` vacío y sin municipio de origen (`migracion_flags.sin_municipio`), `origen = 'excel_alcance'`, `origen_meta.alcance_excel = {marca, archivo, fecha, filas}`, los demás teléfonos como contactos, y su alcance |
+| revisar manual | el «nombre» es texto libre (coma, dígitos, paréntesis, `/`, `:`, `;`, « - algo», «esposo/hijo/amigo… de», «Y ESPOSA», «ESPOSA X», 6 palabras o más sin contar DE/DEL/LA/LOS/LAS/Y, o restos de codificación rota); o la persona es nueva pero su contacto no se pudo interpretar | **no se cruza ni se crea nada**: `revisar_manual.csv` (fila, municipio, nombre original, teléfono crudo, motivo) para resolverlo a mano; cuenta aparte |
+| sin resolver | municipio vacío, «SUAITA-BUCARAMANGA», con codificación rota u otro que no es un municipio de Santander | no se toca: `sin_resolver.csv` |
+
+Dos filas del Excel con las mismas palabras en el nombre (y sin teléfonos distintos) son una persona con dos municipios. Los
+municipios se comparan sin tildes ni mayúsculas. La codificación doble («CONTRATACIÃ“N», «PEÃ‘A») se arregla leyendo el texto
+como Windows-1252 (o ISO-8859-1); si después aún queda «Ã», «Â» o «�», el texto NO se usa (va a `sin_resolver` o a
+`revisar_manual`). Nunca se cambia el nombre, el teléfono ni ningún dato de una ficha existente. Repetir la carga no duplica
+nada. Cada ficha que cambia deja una fila en `audit_logs` (`action = ALCANCE_EXCEL`, sin usuario, solo ids y la marca).
+
+**Cargo y partido de las fichas nuevas.** La columna CARGO del Excel suele ser texto libre («Abogada», «Amigo de…»). Solo se
+guarda como cargo si es uno del catálogo (`cargo_categories`, más Concejal/Líder…: «LIDER» → «Líder», «CONCEJAL» → «Concejal»; un
+texto con la palabra «líder» cuenta como «Líder»; «Ex concejal» no es «Concejal»). Los demás no son cargo (el Mapa lista todos
+los distintos): la ficha queda sin cargo y el texto va a la observación («Cargo (Excel): …»). El partido se guarda solo si es
+un partido o sigla conocido de `political_organizations` («CD» → «Centro Democrático»); si no, va a la observación.
+
+**«Es líder» (Campañas electorales).** Las fichas nuevas NO marcan la casilla `es_lider`: la regla existente (`EsLider`) ya cuenta
+como líder a quien tenga la palabra «líder» en el cargo, y las demás no cuentan para metas hasta que alguien decida marcarlas.
+Además, sin municipio de origen no entran en el universo de ningún municipio de Campañas.
+
+Reportes (`confirmadas.csv`, `ya_viven_alli.csv`, `ambiguas.csv`, `nuevas.csv`, `sin_resolver.csv`): llevan nombres y teléfonos;
+el resumen que imprime el comando solo lleva conteos.
+
+**Reversa** (`--revert=<marca> --apply`, solo fichas del `--campaign` indicado; las de otra campaña y las que ya no existen se cuentan aparte, y sin cambios no se escribe auditoría): quita las filas de alcance que esa carga insertó, devuelve a informativa las asignaciones de
+Electo que tomó y borra las fichas que creó **solo si siguen igual** (sin editar desde la carga, sin otro alcance ni referencias:
+referidos, nexos, seguimientos, eventos, y sin más contactos que los que cargó). Las demás se conservan y se cuentan.
+
+Medido con 129.000 fichas sintéticas y 600 filas: ~1,8 s y ~280 MB de pico (`AlcanceImportarExcelPostgresTest`).

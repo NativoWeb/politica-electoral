@@ -93,6 +93,48 @@ class SetAlcancePolitico
         $this->handle($liderId, [$geoId], $userId, $nota, true);
     }
 
+    // The data load (alcance:importar-excel): adds municipios to the alcance a ficha already has, with no user and no
+    // territory check (the command works on one campaign it was told to). Never removes anything; a municipio that is
+    // the ficha's origin is not added. Returns what happened, as geographic unit ids:
+    // ['agregadas', 'volteadas' (an Electo row taken as alcance), 'ya_tenia', 'origen'].
+    public function agregarSistema(string $liderId, array $municipios, string $nota): array
+    {
+        return DB::transaction(function () use ($liderId, $municipios, $nota) {
+            $lider = DB::table('lideres')->where('id', $liderId)->lockForUpdate()->first();
+            if (! $lider) {
+                throw new BusinessRuleException('No encontrado.', 404);
+            }
+            $filas = DB::table('lider_municipios_influencia')->where('lider_id', $liderId)->get()->keyBy('geographic_unit_id');
+            $geos = DB::table('geographic_units as g')->leftJoin('geographic_units as p', 'p.id', '=', 'g.parent_id')
+                ->whereIn('g.id', $municipios)->where('g.type', 'municipality')
+                ->get(['g.id', 'g.canonical_name', 'p.canonical_name as provincia'])->keyBy('id');
+            $out = ['agregadas' => [], 'volteadas' => [], 'ya_tenia' => [], 'origen' => []];
+            foreach (array_values(array_unique($municipios)) as $geoId) {
+                if (! $geos->has($geoId)) {
+                    throw ValidationException::withMessages(['municipios' => 'Hay un municipio que no existe o no es un municipio.']);
+                }
+                $fila = $filas->get($geoId);
+                if ($geoId === $lider->geographic_unit_id) {
+                    $out['origen'][] = $geoId;
+                } elseif ($fila && $fila->alcance_politico) {
+                    $out['ya_tenia'][] = $geoId;
+                } elseif ($fila) {
+                    DB::table('lider_municipios_influencia')->where('id', $fila->id)->update(['alcance_politico' => true, 'created_by' => null, 'updated_at' => now()]);
+                    $out['volteadas'][] = $geoId;
+                } else {
+                    DB::table('lider_municipios_influencia')->insert([
+                        'id' => (string) Str::uuid(), 'lider_id' => $liderId, 'geographic_unit_id' => $geoId,
+                        'municipio_name' => $geos[$geoId]->canonical_name, 'provincia_name' => $geos[$geoId]->provincia, 'nota' => $nota,
+                        'alcance_politico' => true, 'created_by' => null, 'created_at' => now(), 'updated_at' => now(),
+                    ]);
+                    $out['agregadas'][] = $geoId;
+                }
+            }
+
+            return $out;
+        });
+    }
+
     // Removes the alcance of a ficha when its origin changes to that same municipio (an origin is never also alcance).
     public static function limpiarOrigen(string $liderId, ?string $geoId): void
     {
