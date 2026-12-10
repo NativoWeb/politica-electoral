@@ -668,17 +668,190 @@ class CampaignAdminTest extends TestCase
         $this->enableWhatsapp($this->campY);
         $date = now('America/Bogota')->toDateString();
         foreach ([Campaign::DEFAULT_ID => 'Ana CD', $this->campY => 'Ceci Y'] as $campaignId => $name) {
+            $personId = (string) Str::uuid();
+            DB::table('persons')->insert([
+                'id' => $personId,
+                'full_name' => $name,
+                'birth_date' => $date,
+            ]);
             $send = DB::table('whatsapp_sends')->insertGetId([
                 'template_id' => $this->template($campaignId, "Cumple {$name}"), 'campaign_type' => 'birthday',
                 'campaign_date' => $date, 'campaign_id' => $campaignId,
             ]);
-            DB::table('whatsapp_send_recipients')->insert(['whatsapp_send_id' => $send, 'person_id' => (string) Str::uuid(), 'name' => $name, 'phone' => '300', 'status' => 'enviado']);
+            DB::table('whatsapp_send_recipients')->insert(['whatsapp_send_id' => $send, 'person_id' => $personId, 'name' => $name, 'phone' => '300', 'status' => 'enviado']);
         }
 
         $this->actingAs($this->adminCd)->getJson("/admin/whatsapp/birthdays/history?date={$date}")
             ->assertOk()->assertJsonPath('recipients.*.name', ['Ana CD']);
         $this->actingAs($this->adminY)->getJson("/admin/whatsapp/birthdays/history?date={$date}")
             ->assertOk()->assertJsonPath('recipients.*.name', ['Ceci Y']);
+    }
+
+    public function test_birthday_history_uses_the_recipient_birthday_and_preserves_the_send_date(): void
+    {
+        $birthdayDate = '2026-12-07';
+        $sendDate = '2026-12-08';
+        $sendCreatedAt = '2026-12-08 10:30:00';
+        $personId = (string) Str::uuid();
+        DB::table('persons')->insert([
+            'id' => $personId,
+            'full_name' => 'Cumpleañera del siete',
+            'birth_date' => '1985-12-07',
+        ]);
+        $sendId = DB::table('whatsapp_sends')->insertGetId([
+            'template_id' => $this->template(Campaign::DEFAULT_ID, 'Cumpleaños'),
+            'campaign_type' => 'birthday',
+            'campaign_date' => $sendDate,
+            'campaign_id' => Campaign::DEFAULT_ID,
+            'created_at' => $sendCreatedAt,
+            'updated_at' => $sendCreatedAt,
+        ]);
+        DB::table('whatsapp_send_recipients')->insert([
+            'whatsapp_send_id' => $sendId,
+            'person_id' => $personId,
+            'name' => 'Cumpleañera del siete',
+            'phone' => '3001112233',
+            'status' => 'enviado',
+        ]);
+
+        $this->actingAs($this->adminCd)
+            ->getJson("/admin/whatsapp/birthdays/history?date={$birthdayDate}")
+            ->assertOk()
+            ->assertJsonPath('campaigns_count', 1)
+            ->assertJsonPath('recipients_count', 1)
+            ->assertJsonPath('summary.enviado', 1)
+            ->assertJsonPath('recipients.0.birth_date', '1985-12-07')
+            ->assertJsonPath('recipients.0.campaign_date', $sendDate);
+
+        $this->actingAs($this->adminCd)
+            ->getJson("/admin/whatsapp/birthdays/history?date={$sendDate}")
+            ->assertOk()
+            ->assertJsonPath('campaigns_count', 0)
+            ->assertJsonPath('recipients_count', 0)
+            ->assertJsonPath('recipients', []);
+
+        $this->assertDatabaseHas('whatsapp_sends', [
+            'id' => $sendId,
+            'campaign_date' => $sendDate,
+            'created_at' => $sendCreatedAt,
+        ]);
+    }
+
+    public function test_mixed_birthday_send_is_partitioned_by_birthday_with_matching_status_counts(): void
+    {
+        $birthdayRecords = [
+            ['name' => 'Cumple el siete', 'birth_date' => '1980-12-07', 'status' => 'enviado', 'source' => 'person'],
+            ['name' => 'También cumple el siete', 'birth_date' => '1983-12-07', 'status' => 'leido', 'source' => 'lider'],
+            ['name' => 'Cumple el ocho', 'birth_date' => '1981-12-08', 'status' => 'error', 'source' => 'person'],
+            ['name' => 'También cumple el ocho', 'birth_date' => '1984-12-08', 'status' => 'enviando', 'source' => 'lider'],
+            ['name' => 'Cumple el quince', 'birth_date' => '1982-12-15', 'status' => 'pendiente', 'source' => 'person'],
+        ];
+        $recipientIds = [];
+
+        foreach ($birthdayRecords as $record) {
+            if ($record['source'] === 'lider') {
+                $recipientId = $this->lider(Campaign::DEFAULT_ID, $record['name']);
+                DB::table('lideres')->where('id', $recipientId)->update([
+                    'fecha_nacimiento' => $record['birth_date'],
+                ]);
+            } else {
+                $recipientId = (string) Str::uuid();
+                DB::table('persons')->insert([
+                    'id' => $recipientId,
+                    'full_name' => $record['name'],
+                    'birth_date' => $record['birth_date'],
+                ]);
+            }
+
+            $recipientIds[] = $recipientId;
+        }
+
+        $sendId = DB::table('whatsapp_sends')->insertGetId([
+            'template_id' => $this->template(Campaign::DEFAULT_ID, 'Cumpleaños mixto'),
+            'campaign_type' => 'birthday',
+            'campaign_date' => '2026-12-08',
+            'campaign_id' => Campaign::DEFAULT_ID,
+        ]);
+
+        foreach ($birthdayRecords as $index => $record) {
+            DB::table('whatsapp_send_recipients')->insert([
+                'whatsapp_send_id' => $sendId,
+                'person_id' => $recipientIds[$index],
+                'name' => $record['name'],
+                'phone' => '3001112233',
+                'status' => $record['status'],
+            ]);
+        }
+
+        foreach ([
+            '2026-12-07' => [
+                'names' => ['Cumple el siete', 'También cumple el siete'],
+                'summary' => ['pendiente' => 0, 'enviando' => 0, 'enviado' => 1, 'leido' => 1, 'error' => 0],
+            ],
+            '2026-12-08' => [
+                'names' => ['Cumple el ocho', 'También cumple el ocho'],
+                'summary' => ['pendiente' => 0, 'enviando' => 1, 'enviado' => 0, 'leido' => 0, 'error' => 1],
+            ],
+            '2026-12-15' => [
+                'names' => ['Cumple el quince'],
+                'summary' => ['pendiente' => 1, 'enviando' => 0, 'enviado' => 0, 'leido' => 0, 'error' => 0],
+            ],
+        ] as $date => $expected) {
+            $response = $this->actingAs($this->adminCd)
+                ->getJson("/admin/whatsapp/birthdays/history?date={$date}")
+                ->assertOk()
+                ->assertJsonPath('campaigns_count', 1)
+                ->assertJsonPath('recipients_count', count($expected['names']));
+
+            $actualNames = collect($response->json('recipients'))
+                ->pluck('name')
+                ->sort()
+                ->values()
+                ->all();
+            $expectedNames = collect($expected['names'])->sort()->values()->all();
+
+            $this->assertSame($expectedNames, $actualNames);
+            $this->assertSame($expected['summary'], $response->json('summary'));
+            $this->assertSame(
+                ['2026-12-08'],
+                collect($response->json('recipients'))->pluck('campaign_date')->unique()->values()->all()
+            );
+        }
+    }
+
+    public function test_birthday_history_does_not_guess_when_person_and_lider_share_an_id(): void
+    {
+        $recipientId = $this->lider(Campaign::DEFAULT_ID, 'Líder ambiguo');
+        DB::table('lideres')->where('id', $recipientId)->update([
+            'fecha_nacimiento' => '1980-12-07',
+        ]);
+        DB::table('persons')->insert([
+            'id' => $recipientId,
+            'full_name' => 'Persona ambigua',
+            'birth_date' => '1981-12-08',
+        ]);
+        $sendId = DB::table('whatsapp_sends')->insertGetId([
+            'template_id' => $this->template(Campaign::DEFAULT_ID, 'Cumpleaños ambiguo'),
+            'campaign_type' => 'birthday',
+            'campaign_date' => '2026-12-08',
+            'campaign_id' => Campaign::DEFAULT_ID,
+        ]);
+        DB::table('whatsapp_send_recipients')->insert([
+            'whatsapp_send_id' => $sendId,
+            'person_id' => $recipientId,
+            'name' => 'Destinatario ambiguo',
+            'phone' => '3001112233',
+            'status' => 'enviado',
+        ]);
+
+        foreach (['2026-12-07', '2026-12-08'] as $date) {
+            $this->actingAs($this->adminCd)
+                ->getJson("/admin/whatsapp/birthdays/history?date={$date}")
+                ->assertOk()
+                ->assertJsonPath('campaigns_count', 0)
+                ->assertJsonPath('recipients_count', 0)
+                ->assertJsonPath('recipients', []);
+        }
     }
 
     public function test_birthday_history_phone_edit_updates_only_the_owned_error_lider(): void
