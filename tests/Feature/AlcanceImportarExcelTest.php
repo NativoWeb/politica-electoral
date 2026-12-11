@@ -808,9 +808,9 @@ class AlcanceImportarExcelTest extends TestCase
     public function test_the_decisions_file_reads_what_excel_saves(): void
     {
         $importador = app(ImportadorAlcanceExcel::class);
-        $esperado = ['12' => ['ZZXÑ NOMBRE UNO', 'omitir'], '13,40' => ['ZZXA NOMBRE DOS', 'nueva']];
-        $comas = "fila_excel,nombre_excel,decision\n12,ZZXÑ NOMBRE UNO,omitir\n\"13,40\",\"ZZXA NOMBRE DOS\",nueva\n";
-        $puntoYComa = "fila_excel;nombre_excel;decision\r\n12;ZZXÑ NOMBRE UNO;omitir\r\n\"13,40\";\"ZZXA\nNOMBRE DOS\";nueva\r\n";
+        $esperado = ['12' => ['ZZXÑ NOMBRE UNO', 'omitir', 'Socorro; Oiba'], '13,40' => ['ZZXA NOMBRE DOS', 'nueva', '']];
+        $comas = "fila_excel,nombre_excel,decision,municipios\n12,ZZXÑ NOMBRE UNO,omitir,\"Socorro; Oiba\"\n\"13,40\",\"ZZXA NOMBRE DOS\",nueva,\n";
+        $puntoYComa = "fila_excel;nombre_excel;decision;municipios\r\n12;ZZXÑ NOMBRE UNO;omitir;\"Socorro; Oiba\"\r\n\"13,40\";\"ZZXA\nNOMBRE DOS\";nueva;\r\n";
         $variantes = [
             'comas utf8' => $comas,
             'bom y comas' => "\xEF\xBB\xBF".$comas,
@@ -827,6 +827,92 @@ class AlcanceImportarExcelTest extends TestCase
         $leido = $importador->leerDecisiones($this->dir.DIRECTORY_SEPARATOR.'d.csv');
         $this->assertSame("ZZXA\nNOMBRE DOS", $leido['13,40'][0]);
         $this->assertSame('nueva', $leido['13,40'][1]);
+
+        // The «municipios» column is optional.
+        file_put_contents($this->dir.DIRECTORY_SEPARATOR.'d.csv', "fila_excel,nombre_excel,decision\n12,ZZXA UNO,omitir\n");
+        $this->assertSame(['12' => ['ZZXA UNO', 'omitir', '']], $importador->leerDecisiones($this->dir.DIRECTORY_SEPARATOR.'d.csv'));
+    }
+
+    // A decisions CSV in the simple format: fila_excel, nombre_excel, decision, municipios.
+    private function decisionesConMunicipios(array $filas): string
+    {
+        $ruta = $this->dir.DIRECTORY_SEPARATOR.'decisiones_municipios.csv';
+        $f = fopen($ruta, 'w');
+        fputcsv($f, ['fila_excel', 'nombre_excel', 'decision', 'municipios']);
+        foreach ($filas as $nombre => [$decision, $municipios]) {
+            fputcsv($f, [$this->filaRevisar($nombre)[0], $nombre, $decision, $municipios]);
+        }
+        fclose($f);
+
+        return $ruta;
+    }
+
+    public function test_a_decision_can_give_the_person_alcance_in_several_municipios(): void
+    {
+        $this->correr();
+        $ruta = $this->decisionesConMunicipios([
+            // Several municipios (without accents); Bucaramanga is the origin of the ficha; «Narnia» is not a municipio.
+            'ZZXC LOPEZ' => [$this->f['homonimo1'], 'Socorro; Suaita; Contratacion; Bucaramanga; Narnia'],
+            // A new ficha with alcance in every municipio of the list (a comma-separated list).
+            'ZZXE DISTINTO NOMBRE' => ['nueva', 'Guadalupe, Socorro'],
+            // Only unknown names: the Excel row's municipio is NOT used; nothing is applied.
+            'ZZXJ ALBARRACIN' => [$this->f['parecida'], 'Narnia'],
+            // Empty: the municipio of the Excel row (Socorro), as before.
+            'ZZXP LOPEZ' => [$this->f['dos_palabras'], ''],
+        ]);
+
+        $antes = $this->foto();
+        [, $salida] = $this->correr(['--decisiones' => $ruta]);
+        $this->assertSame($antes, $this->foto(), 'a dry run writes nothing');
+        foreach (['a_ficha' => 2, 'nueva' => 1, 'municipios_invalidos' => 2, 'sin_municipios_validos' => 1, 'alcances_por_agregar' => 6, 'ya_viven_alli' => 1] as $concepto => $n) {
+            $this->assertMatchesRegularExpression('/'.$concepto.'\s*\|\s*'.$n.'\b/', $salida, $concepto);
+        }
+        $this->assertStringNotContainsString('Zzx', $salida);
+
+        [, $salida] = $this->correr(['--decisiones' => $ruta, '--apply' => true]);
+        $marca = $this->marca($salida);
+        $this->assertSame(['Contratación', 'Socorro', 'Suaita'], $this->alcance($this->f['homonimo1']), 'every municipio of the list but its origin');
+        $this->assertSame(['Socorro'], $this->alcance($this->f['dos_palabras']), 'empty list: the row\'s municipio');
+        $this->assertSame([], $this->alcance($this->f['parecida']));
+        $nueva = DB::table('lideres')->where('origen', 'excel_alcance')->where('nombre', 'Zzxe Distinto Nombre')->sole();
+        $this->assertSame(['Guadalupe', 'Socorro'], $this->alcance($nueva->id));
+        $this->assertMatchesRegularExpression('/alcances_agregados\s*\|\s*6\b/', $salida);
+
+        // One audit row per ficha, with the ids of the municipios (no personal data).
+        $log = DB::table('audit_logs')->where('action', 'ALCANCE_EXCEL')->where('entity_id', $this->f['homonimo1'])->sole();
+        $this->assertCount(3, json_decode($log->metadata, true)['agregadas']);
+        $this->assertSame(1, DB::table('audit_logs')->where('action', 'ALCANCE_EXCEL')->where('entity_id', $nueva->id)->count());
+
+        // Idempotent.
+        $despues = $this->foto();
+        $this->correr(['--decisiones' => $ruta, '--apply' => true]);
+        $this->assertSame($despues, $this->foto());
+
+        // Same revert.
+        Artisan::call('alcance:importar-excel', ['--campaign' => Campaign::DEFAULT_ID, '--revert' => $marca, '--apply' => true]);
+        $this->assertSame([], $this->alcance($this->f['homonimo1']));
+        $this->assertSame([], $this->alcance($this->f['dos_palabras']));
+        $this->assertSame(0, DB::table('lideres')->where('nombre', 'Zzxe Distinto Nombre')->count());
+    }
+
+    public function test_the_municipios_of_a_decision_keep_every_previous_validation(): void
+    {
+        $this->correr();
+        $ruta = $this->decisionesConMunicipios([
+            'ZZXC LOPEZ' => [$this->f['inactiva'], 'Socorro; Suaita'],
+            'ZZXO LOPEZ RUIZ' => [$this->f['otrogrupo'], 'Socorro'],
+            'ZZXP LOPEZ' => ['no-es-un-id', 'Socorro'],
+        ]);
+        $lineas = file($ruta, FILE_IGNORE_NEW_LINES);
+        file_put_contents($ruta, implode("\n", $lineas)."\n999,ZZXQQ NO ESTA,".$this->f['telefono'].",Socorro\n");
+
+        [, $salida] = $this->correr(['--decisiones' => $ruta, '--apply' => true]);
+
+        $this->assertMatchesRegularExpression('/invalidas_ficha\s*\|\s*3\b/', $salida);
+        $this->assertMatchesRegularExpression('/invalidas_no_coincide\s*\|\s*1\b/', $salida);
+        $this->assertSame([], $this->alcance($this->f['inactiva']));
+        $this->assertSame([], $this->alcance($this->f['otrogrupo']));
+        $this->assertSame([], $this->alcance($this->f['telefono']));
     }
 
     public function test_the_decisions_file_needs_its_columns(): void

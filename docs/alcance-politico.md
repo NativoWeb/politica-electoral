@@ -235,6 +235,22 @@ php artisan alcance:importar-excel "<excel>" --campaign=<slug|id> --decisiones="
 
 El CSV puede venir de Excel: se detecta `;` o `,`, se quita el BOM y se acepta UTF-8 o Windows-1252 (los saltos de línea entre comillas se respetan). Para revisar: **abre `ambiguas_revisar.csv` con Excel, escribe en la columna `decision` y guarda como «CSV UTF-8»**; un archivo sin las columnas `fila_excel`, `nombre_excel` y `decision` se rechaza con un mensaje sin datos personales.
 
+**Formato del CSV de decisiones** (el más simple; las demás columnas de `ambiguas_revisar.csv` se ignoran):
+
+| Columna | Contenido |
+|---------|-----------|
+| `fila_excel` | la fila del Excel, tal como la trae `ambiguas_revisar.csv` (puede ser «12,40» si dos filas eran la misma persona) |
+| `nombre_excel` | el nombre de esa fila (debe coincidir) |
+| `decision` | el id de una ficha, `nueva`, u `omitir`/vacío |
+| `municipios` | **opcional**: nombres de municipios de Santander separados por `;` o `,` (p. ej. `Socorro; Oiba; Suaita`), sin importar tildes ni mayúsculas |
+
+Si `municipios` trae valor, **reemplaza** el municipio de la fila del Excel y la persona queda con alcance en **cada** municipio de la
+lista; si viene vacío (o no existe la columna), se usa el de la fila. La ficha elegida (o la nueva) recibe el alcance en todos los
+de la lista salvo su municipio de origen (cuenta como `ya_viven_alli`). Un nombre que no es un municipio de Santander cuenta como
+`municipios_invalidos` y no se aplica, sin afectar los demás; si ninguno vale (`sin_municipios_validos`) no se hace nada con esa decisión
+(no se usa el municipio de la fila). El ensayo cuenta además los `alcances_por_agregar`. Es idempotente, deja una auditoría por ficha
+con los ids de los municipios y la reversa por marca la deshace.
+
 Una decisión solo vale si su `fila_excel` y su `nombre_excel` corresponden a una ambigua de ESTE Excel (si no, `invalidas_no_coincide`);
 un id que no es una ficha activa de la campaña es `invalidas_ficha`. Misma auditoría (`ALCANCE_EXCEL`) y misma reversa por marca;
 repetir no duplica (el alcance se agrega una vez y la ficha `nueva` ya creada se reencuentra por su nombre).

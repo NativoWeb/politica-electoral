@@ -819,8 +819,9 @@ class ImportadorAlcanceExcel
 
     // ---------------------------------------------------------------- decisions on the ambiguous ones
 
-    // The revised ambiguas_revisar.csv: [fila_excel => [nombre, decision]] (the «decision» of a line: the id of a ficha,
-    // «nueva», or «omitir»/empty).
+    // The revised ambiguas_revisar.csv: [fila_excel => [nombre, decision, municipios]] (the «decision» of a line: the id of a
+    // ficha, «nueva», or «omitir»/empty; the optional «municipios»: names separated by «;» or «,», which REPLACE the municipio
+    // of the Excel row).
     public function leerDecisiones(string $csv): array
     {
         if (! is_file($csv) || ($contenido = file_get_contents($csv)) === false) {
@@ -853,7 +854,10 @@ class ImportadorAlcanceExcel
         }
         $out = [];
         foreach ($lineas as $l) {
-            $out[trim((string) ($l[$col['FILA EXCEL']] ?? ''))] = [(string) ($l[$col['NOMBRE EXCEL']] ?? ''), trim((string) ($l[$col['DECISION']] ?? ''))];
+            $out[trim((string) ($l[$col['FILA EXCEL']] ?? ''))] = [
+                (string) ($l[$col['NOMBRE EXCEL']] ?? ''), trim((string) ($l[$col['DECISION']] ?? '')),
+                isset($col['MUNICIPIOS']) ? trim((string) ($l[$col['MUNICIPIOS']] ?? '')) : '',
+            ];
         }
 
         return $out;
@@ -865,15 +869,17 @@ class ImportadorAlcanceExcel
     // line's, is not applied. Idempotent: the alcance is added only once, and a ficha this load created is found again.
     public function aplicarDecisiones(array $analisis, array $decisiones, string $campaignId, string $marca, string $archivo, bool $apply): array
     {
-        $cuenta = ['a_ficha' => 0, 'nueva' => 0, 'omitidas' => 0, 'invalidas_no_coincide' => 0, 'invalidas_ficha' => 0, 'alcances_agregados' => 0, 'fichas_creadas' => 0];
+        $cuenta = ['a_ficha' => 0, 'nueva' => 0, 'omitidas' => 0, 'invalidas_no_coincide' => 0, 'invalidas_ficha' => 0, 'municipios_invalidos' => 0,
+            'sin_municipios_validos' => 0, 'alcances_por_agregar' => 0, 'ya_viven_alli' => 0, 'alcances_agregados' => 0, 'fichas_creadas' => 0];
         $nota = self::nota($marca);
         $porFila = [];
         foreach ($analisis['ambiguas'] as $a) {
             $porFila[implode(',', $a['persona']['filas'])] = $a;
         }
         $creadas = null;
+        $mapa = null;
 
-        foreach ($decisiones as $fila => [$nombre, $decision]) {
+        foreach ($decisiones as $fila => [$nombre, $decision, $municipiosTexto]) {
             if ($decision === '' || TextoExcel::mayusculas($decision) === 'OMITIR') {
                 $cuenta['omitidas']++;
 
@@ -887,20 +893,35 @@ class ImportadorAlcanceExcel
             }
             $persona = $a['persona'];
 
+            // The municipios of the decision: those written by the person who reviews REPLACE the Excel row's; empty = the row's.
+            $geos = array_keys($persona['municipios']);
+            if ($municipiosTexto !== '') {
+                $mapa ??= $this->municipios();
+                [$geos, $invalidos] = $this->municipiosDe($municipiosTexto, $mapa);
+                $cuenta['municipios_invalidos'] += $invalidos;
+                if (! $geos) {
+                    $cuenta['sin_municipios_validos']++;
+
+                    continue;
+                }
+            }
+
             if (TextoExcel::mayusculas($decision) === 'NUEVA') {
                 $cuenta['nueva']++;
+                $creadas ??= $this->fichasDeCarga($campaignId);
+                $previa = $creadas[$persona['clave']] ?? null;
+                $cuenta['alcances_por_agregar'] += count($previa ? array_diff($geos, $this->marcadas($previa)) : $geos);
                 if ($apply) {
-                    $creadas ??= $this->fichasDeCarga($campaignId);
-                    $previa = $creadas[$persona['clave']] ?? null;
-                    $r = DB::transaction(function () use ($persona, $previa, $campaignId, $marca, $archivo, $nota) {
+                    $r = DB::transaction(function () use ($persona, $previa, $geos, $campaignId, $marca, $archivo, $nota) {
                         $id = $previa ?? $this->crearFicha($this->normalizarNueva($persona), $campaignId, $marca, $archivo);
-                        $r = $this->set->agregarSistema($id, array_keys($persona['municipios']), $nota);
+                        $r = $this->set->agregarSistema($id, $geos, $nota);
                         $this->auditar($id, $marca, $r, $previa === null);
 
                         return $r;
                     });
                     $previa === null ? $cuenta['fichas_creadas']++ : null;
                     $cuenta['alcances_agregados'] += count($r['agregadas']) + count($r['volteadas']);
+                    $cuenta['ya_viven_alli'] += count($r['origen']);
                 }
 
                 continue;
@@ -914,18 +935,45 @@ class ImportadorAlcanceExcel
                 continue;
             }
             $cuenta['a_ficha']++;
+            $propios = array_diff($geos, [$ficha->geographic_unit_id]);
+            $cuenta['alcances_por_agregar'] += count(array_diff($propios, $this->marcadas($ficha->id)));
             if ($apply) {
-                $r = DB::transaction(function () use ($ficha, $persona, $marca, $nota) {
-                    $r = $this->set->agregarSistema($ficha->id, array_keys($persona['municipios']), $nota);
+                $r = DB::transaction(function () use ($ficha, $geos, $marca, $nota) {
+                    $r = $this->set->agregarSistema($ficha->id, $geos, $nota);
                     $this->auditar($ficha->id, $marca, $r, false);
 
                     return $r;
                 });
                 $cuenta['alcances_agregados'] += count($r['agregadas']) + count($r['volteadas']);
+                $cuenta['ya_viven_alli'] += count($r['origen']);
+            } else {
+                $cuenta['ya_viven_alli'] += count($geos) - count($propios);
             }
         }
 
         return $cuenta;
+    }
+
+    // «Socorro; Oiba, Suaita» -> [ids of the municipios of Santander, how many names are not one]. Same resolver as the Excel.
+    private function municipiosDe(string $texto, array $mapa): array
+    {
+        $ids = [];
+        $invalidos = 0;
+        foreach (preg_split('/[;,]/', $texto) as $nombre) {
+            if (trim($nombre) === '') {
+                continue;
+            }
+            $mun = TextoExcel::sospechoso($nombre) ? null : ($mapa[TextoExcel::municipio($nombre)] ?? null);
+            $mun ? $ids[$mun['id']] = true : $invalidos++;
+        }
+
+        return [array_keys($ids), $invalidos];
+    }
+
+    // The municipios where a ficha already has alcance marked.
+    private function marcadas(string $liderId): array
+    {
+        return DB::table('lider_municipios_influencia')->where('lider_id', $liderId)->where('alcance_politico', true)->pluck('geographic_unit_id')->all();
     }
 
     // The fichas an earlier run of this load created in the campaign: [name key => id].
