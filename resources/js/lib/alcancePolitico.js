@@ -9,6 +9,8 @@ export const alcanceDisponible = (ficha) => ficha?.[CLAVE_ALCANCE_DISPONIBLE] !=
 export const CLAVE_ALCANCE_ASIGNABLES = 'alcance_municipios_asignables';
 export const municipiosAsignables = (ficha) => (Array.isArray(ficha?.[CLAVE_ALCANCE_ASIGNABLES]) ? ficha[CLAVE_ALCANCE_ASIGNABLES] : null);
 
+export const AVISO_CAMBIO_MUNICIPIO = 'Al cambiar el municipio se vuelve a calcular la comuna.';
+
 export const AYUDA_ALCANCE = 'Municipios donde esta persona tiene influencia además de su municipio de origen. Aparecerá al buscar o filtrar por esos municipios; no cuenta en los totales.';
 export const AVISO_SOLO_LECTURA_ALCANCE = 'Ves esta ficha por su alcance político en tu territorio: no puedes editarla.';
 

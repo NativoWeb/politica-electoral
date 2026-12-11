@@ -254,3 +254,108 @@ describe('PersonaPanel: alcance político', () => {
         expect(screen.queryByRole('heading', { name: 'Municipios de alcance político' })).not.toBeInTheDocument();
     });
 });
+
+describe('VotanteDetail: cambiar el municipio al editar', () => {
+    const original = globalThis.fetch;
+    const MUNIS = [...MUNICIPIOS, { id: 'm-bga', name: 'Bucaramanga', provincia: 'Metropolitana' }];
+    const base = () => ({
+        id: 'v1', nombre: 'Beto Pérez', cedula: '222', municipio: 'Piedecuesta', geographic_unit_id: 'm-pie', campaign_id: 'cd',
+        contactos: [], info_politica: [], nexos: [], referidos: [], via_alcance: false, alcance_politico: [], asignaciones_electo: [],
+    });
+
+    beforeEach(() => {
+        resetAllMunicipiosCache();
+        page.props = { auth: { user: { campaign: CD, canWrite: true } }, visibleCampaigns: [CD] };
+        globalThis.fetch = vi.fn(() => json({ data: MUNIS }));
+    });
+    afterEach(() => { cleanup(); globalThis.fetch = original; });
+
+    function montar(data, apiFetch = vi.fn().mockResolvedValue({ success: true })) {
+        const showToast = vi.fn();
+        render(<VotanteDetail data={data} loading={false} creating={false} onClose={vi.fn()} onSaved={vi.fn()} onDeleted={vi.fn()} apiFetch={apiFetch} municipios={MUNIS} showToast={showToast} />);
+        return { apiFetch, showToast };
+    }
+    const putBody = (apiFetch) => JSON.parse(apiFetch.mock.calls.find(([, o]) => o?.method === 'PUT')[1].body);
+    const municipioSelect = () => screen.getAllByRole('combobox').find(s => [...s.options].some(o => /Bucaramanga/.test(o.textContent)));
+
+    it('al editar, el municipio es un select con el actual elegido; cambiarlo avisa y envía municipio_id', async () => {
+        const { apiFetch } = montar(base());
+        expect(screen.queryAllByRole('combobox').find(s => s.value === 'm-pie')).toBeUndefined();
+        fireEvent.click(screen.getByRole('button', { name: 'Editar' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Ubicacion' }));
+
+        const sel = municipioSelect();
+        expect(sel).toHaveValue('m-pie');
+        expect(screen.queryByText('Al cambiar el municipio se vuelve a calcular la comuna.')).not.toBeInTheDocument();
+        fireEvent.change(sel, { target: { value: 'm-bga' } });
+        expect(screen.getByRole('note', { name: '' })).toHaveTextContent('Al cambiar el municipio se vuelve a calcular la comuna.');
+
+        fireEvent.click(screen.getByRole('button', { name: 'Guardar Cambios' }));
+        await waitFor(() => expect(apiFetch).toHaveBeenCalled());
+        expect(putBody(apiFetch)).toMatchObject({ municipio_id: 'm-bga' });
+    });
+
+    it('una ficha sin municipio ofrece «Seleccionar municipio» en vez de mostrar el primero de la lista', () => {
+        montar({ ...base(), geographic_unit_id: null, municipio: '' });
+        fireEvent.click(screen.getByRole('button', { name: 'Editar' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Ubicacion' }));
+        const sel = municipioSelect();
+        expect(sel).toHaveValue('');
+        expect(sel.options[0]).toHaveTextContent('Seleccionar municipio');
+    });
+
+    it('un error del servidor que no es del municipio no se pinta bajo el select', async () => {
+        const apiFetch = vi.fn().mockRejectedValue(Object.assign(new Error('La cédula ya existe'), { status: 422, errors: { cedula: ['La cédula ya existe'] } }));
+        montar(base(), apiFetch);
+        fireEvent.click(screen.getByRole('button', { name: 'Editar' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Ubicacion' }));
+        fireEvent.change(municipioSelect(), { target: { value: 'm-bga' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Guardar Cambios' }));
+        await waitFor(() => expect(apiFetch).toHaveBeenCalled());
+        expect(document.getElementById('votante-municipio-error')).toBeNull();
+    });
+
+    it('sin cambiar el municipio no envía municipio_id', async () => {
+        const { apiFetch } = montar(base());
+        fireEvent.click(screen.getByRole('button', { name: 'Editar' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Guardar Cambios' }));
+        await waitFor(() => expect(apiFetch).toHaveBeenCalled());
+        expect(putBody(apiFetch)).not.toHaveProperty('municipio_id');
+    });
+
+    it('un error 403 muestra el mensaje junto al municipio y conserva lo escrito', async () => {
+        const apiFetch = vi.fn().mockRejectedValue({ status: 403, message: 'Ese municipio está fuera de tu territorio.' });
+        const { showToast } = montar(base(), apiFetch);
+        fireEvent.click(screen.getByRole('button', { name: 'Editar' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Ubicacion' }));
+        fireEvent.change(screen.getByDisplayValue('Piedecuesta (Metropolitana)'), { target: { value: 'm-bga' } });
+        fireEvent.change(screen.getByDisplayValue('Beto Pérez'), { target: { value: 'Beto Pérez Nuevo' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Guardar Cambios' }));
+
+        expect(await screen.findByRole('alert')).toHaveTextContent('Ese municipio está fuera de tu territorio.');
+        expect(showToast).toHaveBeenCalledWith('Ese municipio está fuera de tu territorio.', 'error');
+        expect(screen.getByDisplayValue('Beto Pérez Nuevo')).toBeInTheDocument();
+        expect(municipioSelect()).toHaveValue('m-bga');
+        expect(screen.getByRole('button', { name: 'Guardar Cambios' })).toBeEnabled();
+    });
+
+    it('territorio limitado: solo ofrece los asignables (y el actual)', () => {
+        montar({ ...base(), alcance_municipios_asignables: ['m-flo'] });
+        fireEvent.click(screen.getByRole('button', { name: 'Editar' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Ubicacion' }));
+        const sel = screen.getAllByRole('combobox').find(s => s.value === 'm-pie');
+        expect([...sel.options].map(o => o.value).sort()).toEqual(['m-flo', 'm-pie']);
+    });
+
+    it('via_alcance o sin write.data: el municipio sigue siendo solo texto', () => {
+        const { unmount } = render(<VotanteDetail data={{ ...base(), via_alcance: true }} loading={false} creating={false} onClose={vi.fn()} onSaved={vi.fn()} onDeleted={vi.fn()} apiFetch={vi.fn()} municipios={MUNIS} showToast={vi.fn()} />);
+        fireEvent.click(screen.getByRole('button', { name: 'Ubicacion' }));
+        expect(screen.queryAllByRole('combobox').find(s => s.value === 'm-pie')).toBeUndefined();
+        expect(screen.getAllByText('Piedecuesta').length).toBeGreaterThan(0);
+        unmount();
+
+        page.props = { auth: { user: { campaign: CD, canWrite: false } }, visibleCampaigns: [CD] };
+        montar(base());
+        expect(screen.queryByRole('button', { name: 'Editar' })).not.toBeInTheDocument();
+    });
+});

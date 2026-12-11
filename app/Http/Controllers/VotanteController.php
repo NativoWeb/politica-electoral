@@ -568,6 +568,8 @@ class VotanteController extends Controller
 
         $data = $request->validate(OpcionDeCatalogo::enReglas([
             'nombre' => ['nullable', 'string', 'max:255', new NombreSinNumeros($this->scopeToTerritory($this->visibleLideres())->where('id', $id)->value('nombre'))],
+            // Ubicación: moves the ficha to another municipio (docs/alcance-politico.md, «Cambiar el municipio de una ficha»).
+            'municipio_id' => 'nullable|uuid',
             'cargo' => 'nullable|string|max:255',
             'tipo' => 'nullable|string|max:255',
             'telefono' => 'nullable|string|max:20',
@@ -616,11 +618,23 @@ class VotanteController extends Controller
             'instagram' => 'nullable|string|max:255',
         ], DB::table('lideres')->where('id', $id)->get()));
 
-        $updateVotante->handle($id, EsLider::filtrar($data));
+        $lider = $updateVotante->handle($id, EsLider::filtrar($data));
 
-        return response()->json(array_filter([
-            'success' => true, 'message' => 'Votante actualizado.', 'warning' => $updateVotante->warning,
-        ], fn ($v) => $v !== null));
+        $respuesta = ['success' => true, 'message' => 'Votante actualizado.', 'warning' => $updateVotante->warning];
+        if (array_key_exists('municipio_id', $data)) {
+            // What the screen needs to refresh the «Ubicación» accordion (also when nothing moved).
+            $respuesta['movido'] = $updateVotante->movido !== null;
+            $respuesta['ubicacion'] = [
+                'municipio_id' => $lider->geographic_unit_id, 'municipio' => $lider->municipio, 'provincia' => $lider->provincia,
+            ] + app(ComunaCatalog::class)->fichaPayload($lider->geographic_unit_id, $lider->comuna_id, $lider->comuna_source);
+        }
+        if ($updateVotante->movido) {
+            // Ids only (no personal data): where it was and where it is.
+            $request->attributes->set(AuditActivity::BEFORE_STATE, ['municipio_id' => $updateVotante->movido[0], 'comuna_id' => $updateVotante->comunaMovida[0] ?? null]);
+            $request->attributes->set(AuditActivity::AFTER_STATE, ['municipio_id' => $updateVotante->movido[1], 'comuna_id' => $updateVotante->comunaMovida[1] ?? null]);
+        }
+
+        return response()->json(array_filter($respuesta, fn ($v) => $v !== null));
     }
 
     // "Dejar el de aquí" / "Usar el de Electo" on a difference of the ficha's notice (Mapa and Votantes).

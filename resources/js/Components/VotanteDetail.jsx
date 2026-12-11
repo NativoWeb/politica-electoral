@@ -11,7 +11,7 @@ import ComunaSelector from '@/Components/ComunaSelector';
 import MigracionAviso from '@/Components/MigracionAviso';
 import AlcancePoliticoSelector from '@/Components/AlcancePoliticoSelector';
 import { ViaAlcanceNotice } from '@/Components/AlcanceBadge';
-import { alcanceDisponible, municipiosAsignables } from '@/lib/alcancePolitico';
+import { alcanceDisponible, municipiosAsignables, AVISO_CAMBIO_MUNICIPIO } from '@/lib/alcancePolitico';
 import CasillaEsLider from '@/Components/CampanasElectorales/CasillaEsLider';
 import { muestraEsLider } from '@/lib/campanas';
 import { forbiddenMessage, useCampaign } from '@/lib/campaign';
@@ -119,8 +119,8 @@ export default function VotanteDetail({
     apiFetch, municipios: pageMunicipios = [], showToast, campanasActivas = false, onAlcanceSaved,
 }) {
     // A new ficha may live in any municipio of Colombia; the page only lists Santander and the ones with fichas.
-    const municipios = useAllMunicipios(pageMunicipios, creating);
     const [editing, setEditing] = useState(creating);
+    const municipios = useAllMunicipios(pageMunicipios, creating || editing);
     const [form, setForm] = useState(() => buildInitialForm(creating ? null : data));
     const [saving, setSaving] = useState(false);
     const [confirmDelete, setConfirmDelete] = useState(false);
@@ -143,6 +143,8 @@ export default function VotanteDetail({
     // A save refused because another record holds the cédula: {message, duplicado}, shown until the user acts.
     const [clash, setClash] = useState(null);
     const [nombreError, setNombreError] = useState('');
+    const [municipioError, setMunicipioError] = useState('');
+    const prevGeoRef = useRef(null);
     const [unificarCon, setUnificarCon] = useState(null);
     // What the last PUT /votantes/{id}/alcance answered; the ficha's own copy takes over again when it reloads.
     const [alcanceGuardado, setAlcanceGuardado] = useState(null);
@@ -186,6 +188,11 @@ export default function VotanteDetail({
             setLocalInfoPolitica(data.info_politica || []);
             setLocalNexos(data.nexos || []);
             setLocalReferidos(data.referidos || []);
+            // The server moved the ficha to another municipio (or cleared its comuna): the form follows what came back.
+            if (prevGeoRef.current !== null && prevGeoRef.current !== (data.geographic_unit_id || '')) {
+                setForm(prev => ({ ...prev, municipio: data.municipio || '', municipio_id: data.geographic_unit_id || '' }));
+            }
+            prevGeoRef.current = data.geographic_unit_id || '';
         }
     }, [data, creating]);
 
@@ -210,8 +217,11 @@ export default function VotanteDetail({
         }
         setSaving(true);
         setClash(null);
+        setMunicipioError('');
         try {
             const payload = { ...form };
+            // On an existing ficha the municipio travels only when it was changed.
+            if (!creating && payload.municipio_id === (data?.geographic_unit_id || '')) delete payload.municipio_id;
             if (typeof payload.votos === 'string') {
                 payload.votos = payload.votos !== '' ? parseInt(payload.votos, 10) : null;
             }
@@ -235,6 +245,12 @@ export default function VotanteDetail({
                 : err.status === 403
                     ? forbiddenMessage(err.message, campaignName)
                     : err.message || err.data?.message || 'Error al guardar';
+            if (!creating && (err.status === 403 || err.status === 422) && form.municipio_id !== (data?.geographic_unit_id || '')) {
+                // Only what concerns the municipio goes under the select; any other failure keeps its toast.
+                if (err.errors?.municipio_id?.[0] || (err.status === 403 && /territorio/i.test(msg))) {
+                    setMunicipioError(err.errors?.municipio_id?.[0] || msg);
+                }
+            }
             if (err.status === 422 && errorDeCampo(err, 'nombre')) {
                 setNombreError(errorDeCampo(err, 'nombre'));
             }
@@ -356,6 +372,14 @@ export default function VotanteDetail({
     }
 
     const readOnly = !editing;
+    // A limited territory only offers the municipios the server lets this user assign (alcance_municipios_asignables); the current one always stays.
+    const asignablesMunicipio = municipiosAsignables(data);
+    const opcionesMunicipio = (() => {
+        const lista = asignablesMunicipio ? municipios.filter(m => asignablesMunicipio.includes(m.id) || m.id === data?.geographic_unit_id) : municipios;
+        return lista.some(m => m.id === data?.geographic_unit_id) || !data?.geographic_unit_id
+            ? lista
+            : [{ id: data.geographic_unit_id, name: data.municipio || '', provincia: null }, ...lista];
+    })();
 
     return (
         <div ref={rootRef} className="bg-white lg:rounded-xl lg:border border-[var(--color-line)] flex flex-col min-h-screen lg:min-h-0 lg:max-h-[calc(100vh-200px)]">
@@ -538,6 +562,29 @@ export default function VotanteDetail({
                                             <option key={m.id} value={m.id}>{m.name.endsWith(`(${m.provincia})`) ? m.name : `${m.name} ${m.provincia ? `(${m.provincia})` : ''}`}</option>
                                         ))}
                                     </select>
+                                </Field>
+                            </div>
+                        ) : editing && !soloLectura ? (
+                            <div className="col-span-2">
+                                <Field label="Municipio">
+                                    <select
+                                        value={form.municipio_id}
+                                        onChange={e => {
+                                            const m = municipios.find(x => x.id === e.target.value);
+                                            setMunicipioError('');
+                                            setForm(prev => ({ ...prev, municipio_id: e.target.value, municipio: m?.name || prev.municipio }));
+                                        }}
+                                        aria-describedby={municipioError ? 'votante-municipio-error' : undefined}
+                                        aria-invalid={municipioError ? true : undefined}
+                                        className={inputCls}
+                                    >
+                                        {!form.municipio_id && <option value="">Seleccionar municipio</option>}
+                                        {opcionesMunicipio.map(m => (
+                                            <option key={m.id} value={m.id}>{m.name.endsWith(`(${m.provincia})`) ? m.name : `${m.name} ${m.provincia ? `(${m.provincia})` : ''}`}</option>
+                                        ))}
+                                    </select>
+                                    {form.municipio_id !== (data?.geographic_unit_id || '') && <p role="note" className="mt-1 text-[12px] font-semibold text-amber-800">{AVISO_CAMBIO_MUNICIPIO}</p>}
+                                    {municipioError && <p id="votante-municipio-error" role="alert" className="mt-1 text-[12px] font-semibold text-red-600">{municipioError}</p>}
                                 </Field>
                             </div>
                         ) : (

@@ -270,12 +270,14 @@ describe('VotanteDetail cédula of another record on save', () => {
 
         expect(screen.getByRole('dialog', { name: 'Unificar con otra persona' })).toHaveTextContent('Unificar con Ana Díaz');
         await waitFor(() => expect(screen.getByRole('button', { name: 'Sí, unificar' })).toBeEnabled());
-        expect(globalThis.fetch.mock.calls[0][0]).toBe('/mapa-politico/persona/v1/unificar-con/vista-previa');
-        expect(JSON.parse(globalThis.fetch.mock.calls[0][1].body)).toEqual({ con: 'v2', cedula: null });
+        // The municipio list of the edit form is fetched too: look the merge calls up by URL.
+        const unificar = globalThis.fetch.mock.calls.filter(([url]) => String(url).includes('/unificar-con'));
+        expect(unificar[0][0]).toBe('/mapa-politico/persona/v1/unificar-con/vista-previa');
+        expect(JSON.parse(unificar[0][1].body)).toEqual({ con: 'v2', cedula: null });
 
         fireEvent.click(screen.getByRole('button', { name: 'Sí, unificar' }));
         await waitFor(() => expect(onSaved).toHaveBeenCalledWith('v2'));
-        expect(JSON.parse(globalThis.fetch.mock.calls[1][1].body)).toEqual({ con: 'v2', cedula: null });
+        expect(JSON.parse(globalThis.fetch.mock.calls.filter(([url]) => String(url).includes('/unificar-con'))[1][1].body)).toEqual({ con: 'v2', cedula: null });
     });
 
     it('outside the territory only says where the other record is, with no merge offer', async () => {

@@ -273,3 +273,39 @@ Electo que tomó y borra las fichas que creó **solo si siguen igual** (sin edit
 referidos, nexos, seguimientos, eventos, y sin más contactos que los que cargó). Las demás se conservan y se cuentan.
 
 Medido con 129.000 fichas sintéticas y 600 filas: ~1,8 s y ~280 MB de pico (`AlcanceImportarExcelPostgresTest`).
+
+## Cambiar el municipio de una ficha (Votantes, «Ubicación»)
+
+`PUT /votantes/{id}` acepta la clave opcional **`municipio_id`** (uuid de una unidad `municipality`). Es el mismo cambio que hace el Mapa
+Político en `updatePersona`: actualiza `geographic_unit_id`, `municipio` (nombre) y `provincia` (nombre de la provincia, o vacío).
+
+- **Quién:** `write.data` y rol de escritura, como el resto del update; la ficha debe ser del grupo propio y su municipio ACTUAL
+  estar en su territorio, y el DESTINO también (403 si no; nunca saca una ficha de su territorio ni mete una ajena). Una ficha vista
+  solo por alcance político (solo lectura) no se puede mover (403, ni siquiera cambiando otros campos). Otro grupo: 404.
+- **Errores:** `422` con `errors.municipio_id` si no es un uuid, no existe o no es un municipio (provincia, comuna…); nada cambia.
+- **Mismo municipio** (o `municipio_id` nulo): no hay movimiento, `movido: false`. Doble envío: idempotente.
+- **Comuna:** la comuna pertenece al municipio anterior; el modelo `Lider` recalcula la cascada (barrio, «COMUNA N», puesto de
+  votación) al cambiar de municipio, así que una comuna del municipio viejo no se queda (queda vacía, o la que corresponda al
+  nuevo municipio por barrio/dirección/puesto). La comuna elegida a mano se cambia con `PATCH /votantes/{id}/comuna`.
+- **Alcance político:** se borra la fila de alcance igual al NUEVO origen (si era de Electo vuelve a informativa); las demás quedan.
+- **Bandera «Sin municipio»** (`migracion_flags.sin_municipio` y «municipio» pendiente): se limpian al tener municipio.
+- **No cambia:** el puesto y el municipio de votación (donde vota), los referidos, los nexos ni la unificación. Los contadores, las
+  listas y las confirmaciones de Campañas leen `geographic_unit_id` en cada consulta (`CachedQueries` solo guarda el catálogo de municipios y los resultados electorales; la excepción es el tablero de
+  Campañas, cuyos totales por municipio tienen un caché de unos 5 minutos y pueden tardar ese tiempo en reflejar el movimiento: QA 2026-12-11, BUG-01), así que la ficha pasa de lista sola.
+  Una confirmación de Campañas queda con la ficha, que aparece en el universo del municipio nuevo.
+- **Auditoría:** la fila normal del PUT, con `before_state` y `after_state` = `{municipio_id, comuna_id}` (solo ids) cuando hubo movimiento.
+
+Respuesta (cuando se envía `municipio_id`; si no, la de siempre):
+
+```json
+{
+  "success": true, "message": "Votante actualizado.", "movido": true,
+  "ubicacion": {
+    "municipio_id": "<uuid>", "municipio": "Floridablanca", "provincia": "Soto",
+    "comuna_id": null, "comuna_source": null, "comuna_nombre": null,
+    "comunas": [{"id": "<uuid>", "nombre": "…", "tipo": "comuna"}]
+  }
+}
+```
+
+`ubicacion` trae lo que la pantalla necesita para refrescar el acordeón (`comunas` son las del municipio nuevo, para su selector).

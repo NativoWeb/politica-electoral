@@ -16,7 +16,7 @@ import ComunaSelector from '@/Components/ComunaSelector';
 import MigracionAviso from '@/Components/MigracionAviso';
 import AlcancePoliticoSelector from '@/Components/AlcancePoliticoSelector';
 import { ViaAlcanceNotice } from '@/Components/AlcanceBadge';
-import { alcanceDisponible, municipiosAsignables } from '@/lib/alcancePolitico';
+import { alcanceDisponible, municipiosAsignables, AVISO_CAMBIO_MUNICIPIO } from '@/lib/alcancePolitico';
 import CasillaEsLider from '@/Components/CampanasElectorales/CasillaEsLider';
 import { muestraEsLider } from '@/lib/campanas';
 import { forbiddenMessage, useCampaign } from '@/lib/campaign';
@@ -912,6 +912,7 @@ export default function PersonaPanel({ personId, onClose, onSaved, cargosPorTipo
                                                     </optgroup>
                                                 ))}
                                             </select>
+                                            {isLider && form.municipio_id && form.municipio_id !== data.municipio_id && <p role="note" className="mt-1 text-[13px] font-semibold text-amber-800">{AVISO_CAMBIO_MUNICIPIO}</p>}
                                         </div>
                                     </div>
                                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
