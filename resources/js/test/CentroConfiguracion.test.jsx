@@ -181,6 +181,19 @@ describe('forms take their options from the Centro', () => {
         expect(within(select).getAllByRole('option').map(o => o.textContent)).toEqual(['Móvil']);
     });
 
+    it('the new-contact row keeps the type select narrow so the number field stays visible', () => {
+        render(<VotanteContactos contactos={[]} liderId="l1" apiFetch={vi.fn()} onUpdate={vi.fn()} />);
+        fireEvent.click(screen.getByRole('button', { name: /Agregar/ }));
+
+        // w-full next to w-28 makes w-full win and pushes the number out of the row (Marly's screenshot).
+        const tipo = screen.getAllByRole('combobox')[0];
+        expect(tipo.classList.contains('w-full')).toBe(false);
+        expect(tipo.classList.contains('w-28')).toBe(true);
+        const valor = screen.getByPlaceholderText(/Valor/);
+        expect(valor.classList.contains('min-w-0')).toBe(true);
+        expect(valor.classList.contains('flex-1')).toBe(true);
+    });
+
     it('without the shared prop the original options stay', () => {
         expect(opcionesDe(undefined, 'zona').map(o => o.label)).toEqual(['Rural', 'Urbana']);
         expect(etiquetaDe(undefined, 'nivel_confianza', 'no_responde')).toBe('No responde');

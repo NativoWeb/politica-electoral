@@ -184,7 +184,7 @@ function PersonDetail({ person, onClose }) {
                     ))}
                 </div>
                 <form onSubmit={e => { e.preventDefault(); router.post(`/admin/personas/${person.id}/contacts`, { type: contactType, value: contactValue }, { preserveScroll: true }); setContactValue(''); }} className="flex gap-2">
-                    <select className={`${inputCls} w-24`} value={contactType} onChange={e => setContactType(e.target.value)}>
+                    <select className={`${inputCls.replace('w-full ', '')} w-24 shrink-0`} value={contactType} onChange={e => setContactType(e.target.value)}>
                         <option value="phone">Telefono</option>
                         <option value="email">Email</option>
                         <option value="whatsapp">WhatsApp</option>

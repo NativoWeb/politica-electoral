@@ -3,6 +3,8 @@ import CatalogoOptions from '@/Components/CatalogoOptions';
 import { etiquetaDe, useCatalogos } from '@/lib/catalogos';
 
 const inputCls = "w-full border border-[var(--color-line)] rounded-lg px-3 py-2 text-[13px] text-[var(--color-ink)] focus:outline-none focus:border-[var(--color-primary)] bg-white";
+// The type select is narrow: it must not carry the w-full of inputCls (both classes fight and w-full wins, pushing the number out of the row).
+const tipoCls = inputCls.replace('w-full ', '') + ' w-28 shrink-0';
 
 export default function VotanteContactos({ contactos = [], liderId, apiFetch, onUpdate, readOnly }) {
     const catalogos = useCatalogos();
@@ -76,10 +78,10 @@ export default function VotanteContactos({ contactos = [], liderId, apiFetch, on
                     {editingId === c.id ? (
                         <div className="flex-1 space-y-2">
                             <div className="flex gap-2">
-                                <select value={form.tipo} onChange={e => setForm({ ...form, tipo: e.target.value })} className={inputCls + ' w-28 flex-shrink-0'}>
+                                <select value={form.tipo} onChange={e => setForm({ ...form, tipo: e.target.value })} className={tipoCls}>
                                     <CatalogoOptions catalogo="tipo_contacto" actual={form.tipo} />
                                 </select>
-                                <input value={form.valor} onChange={e => setForm({ ...form, valor: e.target.value })} placeholder="Valor" className={inputCls} />
+                                <input value={form.valor} onChange={e => setForm({ ...form, valor: e.target.value })} placeholder="Valor" className={inputCls + ' min-w-0 flex-1'} />
                             </div>
                             <div className="flex items-center gap-3">
                                 <label className="flex items-center gap-1 text-[12px]">
@@ -122,10 +124,10 @@ export default function VotanteContactos({ contactos = [], liderId, apiFetch, on
             {adding && (
                 <div className="p-3 rounded-lg border border-blue-200 bg-blue-50/50 space-y-2">
                     <div className="flex gap-2">
-                        <select value={form.tipo} onChange={e => setForm({ ...form, tipo: e.target.value })} className={inputCls + ' w-28 flex-shrink-0'}>
+                        <select value={form.tipo} onChange={e => setForm({ ...form, tipo: e.target.value })} className={tipoCls}>
                             <CatalogoOptions catalogo="tipo_contacto" actual={form.tipo} />
                         </select>
-                        <input value={form.valor} onChange={e => setForm({ ...form, valor: e.target.value })} placeholder="Valor (telefono, email...)" className={inputCls} />
+                        <input value={form.valor} onChange={e => setForm({ ...form, valor: e.target.value })} placeholder="Valor (telefono, email...)" className={inputCls + ' min-w-0 flex-1'} />
                     </div>
                     <div className="flex items-center gap-3">
                         <label className="flex items-center gap-1 text-[12px]">
