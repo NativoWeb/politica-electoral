@@ -168,11 +168,15 @@ class WhatsAppBirthdayDuplicateTest extends TestCase
         return $user->fresh();
     }
 
+    private int $nextPhone = 0;
+
+    // Each ficha has its OWN phone: one phone is one message (the selection dedupes by phone), so fichas that share a number would
+    // count as a single recipient and these tests are about distinct recipients.
     private function lider(string $campaignId, string $nombre): void
     {
         DB::table('lideres')->insert([
             'id' => (string) Str::uuid(), 'campaign_id' => $campaignId, 'nombre' => $nombre,
-            'telefono' => '3001112233', 'is_active' => true,
+            'telefono' => '30011122'.str_pad((string) (++$this->nextPhone), 2, '0', STR_PAD_LEFT), 'is_active' => true,
         ]);
     }
 

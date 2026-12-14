@@ -24,6 +24,7 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
 use Inertia\Inertia;
 
 class WhatsAppController extends Controller
@@ -401,6 +402,7 @@ class WhatsAppController extends Controller
                 $selectAllMatching ? 'nullable' : 'required',
                 'array',
                 $selectAllMatching ? 'min:0' : 'min:1',
+                'max:50000',
             ],
             'contact_ids.*' => ['uuid'],
             'select_all_matching' => ['nullable', 'boolean'],
@@ -425,6 +427,7 @@ class WhatsAppController extends Controller
             'excluded_contact_ids' => [
                 'nullable',
                 'array',
+                'max:50000',
             ],
             'excluded_contact_ids.*' => ['uuid'],
         ]);
@@ -575,10 +578,7 @@ class WhatsAppController extends Controller
                         $cq->select(DB::raw(1))
                             ->from('lider_contactos as cp')
                             ->whereColumn('cp.lider_id', 'l.id')
-                            ->where(function ($active) {
-                                $active->where('cp.estado', true)
-                                    ->orWhereNull('cp.estado');
-                            })
+                            ->where(fn ($active) => $this->contactoActivo($active, 'cp.estado'))
                             ->whereNotNull('cp.valor')
                             ->where('cp.valor', '!=', '');
                     });
@@ -588,6 +588,19 @@ class WhatsAppController extends Controller
                 $query->whereIn('l.id', $validated['contact_ids'] ?? []);
             } else {
                 $this->applyContactFilters($query, $template, $validated);
+
+                // Counted BEFORE reading: «select all» over a whole city must not load tens of thousands of fichas. It counts
+                // phones (a number shared by two fichas is one recipient, as the dedupe below keeps one), and the ones
+                // unchecked by hand do not count. The unchecked fichas still go through the dedupe below (so the winner of a
+                // duplicate is the same one the screen showed) and are dropped after it: unchecking the winner of a
+                // duplicate therefore leaves that phone out altogether, the other ficha does not take its place.
+                $phones = $this->distinctLeaderPhones($query, $validated['excluded_contact_ids'] ?? []);
+                if ($phones > self::maxRecipients()) {
+                    return response()->json([
+                        'message' => 'Son '.number_format($phones, 0, ',', '.').' destinatarios y el máximo por envío es '
+                            .number_format(self::maxRecipients(), 0, ',', '.').'. Usa los filtros para dividir el envío.',
+                    ], 422);
+                }
             }
 
             $lideres = $this->contactRows($query->orderBy('l.id')->get());
@@ -1045,20 +1058,14 @@ class WhatsAppController extends Controller
                     $a->whereNotNull('telefono')
                         ->where('telefono', '!=', '');
                 })->orWhereHas('contactos', function ($cq) {
-                    $cq->where(function ($active) {
-                        $active->where('estado', true)
-                            ->orWhereNull('estado');
-                    })
+                    $cq->where(fn ($active) => $this->contactoActivo($active, 'estado'))
                     ->whereNotNull('valor')
                     ->where('valor', '!=', '');
                 });
             })
             ->with([
                 'contactos' => function ($q) {
-                    $q->where(function ($cq) {
-                        $cq->where('estado', true)
-                            ->orWhereNull('estado');
-                    })->orderByDesc('principal');
+                    $q->where(fn ($cq) => $this->contactoActivo($cq, 'estado'))->orderByDesc('principal');
                 },
             ])
             ->get()
@@ -1803,10 +1810,7 @@ class WhatsAppController extends Controller
         $firstContact = DB::table('lider_contactos as c')
             ->select('c.valor')
             ->whereColumn('c.lider_id', 'l.id')
-            ->where(function ($cq) {
-                $cq->where('c.estado', true)
-                    ->orWhereNull('c.estado');
-            })
+            ->where(fn ($cq) => $this->contactoActivo($cq, 'c.estado'))
             ->orderByDesc('c.principal')
             ->orderBy('c.id')
             ->limit(1);
@@ -1869,16 +1873,39 @@ class WhatsAppController extends Controller
         return "CASE WHEN l.telefono IS NULL OR l.telefono = '' OR l.telefono = '0' THEN ("
             ."SELECT c.valor FROM lider_contactos AS c "
             ."WHERE c.lider_id = l.id "
-            ."AND (c.estado = true OR c.estado IS NULL) "
+            ."AND (c.estado IS NULL OR c.estado <> 'inactivo') "
             ."ORDER BY c.principal DESC, c.id ASC LIMIT 1) ELSE l.telefono END";
     }
 
+    // How many different phones the lideres query would send to (a ficha's own number, or its first active contact), without
+    // reading the fichas: COUNT(DISTINCT phone) over the same filters. $excludedIds do not count.
+    private function distinctLeaderPhones(QueryBuilder $query, array $excludedIds): int
+    {
+        $phone = $this->leaderPhoneExpression();
+        $counted = (clone $query)
+            ->cloneWithout(['columns', 'orders', 'limit', 'offset'])
+            ->cloneWithoutBindings(['select'])
+            ->when($excludedIds !== [], fn ($q) => $q->whereNotIn('l.id', $excludedIds))
+            ->selectRaw("{$phone} AS phone")
+            ->whereRaw("{$phone} IS NOT NULL")
+            ->whereRaw("{$phone} <> ''");
+
+        return (int) DB::query()->fromSub($counted, 'phones')->selectRaw('COUNT(DISTINCT phone) AS aggregate')->value('aggregate');
+    }
+
+    // A contact of a ficha is usable unless it is marked inactive: lider_contactos.estado is text («activo» / «inactivo»), never
+    // a boolean (comparing it with true is an error in PostgreSQL). Empty counts as active, as AddContacto's default does.
+    private function contactoActivo($query, string $column): void
+    {
+        $query->whereNull($column)->orWhere($column, '<>', 'inactivo');
+    }
+
+    // Spanish natural order of names: without accents or case («Álvaro» sits with the A's, «ana» with «Ana»). The SQL and the PHP
+    // sort use the same key (unaccent+lower / ascii+lower, then by bytes) so a page and a dedupe never disagree.
     private function compareContactOrder(array $a, array $b): int
     {
-        $nameComparison = strcmp(
-            (string) ($a['name'] ?? ''),
-            (string) ($b['name'] ?? '')
-        );
+        $key = fn (array $c) => Str::lower(Str::ascii((string) ($c['name'] ?? '')));
+        $nameComparison = strcmp($key($a), $key($b));
 
         return $nameComparison !== 0
             ? $nameComparison
@@ -1891,8 +1918,8 @@ class WhatsAppController extends Controller
     private function contactNameOrderExpression(string $column): string
     {
         return DB::connection()->getDriverName() === 'pgsql'
-            ? "{$column} COLLATE \"C\""
-            : $column;
+            ? "unaccent(lower({$column})) COLLATE \"C\""
+            : "lower({$column})";
     }
 
     // The template's filters (filter_provincia...: the value contains the text, ignoring case) and its birthday,

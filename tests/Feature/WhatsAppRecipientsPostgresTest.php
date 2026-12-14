@@ -117,6 +117,87 @@ class WhatsAppRecipientsPostgresTest extends TestCase
         $this->assertSame(0, DB::table('whatsapp_sends')->where('template_id', $this->templateId)->count());
     }
 
+    // Before: the screen answered 500 («operator does not exist: character varying = boolean») whenever a lider could use a contact.
+    public function test_the_phone_of_a_ficha_without_one_is_its_first_active_contact_never_an_inactive_one(): void
+    {
+        $sinTelefono = (string) Str::uuid();
+        DB::table('lideres')->insert([
+            'id' => $sinTelefono, 'campaign_id' => Campaign::DEFAULT_ID, 'geographic_unit_id' => $this->mun, 'nombre' => 'Zzwa Contactos',
+            'municipio' => self::MUNICIPIO, 'tipo' => 'votante', 'telefono' => null, 'is_active' => true, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        foreach ([['3100000001', 'inactivo', true], ['3100000002', 'activo', true], ['3100000003', 'activo', false]] as $i => [$valor, $estado, $principal]) {
+            DB::table('lider_contactos')->insert(['id' => (string) Str::uuid(), 'lider_id' => $sinTelefono, 'tipo' => 'celular', 'valor' => $valor,
+                'principal' => $principal, 'estado' => $estado, 'created_at' => now(), 'updated_at' => now()]);
+        }
+        $soloInactivo = (string) Str::uuid();
+        DB::table('lideres')->insert([
+            'id' => $soloInactivo, 'campaign_id' => Campaign::DEFAULT_ID, 'geographic_unit_id' => $this->mun, 'nombre' => 'Zzwa Solo Inactivo',
+            'municipio' => self::MUNICIPIO, 'tipo' => 'votante', 'telefono' => null, 'is_active' => true, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        DB::table('lider_contactos')->insert(['id' => (string) Str::uuid(), 'lider_id' => $soloInactivo, 'tipo' => 'celular', 'valor' => '3100000009',
+            'principal' => true, 'estado' => 'inactivo', 'created_at' => now(), 'updated_at' => now()]);
+
+        $pantalla = $this->screen(['source' => 'lideres']);
+        $this->assertSame(121, $pantalla['selectable_total'], 'the one with only an inactive contact has no phone');
+        $this->assertSame('3100000002', collect($this->screen(['source' => 'lideres', 'search' => 'Zzwa Contactos'])['contacts']['data'])->firstWhere('id', $sinTelefono)['phone']);
+        $this->assertNull(collect($this->screen(['source' => 'lideres', 'search' => 'Zzwa Solo'])['contacts']['data'])->firstWhere('id', $soloInactivo)['phone'] ?? null);
+
+        config(['services.n8n.whatsapp_webhook' => 'https://n8n.test/webhook']);
+        Http::fake(['*' => Http::response(['ok' => true])]);
+        $this->prepare()->assertOk()->assertJsonPath('recipients_count', 121);
+        $sendId = DB::table('whatsapp_sends')->where('template_id', $this->templateId)->value('id');
+        $this->assertContains('3100000002', DB::table('whatsapp_send_recipients')->where('whatsapp_send_id', $sendId)->pluck('phone')->all());
+        $this->assertNotContains('3100000001', DB::table('whatsapp_send_recipients')->where('whatsapp_send_id', $sendId)->pluck('phone')->all());
+    }
+
+    // Before: «select all» loaded every ficha and only then counted rows (not phones) against the cap.
+    public function test_select_all_counts_phones_before_reading_any_ficha(): void
+    {
+        config(['services.n8n.whatsapp_max_recipients' => 50, 'services.n8n.whatsapp_webhook' => 'https://n8n.test/webhook']);
+        Http::fake();
+        $consultas = [];
+        DB::listen(function ($q) use (&$consultas) {
+            $consultas[] = $q->sql;
+        });
+
+        $this->prepare()->assertStatus(422)->assertJsonPath('message', 'Son 120 destinatarios y el máximo por envío es 50. Usa los filtros para dividir el envío.');
+
+        $this->assertNotEmpty(array_filter($consultas, fn ($sql) => stripos($sql, 'count(distinct') !== false), 'it counted distinct phones');
+        $this->assertEmpty(array_filter($consultas, fn ($sql) => str_contains($sql, 'order by "l"."id"')), 'and no ficha was read');
+        Http::assertNothingSent();
+    }
+
+    public function test_a_phone_shared_by_several_fichas_counts_once_and_is_sent_once(): void
+    {
+        config(['services.n8n.whatsapp_max_recipients' => 120, 'services.n8n.whatsapp_webhook' => 'https://n8n.test/webhook']);
+        Http::fake(['*' => Http::response(['ok' => true])]);
+        for ($i = 0; $i < 5; $i++) {
+            DB::table('lideres')->insert([
+                'id' => (string) Str::uuid(), 'campaign_id' => Campaign::DEFAULT_ID, 'geographic_unit_id' => $this->mun, 'nombre' => "Zzwa Repetida {$i}",
+                'municipio' => self::MUNICIPIO, 'tipo' => 'votante', 'telefono' => '3009000000', 'is_active' => true, 'created_at' => now(), 'updated_at' => now(),
+            ]);
+        }
+
+        // 125 fichas but 120 phones: under the cap of 120, and 120 messages.
+        $this->prepare()->assertOk()->assertJsonPath('recipients_count', 120);
+        Http::assertSent(fn ($request) => count($request['recipients']) === 120 && count(array_unique(array_column($request['recipients'], 'phone'))) === 120);
+    }
+
+    // Before: ordered by bytes («COLLATE C»): lower case and accents went to the end.
+    public function test_names_sort_without_accents_or_case(): void
+    {
+        foreach (['Zzwo Beto', 'zzwo alicia', 'Zzwo Álvaro', 'ZZWO ana', 'Zzwo Ángela'] as $i => $nombre) {
+            DB::table('lideres')->insert([
+                'id' => (string) Str::uuid(), 'campaign_id' => Campaign::DEFAULT_ID, 'geographic_unit_id' => $this->mun, 'nombre' => $nombre,
+                'municipio' => self::MUNICIPIO, 'tipo' => 'votante', 'telefono' => '30080000'.$i.'0', 'is_active' => true, 'created_at' => now(), 'updated_at' => now(),
+            ]);
+        }
+
+        $nombres = collect($this->screen(['source' => 'lideres', 'search' => 'Zzwo'])['contacts']['data'])->pluck('name')->all();
+
+        $this->assertSame(['zzwo alicia', 'Zzwo Álvaro', 'ZZWO ana', 'Zzwo Ángela', 'Zzwo Beto'], $nombres);
+    }
+
     public function test_the_ones_unchecked_by_hand_do_not_count_against_the_cap(): void
     {
         config(['services.n8n.whatsapp_max_recipients' => 119, 'services.n8n.whatsapp_webhook' => 'https://n8n.test/webhook']);
@@ -182,17 +263,18 @@ class WhatsAppRecipientsPostgresTest extends TestCase
         DB::table('lider_contactos')->insert([
             [
                 'id' => $lowerContactId, 'lider_id' => $leaderId, 'tipo' => 'celular',
-                'valor' => '3111111111', 'principal' => true, 'estado' => null,
+                'valor' => '3111111111', 'principal' => true, 'estado' => 'activo',
                 'created_at' => now(), 'updated_at' => now(),
             ],
             [
                 'id' => $higherContactId, 'lider_id' => $leaderId, 'tipo' => 'celular',
-                'valor' => '3222222222', 'principal' => true, 'estado' => null,
+                'valor' => '3222222222', 'principal' => true, 'estado' => 'activo',
                 'created_at' => now(), 'updated_at' => now(),
             ],
         ]);
 
-        $screen = $this->screen(['source' => 'lideres']);
+        // The template has no filters here: «search» keeps the screen on this test's invented fichas (the database may have others).
+        $screen = $this->screen(['source' => 'lideres', 'search' => 'Zzwa']);
         $leader = collect($screen['contacts']['data'])->firstWhere('id', $leaderId);
 
         $this->assertSame('3111111111', $leader['phone']);
@@ -226,11 +308,11 @@ class WhatsAppRecipientsPostgresTest extends TestCase
             'created_at' => now(), 'updated_at' => now(),
         ]);
 
-        $first = $this->screen(['source' => 'todos']);
+        $first = $this->screen(['source' => 'todos', 'search' => 'Zzwa']);
         $this->assertSame(121, $first['selectable_total']);
         $this->assertSame([], $first['duplicate_contact_ids']);
 
-        $last = $this->screen(['source' => 'todos', 'page' => 13]);
+        $last = $this->screen(['source' => 'todos', 'search' => 'Zzwa', 'page' => 13]);
         $this->assertContains($leaderId, $last['duplicate_contact_ids']);
         $this->assertNotContains($personId, $last['duplicate_contact_ids']);
 
@@ -256,12 +338,12 @@ class WhatsAppRecipientsPostgresTest extends TestCase
 
         $this->actingAs($this->user)->postJson('/admin/whatsapp/prepare', [
             'template_id' => $this->templateId, 'source' => 'todos',
-            'select_all_matching' => true,
+            'select_all_matching' => true, 'search' => 'Zzwa',
         ])->assertOk()->assertJsonPath('recipients_count', 121);
 
         $this->actingAs($this->user)->postJson('/admin/whatsapp/prepare', [
             'template_id' => $this->templateId, 'source' => 'todos',
-            'select_all_matching' => true, 'excluded_contact_ids' => [$personId],
+            'select_all_matching' => true, 'search' => 'Zzwa', 'excluded_contact_ids' => [$personId],
         ])->assertOk()->assertJsonPath('recipients_count', 120);
     }
 
