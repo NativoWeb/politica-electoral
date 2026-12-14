@@ -8,6 +8,7 @@ import GrupoPoliticoSelector from '@/Components/GrupoPoliticoSelector';
 import { logout } from '@/lib/logout';
 import { canExportFrom } from '@/lib/exportPermission';
 import { descargarExportacion } from '@/lib/exportDownload';
+import { URL_VISTA_2027, esVista2027 } from '@/lib/vista2027';
 
 const TYPE_LABELS = { persona: 'Persona', municipio: 'Municipio', partido: 'Partido' };
 const TYPE_COLORS = {
@@ -238,10 +239,20 @@ function TextoTab({ texto }) {
     return <>{texto.slice(0, corte)}<wbr />{texto.slice(corte)}</>;
 }
 
+// Which menu entry is current. «2027» is the Mapa Político filtered to the 2027 candidates: the two never light up together.
+// With the menu collapsed «2027» is hidden, so Mapa Político stays lit in that view: one entry is always the current one.
+function itemActivo(item, url, plegado = false) {
+    if (item.name === 'MAPA_2027') return esVista2027(url);
+    if (item.name === 'MAPA') return url.startsWith(item.href) && (plegado || !esVista2027(url));
+    return url === item.href || (item.href !== '/' && url.startsWith(item.href));
+}
+
 const SIDEBAR_ITEMS = [
     // electoral: only electoral results, hidden for a grupo político without them (auth.seesElectoralResults).
     { name: 'GOBERNADOR', href: '/gobernador', label: 'Gobernador', permission: 'view.gobernador', electoral: true },
     { name: 'MAPA', href: '/mapa-politico', label: 'Mapa Politico', tabLabel: 'Mapa', permission: 'view.mapa' },
+    // Child of Mapa Político (same page filtered to the 2027 candidates): desktop menu only, never a tab of the phone bar.
+    { name: 'MAPA_2027', href: URL_VISTA_2027, label: '2027', permission: 'view.mapa', desktopOnly: true, child: true },
     { name: 'VOTANTES', href: '/votantes', label: 'Votantes', permission: 'view.votantes' },
     { name: 'EVENTOS', href: '/eventos', label: 'Eventos', permission: ['view.eventos', 'manage.eventos', 'register.asistentes'] },
     // tabLabel: the shorter label of the mobile tab bar (up to 7 tabs at 360px).
@@ -695,7 +706,8 @@ export default function AppLayout({ children, title, breadcrumb }) {
                     </div>
                     <nav className="flex flex-col py-3 gap-0.5 px-2">
                         {visibleItems.map((item) => {
-                            const isActive = url === item.href || (item.href !== '/' && url.startsWith(item.href));
+                            const isActive = itemActivo(item, url, sidebarCollapsed);
+                            if (item.child && sidebarCollapsed) return null;
                             return (
                                 <Link
                                     key={item.name}
@@ -703,8 +715,9 @@ export default function AppLayout({ children, title, breadcrumb }) {
                                     prefetch="hover"
                                     title={sidebarCollapsed ? item.label : undefined}
                                     aria-label={sidebarCollapsed ? item.label : undefined}
+                                    aria-current={isActive ? 'page' : undefined}
                                     className={`
-                                        relative flex items-center gap-3 px-3 py-2.5 rounded-lg transition-all text-[13px] font-semibold tracking-wide ${sidebarCollapsed ? 'justify-center' : ''}
+                                        relative flex items-center gap-3 py-2.5 rounded-lg transition-all font-semibold tracking-wide focus:outline-none focus-visible:ring-2 focus-visible:ring-white/60 ${item.child ? 'min-h-[44px] pl-10 pr-3 text-[12px]' : `px-3 text-[13px] ${sidebarCollapsed ? 'justify-center' : ''}`}
                                         ${isActive
                                             ? 'bg-white/15 text-white shadow-sm'
                                             : 'text-white/50 hover:text-white/90 hover:bg-white/8'
@@ -714,7 +727,9 @@ export default function AppLayout({ children, title, breadcrumb }) {
                                     {isActive && (
                                         <div className="absolute left-0 top-1/2 -translate-y-1/2 w-[3px] h-5 bg-[var(--color-accent)] rounded-r-full" />
                                     )}
-                                    <span className="flex-shrink-0">{ICONS[item.icon ?? item.name] || ICONS_EXTRA[item.icon ?? item.name]}</span>
+                                    {item.child
+                                        ? <span aria-hidden="true" className="absolute left-6 top-1/2 -translate-y-1/2 w-1.5 h-1.5 rounded-full bg-current opacity-60" />
+                                        : <span className="flex-shrink-0">{ICONS[item.icon ?? item.name] || ICONS_EXTRA[item.icon ?? item.name]}</span>}
                                     {!sidebarCollapsed && <span>{item.label}</span>}
                                 </Link>
                             );
@@ -732,6 +747,7 @@ export default function AppLayout({ children, title, breadcrumb }) {
             <nav data-barra-inferior className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#002244] safe-bottom shadow-[0_-4px_20px_rgba(0,0,0,0.3)]">
                 <div className="flex items-stretch h-[72px]">
                     {tabItems.map((item) => {
+                        // No «2027» tab on a phone: the Mapa tab stays lit in that view too.
                         const isActive = url === item.href || (item.href !== '/' && url.startsWith(item.href));
                         return (
                             <Link

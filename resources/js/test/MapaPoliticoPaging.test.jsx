@@ -37,6 +37,23 @@ function renderPage(props = {}) {
     );
 }
 
+describe('Mapa Político: encabezado de la vista 2027', () => {
+    afterEach(cleanup);
+
+    it('con los cargos 2027 el título dice «· 2027»', () => {
+        renderPage({ filters: { cargo: 'Candidato Alcaldía 2027,Candidato Concejo 2027' } });
+        expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('MAPA POLITICO · 2027');
+    });
+
+    it('con otro cargo, o sin cargo, el título no cambia', () => {
+        renderPage({ filters: { cargo: 'Líder' } });
+        expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('MAPA POLITICO');
+        cleanup();
+        renderPage({ filters: {} });
+        expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('MAPA POLITICO');
+    });
+});
+
 describe('Mapa Político: secciones por páginas', () => {
     const originalFetch = globalThis.fetch;
 

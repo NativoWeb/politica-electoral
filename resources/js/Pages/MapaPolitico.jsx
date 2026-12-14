@@ -16,6 +16,7 @@ import CampaignChip from '@/Components/CampaignChip';
 import AlcanceBadge from '@/Components/AlcanceBadge';
 import { MODOS_ALCANCE, conteoPorOrigen, esModoAlcance, etiquetaModoAlcance, textoPorAlcance } from '@/lib/alcancePolitico';
 import { useCampaign, useCreateBlocked } from '@/lib/campaign';
+import { esVista2027, RUTA_MAPA } from '@/lib/vista2027';
 
 const TIPO_ICONS = {
     'Alcaldía': (
@@ -561,6 +562,7 @@ export default function MapaPolitico({ data: serverData = [], municipios = [], p
 
     // Determine if we should show collapsible sections or flat table
     const porAlcanceVisibles = data.filter(r => r.por_alcance).length;
+    const vista2027 = !!filters.cargo && esVista2027(`${RUTA_MAPA}?cargo=${encodeURIComponent(filters.cargo)}`);
     const tipoFilter = filters.tipo ?? 'todos';
     const tipoIsAll = coversAllTipos(tipoFilter, tipoOptions);
     const hasSpecificFilters = filters.search || filters.cargo || filters.barrio || filters.destacado || filters.profesion;
@@ -641,7 +643,7 @@ export default function MapaPolitico({ data: serverData = [], municipios = [], p
             <div className="sticky top-0 z-20 bg-white shadow-sm">
             <div className="bg-[var(--color-primary)] text-white px-4 lg:px-6 py-2 lg:py-4 flex items-center justify-between gap-3">
                 <div className="min-w-0">
-                    <h1 className="text-[16px] lg:text-[22px] font-extrabold">MAPA POLITICO</h1>
+                    <h1 className="text-[16px] lg:text-[22px] font-extrabold">MAPA POLITICO{vista2027 && ' · 2027'}</h1>
                     <p className="hidden lg:block text-[11px] text-white/40 mt-0.5 truncate">Directorio unificado · Alcaldías, Concejos, Líderes, Nuevos Líderes, Senado, Cámara y Asamblea</p>
                 </div>
                 {canWrite && !createBlocked && <button onClick={() => setShowCrearLider(true)} aria-label="Crear Líder" className="px-3 lg:px-5 py-1.5 lg:py-3 bg-white/15 hover:bg-white/25 text-white text-[13px] lg:text-[15px] font-bold rounded-lg transition-colors border border-white/20 flex items-center gap-2 flex-shrink-0">
