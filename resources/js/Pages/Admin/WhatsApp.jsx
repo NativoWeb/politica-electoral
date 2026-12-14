@@ -1247,30 +1247,6 @@ export default function WhatsApp({
         }
     };
 
-    const hasUsableWhatsAppPhone = (phone) => {
-        let digits = String(phone ?? '').replace(/\D/g, '');
-
-        if (digits.startsWith('0057')) {
-            digits = digits.slice(4);
-        } else if (digits.startsWith('57') && digits.length === 12) {
-            digits = digits.slice(2);
-        }
-
-        return digits.length === 10;
-    };
-
-    const hasValidImageUrl = (imageUrl) => {
-        if (typeof imageUrl !== 'string' || !imageUrl) return false;
-
-        try {
-            const url = new URL(imageUrl);
-
-            return ['https:', 'http:'].includes(url.protocol);
-        } catch {
-            return false;
-        }
-    };
-
     const openRecipientWhatsApp = (recipient) => {
         const rawPhone = String(recipient.phone ?? '').replace(/\D/g, '');
 
@@ -2224,7 +2200,7 @@ export default function WhatsApp({
                                                                 <td className="px-4 py-3">
                                                                     {normalizeStatus(recipient.status) === 'error' && (
                                                                         <div className="flex flex-nowrap items-center gap-1">
-                                                                            {hasUsableWhatsAppPhone(recipient.phone) && recipient.message_text && (
+                                                                            {recipient.phone && recipient.message_text && (
                                                                                 <button
                                                                                     type="button"
                                                                                     onClick={() => openRecipientWhatsApp(recipient)}
@@ -2239,7 +2215,7 @@ export default function WhatsApp({
                                                                                 </button>
                                                                             )}
 
-                                                                            {hasValidImageUrl(recipient.image_url) && (
+                                                                            {recipient.image_url && (
                                                                                 <button
                                                                                     type="button"
                                                                                     onClick={() => openRecipientImage(recipient.image_url)}
@@ -2492,7 +2468,7 @@ export default function WhatsApp({
                                                                 <td className="px-4 py-3">
                                                                     {normalizeStatus(recipient.status) === 'error' && (
                                                                         <div className="flex flex-nowrap items-center gap-1">
-                                                                            {hasUsableWhatsAppPhone(recipient.phone) && recipient.message_text && (
+                                                                            {recipient.phone && recipient.message_text && (
                                                                                 <button
                                                                                     type="button"
                                                                                     onClick={() => openRecipientWhatsApp(recipient)}
@@ -2507,7 +2483,7 @@ export default function WhatsApp({
                                                                                 </button>
                                                                             )}
 
-                                                                            {hasValidImageUrl(recipient.image_url) && (
+                                                                            {recipient.image_url && (
                                                                                 <button
                                                                                     type="button"
                                                                                     onClick={() => openRecipientImage(recipient.image_url)}
