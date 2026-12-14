@@ -214,9 +214,7 @@ class WhatsAppController extends Controller
         $perPage = 10;
         $currentPage = LengthAwarePaginator::resolveCurrentPage();
         $lideresTotal = $lideres ? (clone $lideres)->count() : 0;
-        $lideresByName = fn () => (clone $lideres)
-            ->orderByRaw($this->contactNameOrderExpression('l.nombre'))
-            ->orderBy('l.id');
+        $lideresByName = fn () => (clone $lideres)->orderBy('l.nombre')->orderBy('l.id');
 
         if ($persons->isEmpty()) {
             $currentItems = $lideres
@@ -228,7 +226,7 @@ class WhatsAppController extends Controller
                 : collect();
             $currentItems = $persons
                 ->concat($firstLideres)
-                ->sort(fn ($a, $b) => $this->compareContactOrder($a, $b))
+                ->sortBy(fn ($contact) => mb_strtolower($contact['name'] ?? ''))
                 ->values()
                 ->slice(($currentPage - 1) * $perPage, $perPage)
                 ->values();
@@ -244,90 +242,6 @@ class WhatsAppController extends Controller
                 'query' => $request->query(),
             ]
         );
-
-        $leaderPhoneExpression = $this->leaderPhoneExpression();
-        $personRows = null;
-        $personPhones = collect();
-
-        foreach ($persons as $person) {
-            $phone = $person['phone'];
-
-            if ($phone === null || $phone === '') {
-                continue;
-            }
-
-            $personPhones->push($phone);
-            $personRow = DB::query()
-                ->selectRaw(
-                    'CAST(? AS uuid) AS id, CAST(? AS text) AS name, CAST(? AS text) AS phone',
-                    [$person['id'], $person['name'], $phone]
-                );
-            $personRows = $personRows
-                ? $personRows->unionAll($personRow)
-                : $personRow;
-        }
-
-        $personPhones = $personPhones->uniqueStrict()->values();
-        $leaderRows = $lideres
-            ? (clone $lideres)
-                ->cloneWithout(['columns', 'orders', 'limit', 'offset'])
-                ->cloneWithoutBindings(['select'])
-                ->selectRaw('l.id')
-                ->selectRaw('l.nombre AS name')
-                ->selectRaw("{$leaderPhoneExpression} AS phone")
-                ->whereRaw("{$leaderPhoneExpression} IS NOT NULL")
-                ->whereRaw("{$leaderPhoneExpression} <> ''")
-            : null;
-        $allContactRows = $leaderRows;
-
-        if ($personRows) {
-            $allContactRows = $allContactRows
-                ? $allContactRows->unionAll($personRows)
-                : $personRows;
-        }
-
-        $selectableTotal = $allContactRows
-            ? (int) DB::query()
-                ->fromSub($allContactRows, 'all_contacts')
-                ->selectRaw('COUNT(DISTINCT phone) AS aggregate')
-                ->value('aggregate')
-            : 0;
-
-        $currentLeaderRows = collect($currentItems)
-            ->filter(fn ($contact) => $contact['source'] === 'lider');
-        $leaderPhoneValues = $currentLeaderRows
-            ->pluck('phone')
-            ->merge($personPhones)
-            ->filter(fn ($phone) => $phone !== null && $phone !== '')
-            ->uniqueStrict()
-            ->values();
-        $currentContactIds = collect($currentItems)
-            ->map(fn ($contact) => (string) $contact['id'])
-            ->values();
-        $duplicateContactIds = [];
-
-        if ($allContactRows && $leaderPhoneValues->isNotEmpty()) {
-            $rankedLeaderRows = DB::query()
-                ->fromSub($allContactRows, 'all_contacts')
-                ->select(['id', 'name', 'phone'])
-                ->selectRaw(
-                    'ROW_NUMBER() OVER (PARTITION BY phone ORDER BY '
-                    .$this->contactNameOrderExpression('name')
-                    .', id) AS phone_rank'
-                )
-                ->whereIn('phone', $leaderPhoneValues->all());
-
-            foreach (DB::query()
-                ->fromSub($rankedLeaderRows, 'ranked_contacts')
-                ->where('phone_rank', '>', 1)
-                ->whereIn('id', $currentContactIds->all())
-                ->get() as $rankedLeader
-            ) {
-                $duplicateContactIds[] = (string) $rankedLeader->id;
-            }
-        }
-
-        $duplicateContactIds = array_values(array_unique($duplicateContactIds));
 
         $templates = $this->ownTemplates()
             ->where('is_active', true)
@@ -349,8 +263,6 @@ class WhatsAppController extends Controller
         return Inertia::render('Admin/WhatsApp', [
             'can_view_analytics' => app(CurrentCampaign::class)->seesWhatsAppAnalytics(),
             'contacts' => $paginatedContacts,
-            'selectable_total' => $selectableTotal,
-            'duplicate_contact_ids' => $duplicateContactIds,
             'templates' => $templates,
             'filter_options' => $filterOptions,
             'filters' => [
@@ -588,6 +500,19 @@ class WhatsAppController extends Controller
                 $query->whereIn('l.id', $validated['contact_ids'] ?? []);
             } else {
                 $this->applyContactFilters($query, $template, $validated);
+                // The ones unchecked by hand do not count against the cap.
+                if (!empty($validated['excluded_contact_ids'])) {
+                    $query->whereNotIn('l.id', $validated['excluded_contact_ids']);
+                }
+            }
+
+            // Counted before reading: "select all" over a whole city must not load tens of thousands of fichas.
+            $matching = (clone $query)->count();
+            if ($matching > self::maxRecipients()) {
+                return response()->json([
+                    'message' => 'Son '.number_format($matching, 0, ',', '.').' destinatarios y el máximo por envío es '
+                        .number_format(self::maxRecipients(), 0, ',', '.').'. Usa los filtros para dividir el envío.',
+                ], 422);
             }
 
             $lideres = $this->contactRows($query->orderBy('l.id')->get());
@@ -630,31 +555,15 @@ class WhatsAppController extends Controller
                     });
                 }
             }
-
         }
 
-        $dedupeRecipientIds = $recipients
-            ->sort(fn ($a, $b) => $this->compareContactOrder($a, $b))
-            ->unique(fn ($recipient) => $recipient['phone'], true)
-            ->pluck('id')
-            ->map(fn ($id) => (string) $id)
-            ->flip();
-
-        $recipients = $recipients
-            ->filter(fn ($recipient) => $dedupeRecipientIds->has(
-                (string) $recipient['id']
-            ))
-            ->values();
 
         if (!$selectAllMatching) {
             $selectedIds = collect($validated['contact_ids'] ?? [])
-                ->map(fn ($id) => (string) $id)
-                ->flip();
+                ->map(fn ($id) => (string) $id);
 
             $recipients = $recipients
-                ->filter(fn ($recipient) => $selectedIds->has(
-                    (string) $recipient['id']
-                ))
+                ->filter(fn ($recipient) => $selectedIds->contains((string) $recipient['id']))
                 ->values();
         } else {
             $excludedIds = collect($validated['excluded_contact_ids'] ?? [])
@@ -1808,7 +1717,6 @@ class WhatsAppController extends Controller
                     ->orWhereNull('c.estado');
             })
             ->orderByDesc('c.principal')
-            ->orderBy('c.id')
             ->limit(1);
 
         // Inactive fichas (minors, deceased, without municipio) never receive messages.
@@ -1862,37 +1770,6 @@ class WhatsAppController extends Controller
         }
 
         return $query;
-    }
-
-    private function leaderPhoneExpression(): string
-    {
-        return "CASE WHEN l.telefono IS NULL OR l.telefono = '' OR l.telefono = '0' THEN ("
-            ."SELECT c.valor FROM lider_contactos AS c "
-            ."WHERE c.lider_id = l.id "
-            ."AND (c.estado = true OR c.estado IS NULL) "
-            ."ORDER BY c.principal DESC, c.id ASC LIMIT 1) ELSE l.telefono END";
-    }
-
-    private function compareContactOrder(array $a, array $b): int
-    {
-        $nameComparison = strcmp(
-            (string) ($a['name'] ?? ''),
-            (string) ($b['name'] ?? '')
-        );
-
-        return $nameComparison !== 0
-            ? $nameComparison
-            : strcmp(
-                (string) ($a['id'] ?? ''),
-                (string) ($b['id'] ?? '')
-            );
-    }
-
-    private function contactNameOrderExpression(string $column): string
-    {
-        return DB::connection()->getDriverName() === 'pgsql'
-            ? "{$column} COLLATE \"C\""
-            : $column;
     }
 
     // The template's filters (filter_provincia...: the value contains the text, ignoring case) and its birthday,
