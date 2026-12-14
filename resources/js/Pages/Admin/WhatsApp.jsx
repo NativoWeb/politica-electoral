@@ -246,6 +246,8 @@ export default function WhatsApp({
     filters = {},
     filter_options: serverFilterOptions = {},
     can_view_analytics: canViewAnalytics = false,
+    selectable_total: selectableTotal = 0,
+    duplicate_contact_ids: serverDuplicateContactIds = [],
 }) {
 
        // Analíticas de WhatsApp
@@ -353,6 +355,20 @@ export default function WhatsApp({
     const [eventStatusFilter, setEventStatusFilter] = useState('todos');
     
     const contactData = contacts?.data ?? [];
+    const duplicatePhoneContactIds = new Set(
+        serverDuplicateContactIds.map((id) => String(id))
+    );
+    const seenPhoneValues = new Set();
+
+    contactData.forEach((contact) => {
+        if (!contact.phone) return;
+
+        if (seenPhoneValues.has(contact.phone)) {
+            duplicatePhoneContactIds.add(String(contact.id));
+        } else {
+            seenPhoneValues.add(contact.phone);
+        }
+    });
 
     const selectedTemplate = useMemo(
         () => templates.find(
@@ -398,7 +414,7 @@ export default function WhatsApp({
     const selectedCount = selectAllMatching
         ? Math.max(
             0,
-            Number(contacts?.total ?? 0) - excludedContactIds.length
+            Number(selectableTotal) - excludedContactIds.length
         )
         : selectedContactIds.length;
 
@@ -642,7 +658,10 @@ export default function WhatsApp({
     };
 
     const toggleContact = (contact) => {
-        if (!contact.phone) return;
+        if (
+            !contact.phone ||
+            duplicatePhoneContactIds.has(String(contact.id))
+        ) return;
 
         const contactId = String(contact.id);
 
@@ -670,10 +689,17 @@ export default function WhatsApp({
     };
 
     const selectableContactData = contactData.filter(
-        (contact) => Boolean(contact.phone)
+        (contact) =>
+            Boolean(contact.phone) &&
+            !duplicatePhoneContactIds.has(String(contact.id))
     );
 
     const isContactSelected = (contact) => {
+        if (
+            !contact.phone ||
+            duplicatePhoneContactIds.has(String(contact.id))
+        ) return false;
+
         if (selectAllMatching) {
             return !excludedContactIds.some(
                 (id) => String(id) === String(contact.id)
@@ -1762,7 +1788,7 @@ export default function WhatsApp({
                                                                         type="checkbox"
                                                                         aria-label={`Seleccionar a ${contact.name}`}
                                                                         checked={isContactSelected(contact)}
-                                                                        disabled={!contact.phone}
+                                                                        disabled={!contact.phone || duplicatePhoneContactIds.has(String(contact.id))}
                                                                         onChange={() => toggleContact(contact)}
                                                                         className="h-4 w-4 rounded border-gray-300 disabled:cursor-not-allowed disabled:opacity-40"
                                                                     />

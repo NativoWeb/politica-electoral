@@ -129,6 +129,142 @@ class WhatsAppRecipientsPostgresTest extends TestCase
         ])->assertOk()->assertJsonPath('recipients_count', 119);
     }
 
+    public function test_select_all_excludes_no_phone_and_duplicate_across_pages(): void
+    {
+        $duplicateId = (string) Str::uuid();
+        $noPhoneId = (string) Str::uuid();
+
+        DB::table('lideres')->insert([
+            [
+                'id' => $duplicateId, 'campaign_id' => Campaign::DEFAULT_ID, 'geographic_unit_id' => $this->mun,
+                'nombre' => 'Zzwa Persona 120', 'municipio' => self::MUNICIPIO, 'tipo' => 'votante',
+                'telefono' => '3009000000', 'is_active' => true,
+                'created_at' => now(), 'updated_at' => now(),
+            ],
+            [
+                'id' => $noPhoneId, 'campaign_id' => Campaign::DEFAULT_ID, 'geographic_unit_id' => $this->mun,
+                'nombre' => 'Zzwa Sin Telefono', 'municipio' => self::MUNICIPIO, 'tipo' => 'votante',
+                'telefono' => null, 'is_active' => true,
+                'created_at' => now(), 'updated_at' => now(),
+            ],
+        ]);
+
+        $first = $this->screen();
+        $this->assertSame(120, $first['selectable_total']);
+        $this->assertSame([], $first['duplicate_contact_ids']);
+
+        $last = $this->screen(['page' => 13]);
+        $this->assertContains($duplicateId, $last['duplicate_contact_ids']);
+        $this->assertNotContains($noPhoneId, $last['duplicate_contact_ids']);
+
+        config(['services.n8n.whatsapp_webhook' => 'https://n8n.test/webhook']);
+        Http::fake(['*' => Http::response(['ok' => true])]);
+
+        $this->prepare()->assertOk()->assertJsonPath('recipients_count', 120);
+    }
+
+    public function test_zero_phone_uses_alternate_contact_and_deterministic_tie(): void
+    {
+        DB::table('whatsapp_templates')->where('id', $this->templateId)->update([
+            'filters' => json_encode([]),
+        ]);
+
+        $leaderId = (string) Str::uuid();
+        $lowerContactId = '00000000-0000-0000-0000-000000000001';
+        $higherContactId = '00000000-0000-0000-0000-000000000002';
+
+        DB::table('lideres')->insert([
+            'id' => $leaderId, 'campaign_id' => Campaign::DEFAULT_ID, 'geographic_unit_id' => $this->mun,
+            'nombre' => 'Zzwa Cero', 'municipio' => self::MUNICIPIO, 'tipo' => 'votante',
+            'telefono' => '0', 'is_active' => true,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        DB::table('lider_contactos')->insert([
+            [
+                'id' => $lowerContactId, 'lider_id' => $leaderId, 'tipo' => 'celular',
+                'valor' => '3111111111', 'principal' => true, 'estado' => null,
+                'created_at' => now(), 'updated_at' => now(),
+            ],
+            [
+                'id' => $higherContactId, 'lider_id' => $leaderId, 'tipo' => 'celular',
+                'valor' => '3222222222', 'principal' => true, 'estado' => null,
+                'created_at' => now(), 'updated_at' => now(),
+            ],
+        ]);
+
+        $screen = $this->screen(['source' => 'lideres']);
+        $leader = collect($screen['contacts']['data'])->firstWhere('id', $leaderId);
+
+        $this->assertSame('3111111111', $leader['phone']);
+        $this->assertSame(121, $screen['selectable_total']);
+    }
+
+    public function test_cross_source_duplicate_is_deduped_in_manual_and_global_selection(): void
+    {
+        DB::table('whatsapp_templates')->where('id', $this->templateId)->update([
+            'filters' => json_encode([]),
+        ]);
+
+        $personId = (string) Str::uuid();
+        $leaderId = (string) Str::uuid();
+        $phone = '3021112233';
+
+        DB::table('persons')->insert([
+            'id' => $personId, 'first_name' => 'Zzwa', 'last_name' => 'Persona 120',
+            'full_name' => 'Zzwa Persona 120', 'normalized_name' => 'Zzwa Persona 120',
+            'identity_status' => 'unverified', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        DB::table('person_contact_points')->insert([
+            'id' => (string) Str::uuid(), 'person_id' => $personId, 'type' => 'mobile',
+            'value_raw' => $phone, 'value_normalized' => null, 'is_current' => true,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        DB::table('lideres')->insert([
+            'id' => $leaderId, 'campaign_id' => Campaign::DEFAULT_ID, 'geographic_unit_id' => $this->mun,
+            'nombre' => 'Zzwa Persona 121', 'municipio' => self::MUNICIPIO, 'tipo' => 'votante',
+            'telefono' => $phone, 'is_active' => true,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        $first = $this->screen(['source' => 'todos']);
+        $this->assertSame(121, $first['selectable_total']);
+        $this->assertSame([], $first['duplicate_contact_ids']);
+
+        $last = $this->screen(['source' => 'todos', 'page' => 13]);
+        $this->assertContains($leaderId, $last['duplicate_contact_ids']);
+        $this->assertNotContains($personId, $last['duplicate_contact_ids']);
+
+        config([
+            'services.n8n.whatsapp_max_recipients' => 121,
+            'services.n8n.whatsapp_webhook' => 'https://n8n.test/webhook',
+        ]);
+        Http::fake(['*' => Http::response(['ok' => true])]);
+
+        $this->actingAs($this->user)->postJson('/admin/whatsapp/prepare', [
+            'template_id' => $this->templateId, 'source' => 'todos',
+            'contact_ids' => [$personId, $leaderId],
+        ])->assertOk()->assertJsonPath('recipients_count', 1);
+
+        $manualSendId = DB::table('whatsapp_sends')->latest('id')->value('id');
+        $this->assertSame(
+            ['Zzwa Persona 120'],
+            DB::table('whatsapp_send_recipients')
+                ->where('whatsapp_send_id', $manualSendId)
+                ->pluck('name')
+                ->all()
+        );
+
+        $this->actingAs($this->user)->postJson('/admin/whatsapp/prepare', [
+            'template_id' => $this->templateId, 'source' => 'todos',
+            'select_all_matching' => true,
+        ])->assertOk()->assertJsonPath('recipients_count', 121);
+
+        $this->actingAs($this->user)->postJson('/admin/whatsapp/prepare', [
+            'template_id' => $this->templateId, 'source' => 'todos',
+            'select_all_matching' => true, 'excluded_contact_ids' => [$personId],
+        ])->assertOk()->assertJsonPath('recipients_count', 120);
+    }
+
     public function test_minors_deceased_and_inactive_are_not_sent_even_when_chosen_by_hand(): void
     {
         config(['services.n8n.whatsapp_webhook' => 'https://n8n.test/webhook']);
