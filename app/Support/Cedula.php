@@ -2,7 +2,7 @@
 
 namespace App\Support;
 
-// "63.525.141", "13´952.615" and "63525141" are the same cédula: store digits only so the
+// "90.000.099", "13´952.615" and "90000099" are the same cédula: store digits only so the
 // duplicate check and the unique index see them as equal. Non-numeric values (passports, typos
 // with letters) are only trimmed.
 class Cedula

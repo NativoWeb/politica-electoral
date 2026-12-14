@@ -132,7 +132,7 @@ class ImportadorAlcanceExcel
     }
 
     // The municipality units by name (accent- and case-less), only Santander's when a name repeats in the country.
-    private function municipios(): array
+    public function municipios(): array
     {
         $unidades = DB::table('geographic_units')->get(['id', 'type', 'canonical_name', 'parent_id'])->keyBy('id');
         $enSantander = function ($u) use ($unidades) {
@@ -156,7 +156,7 @@ class ImportadorAlcanceExcel
                 $lista = array_values(array_filter($lista, $enSantander));
             }
             if (count($lista) === 1) {
-                $mapa[$nombre] = ['id' => $lista[0]->id, 'nombre' => $lista[0]->canonical_name];
+                $mapa[$nombre] = ['id' => $lista[0]->id, 'nombre' => $lista[0]->canonical_name, 'provincia' => $unidades->get($lista[0]->parent_id)?->canonical_name];
             }
         }
 
@@ -309,9 +309,28 @@ class ImportadorAlcanceExcel
         if ($palabras) {
             usort($palabras, fn ($a, $b) => count($this->porPalabra[$a] ?? []) <=> count($this->porPalabra[$b] ?? []));
             $candidatas = [];
-            foreach (array_slice($palabras, 0, 3) as $palabra) {
-                foreach ($this->porPalabra[$palabra] ?? [] as $id) {
+            // The postings of the three rarest words THAT HAVE ONE (a misspelled word has none: the next one is used), skipping the very
+            // common ones (20.000 fichas or more, which narrow nothing down) unless nothing else is left.
+            $usadas = 0;
+            foreach ($palabras as $palabra) {
+                $lista = $this->porPalabra[$palabra] ?? [];
+                if (! $lista || count($lista) >= 20000) {
+                    continue;
+                }
+                foreach ($lista as $id) {
                     $candidatas[$id] = true;
+                }
+                if (++$usadas === 3) {
+                    break;
+                }
+            }
+            if (! $candidatas) {
+                foreach ($palabras as $palabra) {
+                    if (! empty($this->porPalabra[$palabra]) && count($this->porPalabra[$palabra]) < 60000) {
+                        $candidatas = array_flip($this->porPalabra[$palabra]);
+
+                        break;
+                    }
                 }
             }
             $minimo = min(2, count($palabras));
@@ -438,6 +457,12 @@ class ImportadorAlcanceExcel
         $persona['observacion_final'] = $notas ? implode(' | ', $notas) : null;
 
         return $persona;
+    }
+
+    // A text that IS a cargo of the catalog (exactly, without accents or case), spelled as the catalog does; null otherwise.
+    public function cargoDeCatalogo(string $texto): ?string
+    {
+        return $this->catalogoCargos()[TextoExcel::mayusculas($texto)] ?? null;
     }
 
     private function catalogoCargos(): array

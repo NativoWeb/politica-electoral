@@ -97,7 +97,13 @@ class ImportarAlcanceExcel extends Command
     // storage/app/private: the reports hold personal data. A folder outside the repository is fine.
     private function carpeta(string $marca): string
     {
-        $out = $this->option('out') ?: storage_path('app/private/alcance-excel').DIRECTORY_SEPARATOR.$marca;
+        return self::carpetaSegura($this->option('out') ?: storage_path('app/private/alcance-excel').DIRECTORY_SEPARATOR.$marca);
+    }
+
+    // The folder for reports with personal data: refused when it is inside public/ or inside the repository (except
+    // storage/app/private). Shared by the commands that write such reports.
+    public static function carpetaSegura(string $out): string
+    {
         $real = self::resolver($out);
         $dentro = fn (string $base) => $real === self::resolver($base) || str_starts_with($real.'/', self::resolver($base).'/');
         if ($dentro(public_path()) || ($dentro(base_path()) && ! $dentro(storage_path('app/private')))) {

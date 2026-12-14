@@ -309,3 +309,58 @@ Respuesta (cuando se envía `municipio_id`; si no, la de siempre):
 ```
 
 `ubicacion` trae lo que la pantalla necesita para refrescar el acordeón (`comunas` son las del municipio nuevo, para su selector).
+
+## Marcar funcionarios desde un Excel: `votantes:marcar-funcionarios`
+
+Marca `lideres.funcionario = true` a las personas de «Funcionarios Segundo Semestre» (hoja `Activos`; columnas CEDULA, NOMBRE, PERFIL,
+CONTACTO, PROVINCIA, MUNICIPIO POLITICO, BARRIO, DIRECCION, MUNICIPIO LABORAL, ENTIDAD, PROGRAMA, edad) que ya son fichas de la campaña, y
+**crea la ficha de quien no está** (nunca la de una dudosa). El Excel y los CSV tienen datos personales: fuera del repositorio.
+
+```bash
+# Ensayo (siempre, si no pones --apply): no escribe nada; deja los CSV y un resumen de conteos
+php artisan votantes:marcar-funcionarios "D:/ruta/fuera/del/repo/funcionarios.xlsx" --campaign=<slug|id>
+# Aplicar (después de revisar los CSV)
+php artisan votantes:marcar-funcionarios "<excel>" --campaign=<slug|id> --apply
+# Deshacer una carga (la marca sale impresa al aplicar; sin --apply solo cuenta)
+php artisan votantes:marcar-funcionarios --campaign=<slug|id> --revert=funcionarios-excel-20261214-153000-ab12 --apply
+```
+
+Opciones: `--campaign` **obligatoria** (solo busca y crea en ese grupo), `--hoja=Activos`, `--out=<carpeta>` (por defecto
+`storage/app/private/funcionarios-excel/<marca>`; misma guarda que `alcance:importar-excel`).
+
+**Cruce** (una pasada por las fichas de la campaña, con índices en memoria):
+1. **Cédula:** los dígitos de CEDULA (sin puntos, espacios ni `.0`; con letras —un pasaporte—, de menos de 5 o más de 11 dígitos no es cédula) contra
+   `lideres.cedula`; exactamente una ficha **y un nombre compatible** (al menos una palabra en común y similitud ≥ 0,4, o uno contenido en el otro) →
+   confirmada; con la cédula de una ficha pero otro nombre, es dudosa («cédula coincide, nombre distinto»). Dos filas con la misma cédula son una persona
+   (la primera fila manda); con otro nombre, la segunda va a dudosas.
+2. **Nombre + teléfono** (filas sin cédula o con una cédula que no existe): las mismas palabras del nombre (sin tildes ni DE/DEL/LA/LOS/LAS/Y) Y el
+   mismo teléfono (últimos 10 dígitos de CONTACTO contra `lideres.telefono` o `lider_contactos`) en UNA sola ficha → confirmada. Si la ficha tiene
+   OTRA cédula, es dudosa.
+3. **Dudosas** (`dudosas.csv`, hasta 3 candidatas «id | nombre | cédula | municipio»; no se aplican ni se crean): nombre igual con teléfono distinto o
+   sin teléfono, varias fichas, mismo teléfono con otro nombre, nombre parecido (similitud ≥ 0,5 o palabras contenidas; en nombres de 2 palabras basta una
+   palabra en común, así una errata cuenta), la cédula está en otra campaña, fila sin nombre, «nombre no válido para crear» (una sola palabra, VACANTE, N/A,
+   «SIN NOMBRE», dígitos, texto libre como «hijo de…», caracteres rotos) y «misma persona repetida en el Excel» (mismo nombre, o mismo teléfono con nombres
+   compatibles, en varias filas nuevas: se crea una sola, la que tiene cédula o la primera). `confirmadas.csv` trae `nombre_ficha` y `municipio_ficha` para revisarlas.
+4. **Omitidas** (`omitidas.csv`, con motivo; no se tocan): `exfuncionario` (ese estado no se cambia sin decisión), inactiva, fallecida.
+   Las que ya son funcionario cuentan como `ya_eran` (sin cambio ni auditoría).
+5. **Nuevas** (`nuevas.csv`: fila, nombre, cédula, municipio y `similar_a` —la ficha existente más parecida, si su similitud es ≥ 0,3, para ver si se duplica—; se ven en el ensayo): nada se les parece. Se crea la ficha activa de la campaña con
+   `funcionario = true`, `tipo = directorio`, `es_lider = false`: nombre en mayúsculas sin espacios dobles y con la codificación arreglada; cédula
+   solo si tiene 5 a 11 dígitos; teléfono principal = el primer teléfono válido de CONTACTO y los demás como contactos; municipio = MUNICIPIO POLITICO resuelto
+   a un municipio de Santander (sin tildes; la provincia sale del municipio y se ignora la columna PROVINCIA) o, si no se reconoce o viene vacío, ficha
+   «Sin municipio» (`migracion_flags.sin_municipio`, municipio vacío); barrio y dirección limpios; **cargo solo si PERFIL es un cargo del catálogo**
+   (PERFIL es el oficio, p. ej. «FISIOTERAPEUTA», no un cargo político: queda sin cargo); observación «Funcionario 2.º semestre 2026 · Perfil: … · Entidad: … ·
+   Programa: … · Municipio laboral: …» (sin las partes vacías); la edad no se guarda; `origen = excel_funcionarios` y `origen_meta.funcionarios_excel =
+   {marca, archivo, fecha, filas}`.
+
+Resumen en consola (solo conteos): `filas_excel`, `cedulas_distintas`, `confirmadas_cedula`, `confirmadas_nombre_telefono`, `ya_eran`, `por_marcar`,
+`omitidas`, `dudosas`, `creadas`, `creadas_sin_municipio` (en el ensayo, lo que se crearía).
+
+**Qué escribe `--apply`:** por ficha y en transacción (con bloqueo y revisión de que sigue activa, viva, sin `exfuncionario`), `funcionario = true`
+(y las fichas nuevas); una fila en `audit_logs` (`action = FUNCIONARIOS_EXCEL`, sin usuario, `before/after {funcionario}`, la marca; sin datos personales).
+Es idempotente: repetir no cambia nada (la ficha creada se reencuentra por cédula, o por nombre y teléfono; una creada sin cédula ni teléfono queda como
+«nombre igual» dudosa, nunca se duplica). `funcionario` es solo la casilla: no hay otro campo, caché ni vista que dependa de ella (los filtros de
+Votantes/Reportes la leen en cada consulta; «cuenta como líder» de Campañas depende del cargo/tipo/casilla `es_lider`, no de `funcionario`).
+
+**Reversa** (`--revert=<marca> --apply`, solo la campaña indicada): `funcionario = false` en las fichas que esa carga marcó y no se han vuelto a guardar
+desde entonces; borra las fichas que creó solo si siguen sin editar, sin referencias (referidos, nexos, seguimientos, eventos…) y sin más contactos que
+los que cargó. Lo demás se conserva y se cuenta (`tocadas_despues_conservadas`, `creadas_conservadas`).
