@@ -192,6 +192,30 @@ describe('acciones del historial de WhatsApp', () => {
                 message_text: 'Mensaje fallido sin imagen',
                 image_url: null,
             },
+            {
+                id: 'failed-with-invalid-phone',
+                name: 'Diana López',
+                phone: '300 111',
+                status: 'error',
+                message_text: 'Mensaje para reenviar',
+                image_url: 'https://example.test/imagen-diana.jpg',
+            },
+            {
+                id: 'failed-without-phone-or-message',
+                name: 'Eduardo Mora',
+                phone: '',
+                status: 'error',
+                message_text: null,
+                image_url: 'https://example.test/imagen-eduardo.jpg',
+            },
+            {
+                id: 'failed-with-invalid-image-url',
+                name: 'Fernanda Gil',
+                phone: null,
+                status: 'error',
+                message_text: null,
+                image_url: 'not-a-url',
+            },
         ];
         originalFetch = globalThis.fetch;
         globalThis.fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({
@@ -218,9 +242,13 @@ describe('acciones del historial de WhatsApp', () => {
         expect(screen.queryByLabelText('Filtrar por teléfono')).not.toBeInTheDocument();
         expect(screen.queryByLabelText('Filtrar por motivo del error')).not.toBeInTheDocument();
 
-        const failedRow = screen.getByText('3001112233').closest('tr');
+        const rowFor = (name) => screen.getByText(name).closest('tr');
+        const failedRow = rowFor('Ana Pérez');
         const sentRow = screen.getByText('3002223344').closest('tr');
-        const failedWithoutImageRow = screen.getByText('3003334455').closest('tr');
+        const failedWithoutImageRow = rowFor('Carlos Ruiz');
+        const failedWithInvalidPhoneRow = rowFor('Diana López');
+        const failedWithoutPhoneOrMessageRow = rowFor('Eduardo Mora');
+        const failedWithInvalidImageUrlRow = rowFor('Fernanda Gil');
         const whatsappButton = within(failedRow).getByRole('button', { name: 'Abrir WhatsApp' });
         const imageButton = within(failedRow).getByRole('button', { name: 'Ver imagen' });
 
@@ -234,6 +262,16 @@ describe('acciones del historial de WhatsApp', () => {
         expect(within(failedWithoutImageRow).getByRole('button', { name: 'Abrir WhatsApp' }))
             .toBeInTheDocument();
         expect(within(failedWithoutImageRow).queryByRole('button', { name: 'Ver imagen' }))
+            .not.toBeInTheDocument();
+        expect(within(failedWithInvalidPhoneRow).queryByRole('button', { name: 'Abrir WhatsApp' }))
+            .not.toBeInTheDocument();
+        expect(within(failedWithInvalidPhoneRow).getByRole('button', { name: 'Ver imagen' }))
+            .toBeInTheDocument();
+        expect(within(failedWithoutPhoneOrMessageRow).queryByRole('button', { name: 'Abrir WhatsApp' }))
+            .not.toBeInTheDocument();
+        expect(within(failedWithoutPhoneOrMessageRow).getByRole('button', { name: 'Ver imagen' }))
+            .toBeInTheDocument();
+        expect(within(failedWithInvalidImageUrlRow).queryByRole('button', { name: 'Ver imagen' }))
             .not.toBeInTheDocument();
 
         fireEvent.click(whatsappButton);
