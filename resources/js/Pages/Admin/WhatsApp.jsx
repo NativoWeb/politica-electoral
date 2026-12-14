@@ -343,7 +343,6 @@ export default function WhatsApp({
     const STATUS_FILTERS = [
         { value: 'todos', label: 'Todos los estados' },
         { value: 'pendiente', label: 'Pendiente' },
-        { value: 'enviando', label: 'Enviando' },
         { value: 'enviado', label: 'Enviado' },
         { value: 'leido', label: 'Leído' },
         { value: 'error', label: 'Error' },
