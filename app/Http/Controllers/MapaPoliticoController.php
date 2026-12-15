@@ -22,11 +22,13 @@ use App\Rules\NombreSinNumeros;
 use App\Rules\OpcionDeCatalogo;
 use App\Services\CachedQueries;
 use App\Services\Configuracion\Ajuste;
+use App\Services\Cupos\Resumen2027;
 use App\Services\Eventos\EventScope;
 use App\Services\FichaCatalogos;
 use App\Services\Geo\ComunaAssigner;
 use App\Services\Geo\ComunaCatalog;
 use App\Support\AlcancePolitico;
+use App\Support\Cargos2027;
 use App\Support\Cedula;
 use App\Support\EsLider;
 use App\Support\GeoTerritory;
@@ -187,6 +189,10 @@ class MapaPoliticoController extends Controller
         }
 
         return Inertia::render('MapaPolitico', [
+            // The «cupos 2027» card: only when the cargo filter is made of 2027 cargos alone, else null.
+            'resumen2027' => Cargos2027::esVista($this->parseCargos($request->input('cargo')))
+                ? $this->resumen2027($request)
+                : null,
             'data' => array_values($data),
             'municipios' => $municipios,
             'provincias' => $provincias,
@@ -208,6 +214,75 @@ class MapaPoliticoController extends Controller
                 $campana ? ['campana' => $campana] : [],
             ),
         ]);
+    }
+
+    // The cupos of the 2027 card (App\Services\Cupos\Resumen2027). The scope is what the page filters by (a municipio, a provincia) or every
+    // municipio of Santander the user sees. It never depends on the search, the party or the estado: it counts the ACTIVE fichas of the
+    // grupo (and its subgrupos, as the table does) whose origin is in the user's territory; fichas seen only by alcance político are not «ours».
+    // One query: the fichas with a 2027 cargo are few, so they are read and counted here (the cargo text is split and compared in PHP:
+    // the same on SQLite and PostgreSQL).
+    public function resumen2027(Request $request): ?array
+    {
+        $fichas = $this->visibleLideres()
+            ->where('lideres.is_active', true)
+            ->where(fn ($q) => $q->where('lideres.fallecido', false)->orWhereNull('lideres.fallecido'))
+            ->where('lideres.cargo', 'like', '%2027%');
+        $this->scopeToTerritory($fichas, 'lideres.geographic_unit_id');
+        if ($campana = $this->campaign()->filterId($request->input('campana'))) {
+            $fichas->where('lideres.campaign_id', $campana);
+        }
+
+        $conteos = [];
+        foreach ($fichas->get(['lideres.id', 'lideres.cargo', 'lideres.geographic_unit_id']) as $ficha) {
+            $claves = array_unique(array_filter(array_map(fn ($c) => Cargos2027::clave($c), explode(',', (string) $ficha->cargo))));
+            foreach ($claves as $clave) {
+                $conteos[$clave][$ficha->geographic_unit_id ?? ''] = ($conteos[$clave][$ficha->geographic_unit_id ?? ''] ?? 0) + 1;
+            }
+        }
+
+        // The scope with the same rules as rows(): a municipio id (outside the user's territory = no filter), else a provincia, else all.
+        $user = $request->user();
+        $allowed = $user?->allowedGeoIds();
+        $visibles = array_values(array_filter(CachedQueries::filterMunicipios($this->campaign()->visibleIds()),
+            fn ($m) => ! $allowed || in_array($m['id'], $allowed)));
+        $municipios = array_values(array_filter($visibles, fn ($m) => CachedQueries::isSantander($m)));
+        $porId = array_column($municipios, null, 'id');
+        $munId = $request->input('municipio');
+        $provincia = $request->input('provincia');
+        // The card is Santander's: a municipio or provincia of «Fuera de Santander» gets no card.
+        $fuera = array_values(array_filter($visibles, fn ($m) => ! CachedQueries::isSantander($m)));
+        if (is_string($munId) && in_array($munId, array_column($fuera, 'id'), true)) {
+            return null;
+        }
+        if (is_string($munId) && Str::isUuid($munId) && isset($porId[$munId])) {
+            $alcance = ['tipo' => 'municipio', 'nombre' => $porId[$munId]['name']];
+            $ids = [$munId];
+        } elseif (is_string($provincia) && $provincia !== '' && ($ids = $this->idsDeProvincia($municipios, $provincia)) !== []) {
+            $alcance = ['tipo' => 'provincia', 'nombre' => $provincia];
+        } elseif (is_string($provincia) && $provincia !== '' && $this->idsDeProvincia($fuera, $provincia) !== []) {
+            return null;
+        } elseif ($allowed && count($municipios) === 1) {
+            $alcance = ['tipo' => 'municipio', 'nombre' => $municipios[0]['name']];
+            $ids = [$municipios[0]['id']];
+        } elseif ($allowed) {
+            $provincias = array_values(array_unique(array_column($municipios, 'provincia')));
+            $alcance = ['tipo' => 'provincia', 'nombre' => count($provincias) === 1 ? (string) $provincias[0] : 'Tu territorio'];
+            $ids = array_keys($porId);
+        } else {
+            $alcance = ['tipo' => 'departamento', 'nombre' => 'Santander'];
+            $ids = array_keys($porId);
+        }
+
+        return app(Resumen2027::class)->construir($conteos, $ids, $alcance, array_keys($porId), (bool) $allowed);
+    }
+
+    private function idsDeProvincia(array $municipios, string $provincia): array
+    {
+        $coincide = $provincia === self::AREA_METROPOLITANA
+            ? fn ($m) => in_array($m['name'], self::AREA_METROPOLITANA_MUNICIPIOS)
+            : fn ($m) => ($m['provincia'] ?? '') === $provincia;
+
+        return array_values(array_map(fn ($m) => $m['id'], array_filter($municipios, $coincide)));
     }
 
     // The ?tipo= list; without view.eventos the attendee tipo is ignored as if it had not been sent.
@@ -393,6 +468,7 @@ class MapaPoliticoController extends Controller
         $tipo = $tipoRaw; // keep for backward compat
         $tipoMatch = fn ($key) => in_array('todos', $tipos) || in_array($key, $tipos);
         $cargoRaw = $request->input('cargo');
+        $cargoRaw = is_string($cargoRaw) ? $cargoRaw : null;
         $cargos = $this->parseCargos($cargoRaw);
         $cargo = $cargoRaw;
         $search = $request->input('search');

@@ -364,3 +364,39 @@ Votantes/Reportes la leen en cada consulta; «cuenta como líder» de Campañas 
 **Reversa** (`--revert=<marca> --apply`, solo la campaña indicada): `funcionario = false` en las fichas que esa carga marcó y no se han vuelto a guardar
 desde entonces; borra las fichas que creó solo si siguen sin editar, sin referencias (referidos, nexos, seguimientos, eventos…) y sin más contactos que
 los que cargó. Lo demás se conserva y se cuenta (`tocadas_despues_conservadas`, `creadas_conservadas`).
+
+## Cupos 2027: cómo reemplazar la fuente
+
+La tarjeta «cupos 2027» del Mapa Político (prop `resumen2027`, vista con filtro `cargo` solo de cargos «Candidato … 2027») compara cupos contra fichas activas del grupo. Los cupos son **PROVISIONALES**: salen de `contests.seats` del evento territorial más reciente que tenga contests de Alcaldía, Concejo o Asamblea (hoy «Elecciones territoriales 2023»). La prop `fuente` dice «Cupos provisionales según <evento>».
+
+Piezas:
+- `app/Support/Cargos2027.php`: los 5 cargos (un test lo compara con `CargoCategorySeeder` y con `resources/js/lib/vista2027.js`).
+- `app/Services/Cupos/CuposElectorales.php`: **la única clase que conoce la fuente**. `cupos()` devuelve `['fuente' => texto, 'concejo' => [municipio_id => cupos], 'alcaldia' => [municipio_id => cupos], 'asamblea' => cupos|null]`.
+- `app/Services/Cupos/Resumen2027.php`: aritmética pura (tenemos, faltan, excedido); no sabe de dónde vienen los cupos.
+- `MapaPoliticoController::resumen2027()`: cuenta fichas activas del grupo en el territorio visible (no depende de search, partido ni estado).
+
+Para usar el documento oficial basta cambiar `CuposElectorales::cupos()` (mismo formato de salida). Esquema propuesto:
+
+```
+cupos_electorales
+  id                  uuid pk
+  corporation         varchar(30)   -- 'Concejo' | 'Asamblea' | 'Alcaldía' ...
+  geographic_unit_id  uuid null     -- municipio; null = departamental (Asamblea)
+  anio                smallint      -- 2027
+  cupos               smallint      -- >= 0
+  fuente              varchar(200)  -- p. ej. 'Resolución X de 2026' (se muestra en la tarjeta)
+  unique (corporation, geographic_unit_id, anio)
+```
+
+`cupos()` leería `WHERE anio = (SELECT max(anio) ...)`, y `fuente` sería el texto de esa tabla. Municipio sin fila = cupo 0 y cuenta en `incompletos`. Edil y Directorio siguen sin cupos hasta que el documento los traiga. No se construyó la carga del documento ni la tabla.
+
+### Cupos 2027: contrato de línea y límites de la fuente provisional
+
+Cada línea de `resumen2027.lineas`: `{clave, etiqueta, unidad, cupos:int|null, tenemos:int, faltan:int|null, excedido:int|null, sin_dato:bool, parcial:bool, candidatos?, ambito?}`.
+- `sin_dato:true` (no hay contest del que sacar el cupo): `cupos`, `faltan` y `excedido` son `null`; nunca un 0 que parezca dato. Concejo: ningún municipio del alcance con contest. Alcaldías: ninguno con contest de Alcaldía (cupos = nº de contests de Alcaldía de los municipios del alcance, de `CuposElectorales`). Asamblea: sin contest departamental.
+- `parcial:true` (Asamblea con usuario de territorio limitado): `cupos` es el del departamento, `tenemos` lo que ve el usuario, `faltan` y `excedido` son `null` (el grupo puede tener más fichas fuera de su vista).
+- Asamblea suma solo fichas de municipios de Santander. Edil y Directorio: `cupos`/`faltan` null y `sin_dato:false` (no tienen cupos por diseño).
+- Municipio o provincia «Fuera de Santander»: `resumen2027 = null` (no hay tarjeta).
+- Una persona con dos fichas cuenta dos veces (el contrato cuenta fichas).
+
+La fuente provisional toma, entre los **dos eventos más recientes** con contests de Alcaldía, Concejo o Asamblea, el que tiene MÁS contests; así un evento parcial cargado después no reemplaza al completo. Aun así, dos eventos parciales seguidos o uno parcial con más contests la romperían: es una de las razones para reemplazarla por el documento oficial.

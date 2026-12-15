@@ -169,9 +169,9 @@ class CurrentCampaign
 
     // The campaign a listing was filtered by, only when the user can see it; anything else means "all".
     // With a single visible campaign there is no filter on screen, so a leftover ?campana= never hides rows.
-    public function filterId(?string $campaignId): ?string
+    public function filterId(mixed $campaignId): ?string
     {
-        if (! $campaignId || $this->visibleIds() === null || count($this->visibleIds()) < 2) {
+        if (! is_string($campaignId) || ! $campaignId || $this->visibleIds() === null || count($this->visibleIds()) < 2) {
             return null;
         }
 

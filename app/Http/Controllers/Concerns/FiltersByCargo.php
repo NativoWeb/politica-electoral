@@ -11,9 +11,10 @@ trait FiltersByCargo
         'Asamblea' => ['electo' => 'Diputado', 'candidato' => 'Candidato Asamblea'],
     ];
 
-    protected function parseCargos(?string $raw): array
+    // A value that is not a string (?cargo[]=x) is no filter, not a TypeError.
+    protected function parseCargos(mixed $raw): array
     {
-        return $raw ? array_values(array_filter(array_map('trim', explode(',', $raw)))) : [];
+        return is_string($raw) && $raw !== '' ? array_values(array_filter(array_map('trim', explode(',', $raw)))) : [];
     }
 
     // Exact match against any comma-separated cargo of the row, ignoring case and accents.

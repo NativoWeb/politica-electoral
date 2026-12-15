@@ -211,4 +211,13 @@ describe('Mapa Político: alcance político', () => {
         expect(routerMock.get.mock.calls.at(-1)[1]).not.toHaveProperty('alcance');
         expect(routerMock.get.mock.calls.at(-1)[1]).not.toHaveProperty('municipio');
     });
+
+    it('con resumen2027 pinta «Cupos 2027» arriba de la lista; sin la prop no pinta nada', () => {
+        const resumen2027 = { alcance: { tipo: 'departamento', nombre: 'Santander' }, fuente: 'Cupos provisionales según Elecciones territoriales 2023', lineas: [{ clave: 'concejo', etiqueta: 'Concejo', unidad: 'candidatos', cupos: 18, tenemos: 5, faltan: 13, excedido: 0 }] };
+        const { unmount } = montar({ resumen2027 });
+        expect(screen.getByRole('region', { name: 'Cupos 2027' })).toHaveTextContent('Tenemos 5 de 18');
+        unmount();
+        montar();
+        expect(screen.queryByRole('region', { name: 'Cupos 2027' })).not.toBeInTheDocument();
+    });
 });

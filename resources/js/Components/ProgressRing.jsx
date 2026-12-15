@@ -28,7 +28,7 @@ export default function ProgressRing({
                         cx={size / 2} cy={size / 2} r={radius} fill="none"
                         stroke={color} strokeWidth={stroke} strokeLinecap="round"
                         strokeDasharray={circumference} strokeDashoffset={offset}
-                        className="transition-[stroke-dashoffset] duration-700 ease-out"
+                        className="transition-[stroke-dashoffset] duration-700 ease-out motion-reduce:transition-none"
                     />
                 </svg>
                 <div className="absolute inset-0 flex flex-col items-center justify-center">

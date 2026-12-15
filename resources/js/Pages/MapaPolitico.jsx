@@ -17,6 +17,7 @@ import AlcanceBadge from '@/Components/AlcanceBadge';
 import { MODOS_ALCANCE, conteoPorOrigen, esModoAlcance, etiquetaModoAlcance, textoPorAlcance } from '@/lib/alcancePolitico';
 import { useCampaign, useCreateBlocked } from '@/lib/campaign';
 import { esVista2027, RUTA_MAPA } from '@/lib/vista2027';
+import Cupos2027 from '@/Components/Cupos2027';
 
 const TIPO_ICONS = {
     'Alcaldía': (
@@ -337,7 +338,7 @@ function CollapsibleSection({ tipo, rows, onSelectPerson, partyTotals, defaultOp
 }
 
 /* ── MAIN ── */
-export default function MapaPolitico({ data: serverData = [], municipios = [], provincias = [], municipioInfo, cargosDisponibles = [], cargosPorTipo = {}, cargoCategorias = [], barrios = [], sectionCounts = {}, sectionPaging = {}, sectionAlcance = {}, partyTotals = {}, filters: serverFilters = {} }) {
+export default function MapaPolitico({ data: serverData = [], municipios = [], provincias = [], municipioInfo, cargosDisponibles = [], cargosPorTipo = {}, cargoCategorias = [], barrios = [], sectionCounts = {}, sectionPaging = {}, sectionAlcance = {}, partyTotals = {}, resumen2027 = null, filters: serverFilters = {} }) {
     const authUser = usePage().props.auth?.user;
     const tipoOptions = tipoOptionsFor(canSeeEventAttendees(authUser));
     // Creating a líder needs write.data on the server (H1).
@@ -920,6 +921,8 @@ export default function MapaPolitico({ data: serverData = [], municipios = [], p
                 </div>
             </div>
             </div>
+
+            {resumen2027 && <div className="px-4 pt-4"><Cupos2027 resumen={resumen2027} /></div>}
 
             {/* Contenido principal */}
             {showSections && (data.length > 0 || cutSections.length > 0) ? (
