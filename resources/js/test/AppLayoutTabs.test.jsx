@@ -272,3 +272,117 @@ describe('AppLayout: submenú «2027» bajo Mapa Político', () => {
         expect(tabMapa.className).toContain('text-[var(--color-accent)]');
     });
 });
+
+describe('AppLayout: submenú «2027» desplegable', () => {
+    const original = globalThis.fetch;
+    const URL_2027 = '/mapa-politico?cargo=' + encodeURIComponent('Candidato Alcaldía 2027,Candidato Concejo 2027,Candidato Asamblea 2027,Candidato Directorio 2027');
+    const user = (permissions) => ({ name: 'Ana', permissions, campaign: { id: 'cd', name: 'CD' }, canEditElectoral: true });
+    const chevron = () => document.querySelector('aside button[aria-controls]');
+    const contenedor = () => document.getElementById('submenu-mapa-politico');
+    const etiquetaMapa = () => [...document.querySelectorAll('aside a')].find(a => a.getAttribute('href') === '/mapa-politico');
+
+    beforeEach(() => {
+        window.localStorage.clear();
+        page.url = '/mapa-politico';
+        page.props = { auth: { user: user(['view.mapa', 'view.votantes']) }, visibleCampaigns: [] };
+        globalThis.fetch = vi.fn(() => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ data: {} }) }));
+    });
+    afterEach(() => { cleanup(); globalThis.fetch = original; vi.restoreAllMocks(); });
+
+    it('plegado por defecto en la vista normal: aria-expanded=false y el submenú oculto', () => {
+        render(<AppLayout title="t">x</AppLayout>);
+        expect(chevron()).toHaveAttribute('aria-expanded', 'false');
+        expect(chevron()).toHaveAttribute('aria-label', 'Mostrar submenú de Mapa Politico');
+        expect(contenedor()).toHaveAttribute('hidden');
+        // The touch zone reaches 44 px high (pseudo-element) without making the row taller than the others.
+        expect(chevron().className).toContain('before:-inset-y-1');
+    });
+
+    it('aria-controls apunta a un id que existe y contiene el ítem 2027', () => {
+        render(<AppLayout title="t">x</AppLayout>);
+        const id = chevron().getAttribute('aria-controls');
+        expect(document.getElementById(id)).not.toBeNull();
+        expect(document.getElementById(id).textContent).toContain('2027');
+    });
+
+    it('el chevron despliega y pliega (aria-expanded, visibilidad y etiqueta)', () => {
+        render(<AppLayout title="t">x</AppLayout>);
+        fireEvent.click(chevron());
+        expect(chevron()).toHaveAttribute('aria-expanded', 'true');
+        expect(chevron()).toHaveAttribute('aria-label', 'Ocultar submenú de Mapa Politico');
+        expect(contenedor()).not.toHaveAttribute('hidden');
+        fireEvent.click(chevron());
+        expect(chevron()).toHaveAttribute('aria-expanded', 'false');
+        expect(contenedor()).toHaveAttribute('hidden');
+    });
+
+    it('en la vista 2027 llega desplegado aunque la preferencia diga plegado, y no se pliega', () => {
+        window.localStorage.setItem('submenu-mapa-abierto', '0');
+        page.url = URL_2027;
+        render(<AppLayout title="t">x</AppLayout>);
+        expect(chevron()).toHaveAttribute('aria-expanded', 'true');
+        expect(contenedor()).not.toHaveAttribute('hidden');
+        fireEvent.click(chevron());
+        expect(chevron()).toHaveAttribute('aria-expanded', 'true');
+        expect(window.localStorage.getItem('submenu-mapa-abierto')).toBe('0');
+    });
+
+    it('la preferencia se guarda y se recupera', () => {
+        const { unmount } = render(<AppLayout title="t">x</AppLayout>);
+        fireEvent.click(chevron());
+        expect(window.localStorage.getItem('submenu-mapa-abierto')).toBe('1');
+        unmount();
+        render(<AppLayout title="t">x</AppLayout>);
+        expect(chevron()).toHaveAttribute('aria-expanded', 'true');
+    });
+
+    it('un localStorage que lanza no rompe el menú', () => {
+        vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('bloqueado'); });
+        vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('bloqueado'); });
+        render(<AppLayout title="t">x</AppLayout>);
+        expect(chevron()).toHaveAttribute('aria-expanded', 'false');
+        fireEvent.click(chevron());
+        expect(chevron()).toHaveAttribute('aria-expanded', 'true');
+    });
+
+    it('sin view.mapa no hay chevron ni submenú; con el menú colapsado tampoco', () => {
+        page.props.auth.user = user(['view.votantes']);
+        const { unmount } = render(<AppLayout title="t">x</AppLayout>);
+        expect(chevron()).toBeNull();
+        expect(contenedor()).toBeNull();
+        unmount();
+
+        page.props.auth.user = user(['view.mapa']);
+        window.localStorage.setItem('sidebar-plegado', '1');
+        render(<AppLayout title="t">x</AppLayout>);
+        expect(chevron()).toBeNull();
+        expect(contenedor()).toBeNull();
+    });
+
+    it('la etiqueta «Mapa Politico» sigue siendo un enlace a /mapa-politico, separado del chevron', () => {
+        render(<AppLayout title="t">x</AppLayout>);
+        expect(etiquetaMapa().getAttribute('href')).toBe('/mapa-politico');
+        expect(etiquetaMapa()).toHaveTextContent('Mapa Politico');
+        expect(etiquetaMapa().contains(chevron())).toBe(false);
+        expect(chevron().tagName).toBe('BUTTON');
+    });
+
+    it('el activo sigue excluyente y la barra móvil no cambia', () => {
+        page.url = URL_2027;
+        render(<AppLayout title="t">x</AppLayout>);
+        const hijo = [...document.querySelectorAll('aside a')].find(a => a.textContent.trim() === '2027');
+        expect(hijo.getAttribute('aria-current')).toBe('page');
+        expect(etiquetaMapa().getAttribute('aria-current')).toBeNull();
+        expect([...document.querySelector('nav[data-barra-inferior]').querySelectorAll('a')].map(a => a.textContent.trim())).toEqual(['Mapa', 'Votantes']);
+    });
+
+    it('la fila de Mapa Politico lleva el fondo (enlace y chevron dentro) y la etiqueta no se parte', () => {
+        page.url = '/mapa-politico';
+        render(<AppLayout title="t">x</AppLayout>);
+        const fila = chevron().parentElement;
+        expect(fila.className).toContain('bg-white/15');
+        expect(fila.contains(etiquetaMapa())).toBe(true);
+        expect(etiquetaMapa().className).toContain('whitespace-nowrap');
+        expect(etiquetaMapa().className).not.toContain('bg-white/15');
+    });
+});

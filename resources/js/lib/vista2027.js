@@ -8,11 +8,38 @@ export const CARGOS_2027 = [
     'Candidato Directorio 2027',
 ];
 
+// The pills of the 2027 view: «Todos» (the five cargos) or one cargo alone. clave = the line of resumen2027.
+export const PASTILLAS_2027 = [
+    { clave: 'alcaldia', etiqueta: 'Alcaldía', cargo: CARGOS_2027[0] },
+    { clave: 'concejo', etiqueta: 'Concejo', cargo: CARGOS_2027[1] },
+    { clave: 'asamblea', etiqueta: 'Asamblea', cargo: CARGOS_2027[2] },
+    { clave: 'edil', etiqueta: 'Edil', cargo: CARGOS_2027[3] },
+    { clave: 'directorio', etiqueta: 'Directorio', cargo: CARGOS_2027[4] },
+];
+
 export const RUTA_MAPA = '/mapa-politico';
 export const URL_VISTA_2027 = `${RUTA_MAPA}?cargo=${encodeURIComponent(CARGOS_2027.join(','))}`;
 
 const normaliza = (s) => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').trim().toLowerCase();
 const CARGOS_NORMALIZADOS = new Set(CARGOS_2027.map(normaliza));
+
+// The lines of resumen2027 that belong to the selected cargos (case and accents ignored). Without a selection: all of them.
+export function lineasVisibles(lineas, cargos) {
+    const sel = new Set((cargos || []).map(normaliza).filter(Boolean));
+    if (sel.size === 0) return lineas;
+    return lineas.filter(l => {
+        const p = PASTILLAS_2027.find(x => x.clave === l.clave);
+        return p ? sel.has(normaliza(p.cargo)) : false;
+    });
+}
+
+// Which pill a list of selected cargos matches: 'todos' (all five), a clave (that cargo alone) or null (any other mix).
+export function pastillaActiva(cargos) {
+    const sel = [...new Set((cargos || []).map(normaliza).filter(Boolean))];
+    if (sel.length === CARGOS_2027.length && sel.every(c => CARGOS_NORMALIZADOS.has(c))) return 'todos';
+    if (sel.length === 1) return PASTILLAS_2027.find(p => normaliza(p.cargo) === sel[0])?.clave ?? null;
+    return null;
+}
 
 // True when the url is the Mapa Político with a cargo filter made only of 2027 cargos (case and accents ignored).
 export function esVista2027(url) {

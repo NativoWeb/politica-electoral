@@ -247,6 +247,9 @@ function itemActivo(item, url, plegado = false) {
     return url === item.href || (item.href !== '/' && url.startsWith(item.href));
 }
 
+const SUBMENU_MAPA_KEY = 'submenu-mapa-abierto';
+const SUBMENU_MAPA_ID = 'submenu-mapa-politico';
+
 const SIDEBAR_ITEMS = [
     // electoral: only electoral results, hidden for a grupo político without them (auth.seesElectoralResults).
     { name: 'GOBERNADOR', href: '/gobernador', label: 'Gobernador', permission: 'view.gobernador', electoral: true },
@@ -535,6 +538,53 @@ export default function AppLayout({ children, title, breadcrumb }) {
     const [showPasswordModal, setShowPasswordModal] = useState(false);
     const [sidebarCollapsed, toggleSidebar] = useSidebarCollapsed();
     const grupoVista = props.grupoVista;
+    // «2027» hangs from Mapa Político: folded by default, opened by the user (remembered) and always open while viewing 2027.
+    const en2027 = esVista2027(url);
+    const [submenuMapaElegido, setSubmenuMapaElegido] = useState(() => {
+        try { return window.localStorage.getItem(SUBMENU_MAPA_KEY) === '1'; } catch { return false; }
+    });
+    const submenuMapaAbierto = en2027 || submenuMapaElegido;
+    function alternarSubmenuMapa() {
+        if (en2027) return;
+        setSubmenuMapaElegido(prev => {
+            const next = !prev;
+            try { window.localStorage.setItem(SUBMENU_MAPA_KEY, next ? '1' : '0'); } catch { /* not remembered, still toggles */ }
+            return next;
+        });
+    }
+    // enFila: the link is inside a row that already draws the background (Mapa Político with its chevron).
+    const enlaceMenu = (item, enFila = false) => {
+        const isActive = itemActivo(item, url, sidebarCollapsed);
+        if (item.child && sidebarCollapsed) return null;
+        return (
+            <Link
+                key={item.name}
+                href={item.href}
+                prefetch="hover"
+                title={sidebarCollapsed ? item.label : undefined}
+                aria-label={sidebarCollapsed ? item.label : undefined}
+                aria-current={isActive ? 'page' : undefined}
+                className={`
+                    relative flex items-center gap-3 py-2.5 transition-all font-semibold tracking-wide focus:outline-none focus-visible:ring-2 focus-visible:ring-white/60
+                    ${enFila ? 'flex-1 min-w-0 whitespace-nowrap rounded-l-lg pl-3 pr-1 text-[13px]' : `rounded-lg ${item.child ? 'min-h-[44px] pl-10 pr-3 text-[12px]' : `px-3 text-[13px] ${sidebarCollapsed ? 'justify-center' : ''}`}`}
+                    ${enFila
+                        ? (isActive ? 'text-white' : 'text-white/50 hover:text-white/90')
+                        : isActive
+                            ? 'bg-white/15 text-white shadow-sm'
+                            : 'text-white/50 hover:text-white/90 hover:bg-white/8'
+                    }
+                `}
+            >
+                {isActive && (
+                    <div className="absolute left-0 top-1/2 -translate-y-1/2 w-[3px] h-5 bg-[var(--color-accent)] rounded-r-full" />
+                )}
+                {item.child
+                    ? <span aria-hidden="true" className="absolute left-6 top-1/2 -translate-y-1/2 w-1.5 h-1.5 rounded-full bg-current opacity-60" />
+                    : <span className="flex-shrink-0">{ICONS[item.icon ?? item.name] || ICONS_EXTRA[item.icon ?? item.name]}</span>}
+                {!sidebarCollapsed && <span>{item.label}</span>}
+            </Link>
+        );
+    };
 
     useEffect(() => {
         let navTimeout;
@@ -706,32 +756,30 @@ export default function AppLayout({ children, title, breadcrumb }) {
                     </div>
                     <nav className="flex flex-col py-3 gap-0.5 px-2">
                         {visibleItems.map((item) => {
-                            const isActive = itemActivo(item, url, sidebarCollapsed);
-                            if (item.child && sidebarCollapsed) return null;
+                            if (item.child) return null;
+                            const hijo = item.name === 'MAPA' && !sidebarCollapsed ? visibleItems.find(i => i.child) : null;
+                            if (!hijo) return enlaceMenu(item);
                             return (
-                                <Link
-                                    key={item.name}
-                                    href={item.href}
-                                    prefetch="hover"
-                                    title={sidebarCollapsed ? item.label : undefined}
-                                    aria-label={sidebarCollapsed ? item.label : undefined}
-                                    aria-current={isActive ? 'page' : undefined}
-                                    className={`
-                                        relative flex items-center gap-3 py-2.5 rounded-lg transition-all font-semibold tracking-wide focus:outline-none focus-visible:ring-2 focus-visible:ring-white/60 ${item.child ? 'min-h-[44px] pl-10 pr-3 text-[12px]' : `px-3 text-[13px] ${sidebarCollapsed ? 'justify-center' : ''}`}
-                                        ${isActive
-                                            ? 'bg-white/15 text-white shadow-sm'
-                                            : 'text-white/50 hover:text-white/90 hover:bg-white/8'
-                                        }
-                                    `}
-                                >
-                                    {isActive && (
-                                        <div className="absolute left-0 top-1/2 -translate-y-1/2 w-[3px] h-5 bg-[var(--color-accent)] rounded-r-full" />
-                                    )}
-                                    {item.child
-                                        ? <span aria-hidden="true" className="absolute left-6 top-1/2 -translate-y-1/2 w-1.5 h-1.5 rounded-full bg-current opacity-60" />
-                                        : <span className="flex-shrink-0">{ICONS[item.icon ?? item.name] || ICONS_EXTRA[item.icon ?? item.name]}</span>}
-                                    {!sidebarCollapsed && <span>{item.label}</span>}
-                                </Link>
+                                <div key={item.name} className="flex flex-col gap-0.5">
+                                    <div className={`flex items-stretch rounded-lg transition-all ${itemActivo(item, url, sidebarCollapsed) ? 'bg-white/15 shadow-sm' : 'hover:bg-white/8'}`}>
+                                        {enlaceMenu(item, true)}
+                                        <button
+                                            type="button"
+                                            onClick={alternarSubmenuMapa}
+                                            aria-expanded={submenuMapaAbierto}
+                                            aria-controls={SUBMENU_MAPA_ID}
+                                            aria-disabled={en2027 ? true : undefined}
+                                            aria-label={submenuMapaAbierto ? 'Ocultar submenú de Mapa Politico' : 'Mostrar submenú de Mapa Politico'}
+                                            title={en2027 ? 'Abierto mientras ves 2027' : undefined}
+                                            className="relative w-10 flex-shrink-0 flex items-center justify-center rounded-r-lg text-white/60 hover:text-white hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white/60 transition-colors before:content-[''] before:absolute before:inset-x-0 before:-inset-y-1"
+                                        >
+                                            <svg className={`w-4 h-4 motion-safe:transition-transform motion-safe:duration-150 ${submenuMapaAbierto ? '' : '-rotate-90'}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5} aria-hidden="true" focusable="false"><path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" /></svg>
+                                        </button>
+                                    </div>
+                                    <div id={SUBMENU_MAPA_ID} hidden={!submenuMapaAbierto} className={submenuMapaAbierto ? 'submenu-abre' : undefined}>
+                                        {enlaceMenu(hijo)}
+                                    </div>
+                                </div>
                             );
                         })}
                     </nav>

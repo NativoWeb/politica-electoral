@@ -1,6 +1,6 @@
 import AppLayout from '@/Layouts/AppLayout';
 import { Head, router, usePage } from '@inertiajs/react';
-import { useState, useMemo, useEffect, useCallback } from 'react';
+import { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { downloadMunicipio, downloadProvincia, isDownloaded, getAllOfflineData } from '@/lib/offlineDb';
 import { fmt, partyLogo, partyColor, partyKey } from '@/lib/electoral';
 import { apiFetch } from '@/lib/api';
@@ -18,6 +18,7 @@ import { MODOS_ALCANCE, conteoPorOrigen, esModoAlcance, etiquetaModoAlcance, tex
 import { useCampaign, useCreateBlocked } from '@/lib/campaign';
 import { esVista2027, RUTA_MAPA } from '@/lib/vista2027';
 import Cupos2027 from '@/Components/Cupos2027';
+import Pastillas2027 from '@/Components/Pastillas2027';
 
 const TIPO_ICONS = {
     'Alcaldía': (
@@ -352,6 +353,9 @@ export default function MapaPolitico({ data: serverData = [], municipios = [], p
     // Not while the superadmin's header shows another group (the server refuses it too).
     const createBlocked = useCreateBlocked();
     const [selectedCargos, setSelectedCargos] = useState(serverFilters.cargo ? serverFilters.cargo.split(',') : []);
+    const cargoTimer = useRef(null);
+    const aplicarRef = useRef(null);
+    const enviadoRef = useRef(null);
     const [filtersOpen, setFiltersOpen] = useState(false);
     const [offlineStatus, setOfflineStatus] = useState('idle');
     const [isOnline, setIsOnline] = useState(typeof navigator !== 'undefined' ? navigator.onLine : true);
@@ -514,8 +518,11 @@ export default function MapaPolitico({ data: serverData = [], municipios = [], p
     useEffect(() => {
         setLocalSearch(filters.search ?? '');
         setSelectedProv(filters.provincia ?? '');
-        setSelectedCargos(filters.cargo ? filters.cargo.split(',') : []);
-    }, [filters.search, filters.provincia, filters.cargo]);
+    }, [filters.search, filters.provincia]);
+    // The server's cargo comes back after each visit; while a change of the user is waiting to be sent it must not undo it.
+    useEffect(() => {
+        if (!cargoTimer.current) setSelectedCargos(filters.cargo ? filters.cargo.split(',') : []);
+    }, [filters.cargo]);
 
     const filteredMunicipios = useMemo(() => {
         if (!selectedProv) return municipios;
@@ -586,19 +593,27 @@ export default function MapaPolitico({ data: serverData = [], municipios = [], p
     }, [data, showSections]);
 
     function applyFilters(overrides = {}) {
-        const params = {
+        // This request carries the cargo of the screen (selectedCargos), so a cargo change still waiting for its timer is
+        // sent here and the timer is dropped.
+        clearTimeout(cargoTimer.current);
+        cargoTimer.current = null;
+        // The filters of a request still in flight come before the server's (they have not come back yet).
+        const base = enviadoRef.current ?? {
             municipio: filters.municipio,
             tipo: filters.tipo ?? 'todos',
-            cargo: filters.cargo,
             partido: filters.partido,
             barrio: filters.barrio,
             destacado: filters.destacado,
             profesion: filters.profesion,
-            search: localSearch || undefined,
-            provincia: selectedProv || undefined,
             estado: filters.estado && filters.estado !== 'activos' ? filters.estado : undefined,
             campana: filters.campana,
             alcance: esModoAlcance(filters.alcance) ? filters.alcance : undefined,
+        };
+        const params = {
+            ...base,
+            cargo: selectedCargos.length ? selectedCargos.join(',') : undefined,
+            search: localSearch || undefined,
+            provincia: selectedProv || undefined,
             ...overrides,
         };
         // The alcance político only means something inside a municipio.
@@ -610,14 +625,34 @@ export default function MapaPolitico({ data: serverData = [], municipios = [], p
             return;
         }
 
-        router.get('/mapa-politico', params, { preserveState: true, replace: true });
+        enviadoRef.current = params;
+        router.get('/mapa-politico', params, {
+            preserveState: true,
+            replace: true,
+            onFinish: () => { if (enviadoRef.current === params) enviadoRef.current = null; },
+        });
     }
+
+    // The Cargo list, its chips and the 2027 pills all go through here: the screen answers at once (selectedCargos) and the
+    // server is asked once, a moment after the last change, so several quick taps are not lost to a slow answer.
+    aplicarRef.current = applyFilters;
+    function cambiarCargos(lista) {
+        setSelectedCargos(lista);
+        clearTimeout(cargoTimer.current);
+        const enviar = () => { cargoTimer.current = null; aplicarRef.current({ cargo: lista.length ? lista.join(',') : undefined }); };
+        if (!isOnline) { cargoTimer.current = null; enviar(); return; }
+        cargoTimer.current = setTimeout(enviar, 500);
+    }
+    useEffect(() => () => clearTimeout(cargoTimer.current), []);
 
     function handleSearch(e) {
         if (e.key === 'Enter') applyFilters({ search: localSearch || undefined });
     }
 
     function clearAllFilters() {
+        clearTimeout(cargoTimer.current);
+        cargoTimer.current = null;
+        enviadoRef.current = null;
         setLocalSearch(''); setSelectedProv(''); setSelectedCargos([]); setLocalFilters({}); setFiltersOpen(false);
         if (isOnline) router.get('/mapa-politico', {}, { preserveState: false });
     }
@@ -627,7 +662,7 @@ export default function MapaPolitico({ data: serverData = [], municipios = [], p
     if (selectedProv) activeChips.push({ key: 'prov', label: selectedProv, onRemove: () => { setSelectedProv(''); applyFilters({ provincia: undefined, municipio: undefined }); } });
     if (filters.municipio) activeChips.push({ key: 'mun', label: municipios.find(m => m.id === filters.municipio)?.name || 'Municipio', onRemove: () => applyFilters({ municipio: undefined }) });
     if (filters.tipo && filters.tipo !== 'todos') filters.tipo.split(',').filter(t => tipoOptions.some(o => o.value === t)).forEach(t => activeChips.push({ key: `tipo-${t}`, label: tipoOptions.find(o => o.value === t).label, onRemove: () => applyFilters({ tipo: removeFromList(filters.tipo, t) || 'todos' }) }));
-    if (filters.cargo) filters.cargo.split(',').forEach(c => activeChips.push({ key: `cargo-${c}`, label: c, onRemove: () => { const next = removeFromList(filters.cargo, c); setSelectedCargos(next ? next.split(',') : []); applyFilters({ cargo: next }); } }));
+    selectedCargos.forEach(c => activeChips.push({ key: `cargo-${c}`, label: c, onRemove: () => cambiarCargos(selectedCargos.filter(x => x !== c)) }));
     if (filters.municipio && esModoAlcance(filters.alcance)) activeChips.push({ key: 'alcance', label: etiquetaModoAlcance(filters.alcance), onRemove: () => applyFilters({ alcance: undefined }) });
     if (filters.partido) activeChips.push({ key: 'partido', label: filters.partido, onRemove: () => applyFilters({ partido: undefined }) });
     if (filters.profesion) activeChips.push({ key: 'profesion', label: filters.profesion, onRemove: () => applyFilters({ profesion: undefined }) });
@@ -781,8 +816,8 @@ export default function MapaPolitico({ data: serverData = [], municipios = [], p
                                     const normal = opts.filter(c => !highlightedNames.has(c));
                                     return [...highlighted, ...normal.sort()];
                                 })()}
-                                selected={filters.cargo}
-                                onChange={val => { setSelectedCargos(val ? val.split(',') : []); applyFilters({ cargo: val }); }}
+                                selected={selectedCargos.join(',') || undefined}
+                                onChange={val => cambiarCargos(val ? val.split(',') : [])}
                                 multi={true}
                                 highlightedOptions={(cargoCategorias || []).filter(c => c.is_highlighted).map(c => c.name)}
                             />
@@ -922,7 +957,12 @@ export default function MapaPolitico({ data: serverData = [], municipios = [], p
             </div>
             </div>
 
-            {resumen2027 && <div className="px-4 pt-4"><Cupos2027 resumen={resumen2027} /></div>}
+            {(resumen2027 || vista2027) && (
+                <div className="px-4 pt-4 space-y-3">
+                    {resumen2027 && <Cupos2027 resumen={resumen2027} onElegirCargo={cambiarCargos} cargosActivos={selectedCargos} />}
+                    {vista2027 && <Pastillas2027 cargos={selectedCargos} onElegir={cambiarCargos} />}
+                </div>
+            )}
 
             {/* Contenido principal */}
             {showSections && (data.length > 0 || cutSections.length > 0) ? (

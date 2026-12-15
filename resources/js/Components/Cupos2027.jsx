@@ -1,5 +1,5 @@
 import ProgressRing from '@/Components/ProgressRing';
-import { esProvisional, estadoCupos, textoAnillo } from '@/lib/vista2027';
+import { PASTILLAS_2027, esProvisional, estadoCupos, lineasVisibles, pastillaActiva, textoAnillo } from '@/lib/vista2027';
 
 const fmt = (n) => Number(n ?? 0).toLocaleString('es-CO');
 const plural = (n, uno, varios) => `${fmt(n)} ${n === 1 ? uno : varios}`;
@@ -23,7 +23,8 @@ function Chip({ tipo, children }) {
     );
 }
 
-function TarjetaCupos({ linea, incompletos = 0 }) {
+function TarjetaCupos({ linea, incompletos = 0, onElegir = null, soloEste = false }) {
+    const pastilla = PASTILLAS_2027.find(p => p.clave === linea.clave);
     const est = estadoCupos(linea);
     const alcaldia = linea.clave === 'alcaldia';
     const etiqueta = linea.ambito ? `${linea.etiqueta} (${linea.ambito})` : linea.etiqueta;
@@ -34,7 +35,16 @@ function TarjetaCupos({ linea, incompletos = 0 }) {
             : alcaldia ? `${linea.cupos === 1 ? 'Municipio' : 'Municipios'} con candidato: ${fmt(linea.tenemos)} de ${fmt(linea.cupos)}` : `Tenemos ${fmt(linea.tenemos)} de ${fmt(linea.cupos)}`;
 
     return (
-        <li className="bg-white rounded-xl border border-[var(--color-line)] p-4 flex flex-col gap-3" data-linea={linea.clave}>
+        <li className={`relative bg-white rounded-xl border p-4 flex flex-col gap-3 ${soloEste ? 'border-[var(--color-primary)] ring-1 ring-[var(--color-primary)]' : 'border-[var(--color-line)]'} ${onElegir && pastilla ? 'hover:border-[var(--color-primary)]' : ''}`} data-linea={linea.clave}>
+            {onElegir && pastilla && (
+                <button
+                    type="button"
+                    onClick={() => onElegir([pastilla.cargo])}
+                    aria-pressed={soloEste}
+                    aria-label={`Ver solo candidatos de ${pastilla.etiqueta}`}
+                    className="absolute inset-0 z-10 rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] focus-visible:ring-offset-2"
+                />
+            )}
             <div className="flex items-center gap-4">
                 {!sinDato && (
                     <div role="img" aria-label={textoAnillo(linea)} className="flex-shrink-0">
@@ -68,9 +78,11 @@ function TarjetaCupos({ linea, incompletos = 0 }) {
 
 // «Cupos 2027» of the Mapa Político 2027 view: how many of the allowed cupos the grupo político already covers with
 // candidates (resumen2027 of the server). Nothing is drawn without it. The note takes `fuente` as the server sends it.
-export default function Cupos2027({ resumen }) {
+export default function Cupos2027({ resumen, onElegirCargo = null, cargosActivos = [] }) {
+    const activa = pastillaActiva(cargosActivos);
     if (!resumen) return null;
-    const lineas = resumen.lineas ?? [];
+    // Only the lines of the selected cargos; the server always sends the five.
+    const lineas = lineasVisibles(resumen.lineas ?? [], cargosActivos);
     const sinTope = lineas.filter(l => estadoCupos(l).tipo === 'sinTope');
     const conCupos = lineas.filter(l => estadoCupos(l).tipo !== 'sinTope');
     const vacio = lineas.length > 0 && lineas.every(l => !l.tenemos);
@@ -89,7 +101,7 @@ export default function Cupos2027({ resumen }) {
 
             {conCupos.length > 0 && (
                 <ul className="mt-3 grid grid-cols-1 lg:grid-cols-3 gap-3">
-                    {conCupos.map(l => <TarjetaCupos key={l.clave} linea={l} incompletos={resumen.incompletos} />)}
+                    {conCupos.map(l => <TarjetaCupos key={l.clave} linea={l} incompletos={resumen.incompletos} onElegir={onElegirCargo} soloEste={activa === l.clave} />)}
                 </ul>
             )}
 
@@ -107,7 +119,7 @@ export default function Cupos2027({ resumen }) {
 
             <p className="mt-3 text-[12px] text-[var(--color-ink-soft)]">
                 {resumen.fuente}. Se actualiza con los candidatos 2027 y los filtros de territorio.
-                {resumen.incompletos > 0 && ` ${plural(resumen.incompletos, 'municipio sin dato de cupos', 'municipios sin dato de cupos')}.`}
+                {resumen.incompletos > 0 && lineas.some(l => l.clave === 'alcaldia' || l.clave === 'concejo') && ` ${plural(resumen.incompletos, 'municipio sin dato de cupos', 'municipios sin dato de cupos')}.`}
             </p>
         </section>
     );

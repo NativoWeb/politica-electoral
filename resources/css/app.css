@@ -52,6 +52,15 @@
     animation: slide-up 0.3s ease-out;
 }
 
+/* Side menu: the 2027 submenu fades in when unfolded (not with reduced motion). */
+@keyframes submenu-abre {
+    from { opacity: 0; transform: translateY(-4px); }
+    to { opacity: 1; transform: translateY(0); }
+}
+@media (prefers-reduced-motion: no-preference) {
+    .submenu-abre { animation: submenu-abre 0.15s ease-out; }
+}
+
 /* Tablero de la campaña: Leaflet's zoom buttons at 48 px for older users (only inside the tablero map). */
 .tablero-mapa .leaflet-touch .leaflet-bar a,
 .tablero-mapa .leaflet-bar a {
