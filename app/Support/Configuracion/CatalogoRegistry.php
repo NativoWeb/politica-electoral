@@ -99,6 +99,26 @@ class CatalogoRegistry
                 ['afiliado', 'Afiliado'], ['empleado', 'Empleado'], ['otro', 'Otro'],
             ],
         ],
+        'ayuda_tipos' => [
+            'nombre' => 'Tipos de ayuda',
+            'descripcion' => 'Módulo Ayudas: qué clase de ayuda o traslado se solicita.',
+            'uso' => ['ayudas', 'tipo'],
+            'codigo' => true,
+            'opciones' => [
+                ['salud', 'Salud: traslado o atención'], ['educacion', 'Educación: ubicación docente'],
+                ['traslado_policial', 'Traslado de policía'], ['otro', 'Otra'],
+            ],
+        ],
+        'ayuda_entidades' => [
+            'nombre' => 'Entidades que gestionan la ayuda',
+            'descripcion' => 'Módulo Ayudas: quién atiende o gestiona la solicitud.',
+            'uso' => ['ayudas', 'entidad'],
+            'codigo' => true,
+            'opciones' => [
+                ['gobernacion', 'Gobernación de Santander'], ['hospital', 'Hospital o clínica'], ['gestor', 'Médico o gestor'],
+                ['policia', 'Policía Nacional'], ['otra', 'Otra'],
+            ],
+        ],
     ];
 
     // Lists that already have their own screen: the Centro only links to them.

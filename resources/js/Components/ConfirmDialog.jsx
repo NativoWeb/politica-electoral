@@ -9,7 +9,7 @@ export default function ConfirmDialog({ title, message, confirmLabel, cancelLabe
         <>
             <div className="fixed inset-0 bg-black/50 z-[60]" onClick={onCancel} />
             <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 pointer-events-none">
-                <div ref={dialogRef} role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-message" onKeyDown={e => { if (e.key === 'Escape') onCancel(); }} className="pointer-events-auto bg-white rounded-2xl shadow-2xl w-full max-w-[380px] overflow-hidden">
+                <div ref={dialogRef} role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-message" onKeyDown={e => { if (e.key === 'Escape') { e.preventDefault(); onCancel(); } }} className="pointer-events-auto bg-white rounded-2xl shadow-2xl w-full max-w-[380px] overflow-hidden">
                     <div className="px-6 pt-6 pb-4 text-center">
                         <h3 id="confirm-title" className="text-[18px] font-extrabold text-[var(--color-ink)]">{title}</h3>
                         <p id="confirm-message" className="text-[15px] text-[var(--color-ink-soft)] mt-2 leading-relaxed">{message}</p>

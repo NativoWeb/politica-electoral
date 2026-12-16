@@ -8,6 +8,8 @@ import ContactosManager from '@/Components/ContactosManager';
 import InfoPoliticaManager from '@/Components/InfoPoliticaManager';
 import TagsPanel from '@/Components/TagsPanel';
 import PersonaEventos from '@/Components/Eventos/PersonaEventos';
+import PersonaAyudas from '@/Components/Ayudas/PersonaAyudas';
+import { puedeVerAyudas } from '@/lib/ayudas';
 import PersonaOrganizaciones, { canSeeEmpresarios } from '@/Components/Empresarios/PersonaOrganizaciones';
 import CampaignChip, { NoWritePermissionNotice, ReadOnlyCampaignNotice } from '@/Components/CampaignChip';
 import UnificarModal from '@/Components/UnificarModal';
@@ -131,6 +133,8 @@ export default function PersonaPanel({ personId, onClose, onSaved, cargosPorTipo
     const catalogos = useCatalogos();
     const canSeeEventos = canSeeEventAttendees(authUser);
     const canSeeOrganizaciones = canSeeEmpresarios(authUser);
+    const [ayudasBloqueadas, setAyudasBloqueadas] = useState(false);
+    const canSeeAyudas = puedeVerAyudas(authUser) && !ayudasBloqueadas;
     const [showUnificar, setShowUnificar] = useState(false);
     // The record a cédula clash named: "Unificar" opens on it, already chosen.
     const [unificarCon, setUnificarCon] = useState(null);
@@ -557,7 +561,8 @@ export default function PersonaPanel({ personId, onClose, onSaved, cargosPorTipo
     // Only a lider ficha takes part in events (attendees and organizers link to lideres), and only online.
     const showEventos = canSeeEventos && data.source === 'lider' && !data._offline;
     const showOrganizaciones = canSeeOrganizaciones && data.source === 'lider' && !data._offline;
-    const tabsWithCounts = [...TABS, ...(showEventos ? [{ key: 'eventos', label: 'Eventos' }] : []), ...(showOrganizaciones ? [{ key: 'empresas', label: 'Empresas y gremios' }] : [])].map(t => {
+    const showAyudas = canSeeAyudas && data.source === 'lider' && !data._offline;
+    const tabsWithCounts = [...TABS, ...(showEventos ? [{ key: 'eventos', label: 'Eventos' }] : []), ...(showOrganizaciones ? [{ key: 'empresas', label: 'Empresas y gremios' }] : []), ...(showAyudas ? [{ key: 'ayudas', label: 'Ayudas' }] : [])].map(t => {
         if (t.key === 'nexos') return { ...t, count: data.nexos?.length ?? 0 };
         if (t.key === 'contactos') return { ...t, count: (data.contactos?.length ?? 0) };
         if (t.key === 'politica') return { ...t, count: (data.info_politica?.length ?? 0) };
@@ -1453,6 +1458,9 @@ export default function PersonaPanel({ personId, onClose, onSaved, cargosPorTipo
 
                         {/* ── EMPRESAS Y GREMIOS ── */}
                         {activeTab === 'empresas' && showOrganizaciones && <PersonaOrganizaciones liderId={data.id} />}
+
+                        {/* ── AYUDAS ── */}
+                        {activeTab === 'ayudas' && showAyudas && <PersonaAyudas liderId={data.id} onSinPermiso={() => { setAyudasBloqueadas(true); setActiveTab('basicos'); }} />}
 
                         {/* ── OPCIONES ── */}
                         {activeTab === 'opciones' && (

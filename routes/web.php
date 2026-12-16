@@ -11,6 +11,7 @@ use App\Http\Controllers\Admin\WhatsAppController;
 use App\Http\Controllers\Admin\WhatsAppTemplateController;
 use App\Http\Controllers\AdminController;
 use App\Http\Controllers\Auth\LoginController;
+use App\Http\Controllers\AyudaController;
 use App\Http\Controllers\CampanaEventosController;
 use App\Http\Controllers\CampanaTableroController;
 use App\Http\Controllers\CargoCategoryController;
@@ -47,6 +48,7 @@ use App\Http\Controllers\TerritoryController;
 use App\Http\Controllers\UnificarController;
 use App\Http\Controllers\VotanteController;
 use App\Http\Controllers\WhatsAppLinkController;
+use App\Http\Middleware\NoStoreResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Route;
@@ -228,6 +230,26 @@ Route::middleware(['auth', 'password.changed', 'audit'])->group(function () {
             });
             Route::get('/{id}/tablero/exportar.xlsx', [CampanaTableroController::class, 'excel'])->name('tablero.excel')->whereUuid('id');
             Route::get('/{id}/tablero/exportar.pdf', [CampanaTableroController::class, 'pdf'])->name('tablero.pdf')->whereUuid('id');
+        });
+    });
+
+    // Ayudas y traslados (docs/ayudas.md): seen with view.ayudas, written with manage.ayudas in the own grupo político;
+    // campaign, territory and soft delete are checked in AyudaScope. No-store on every response (personal data of third parties).
+    Route::prefix('ayudas')->name('ayudas.')->middleware(NoStoreResponse::class)->group(function () {
+        Route::middleware('permission:view.ayudas')->group(function () {
+            Route::get('/', [AyudaController::class, 'index'])->name('index');
+            Route::get('/lista', [AyudaController::class, 'lista'])->name('lista');
+            Route::get('/exportar', [AyudaController::class, 'exportar'])->name('exportar');
+            Route::get('/persona/{liderId}', [AyudaController::class, 'persona'])->name('persona')->whereUuid('liderId');
+            Route::get('/{id}', [AyudaController::class, 'show'])->name('show')->whereUuid('id');
+        });
+
+        Route::middleware(['can.write', 'permission:manage.ayudas', 'grupo.propio'])->group(function () {
+            Route::post('/', [AyudaController::class, 'store'])->name('store');
+            Route::put('/{id}', [AyudaController::class, 'update'])->name('update')->whereUuid('id');
+            Route::put('/{id}/estado', [AyudaController::class, 'estado'])->name('estado')->whereUuid('id');
+            Route::post('/{id}/seguimientos', [AyudaController::class, 'seguimiento'])->name('nota')->whereUuid('id');
+            Route::delete('/{id}', [AyudaController::class, 'destroy'])->name('destroy')->whereUuid('id');
         });
     });
 

@@ -1,0 +1,203 @@
+// Módulo Ayudas: solicitudes de ayuda y traslados. Estados, consultas, rótulos por tipo y carga útil del formulario.
+
+export const ESTADOS_ORDEN = ['solicitada', 'en_tramite', 'realizada', 'no_concedida'];
+
+export const ESTADO_ETIQUETA = {
+    solicitada: 'Solicitada',
+    en_tramite: 'En trámite',
+    realizada: 'Realizada',
+    no_concedida: 'No concedida',
+};
+
+export const ESTADO_CLASES = {
+    solicitada: 'bg-gray-100 border-gray-400 text-gray-800',
+    en_tramite: 'bg-amber-50 border-amber-500 text-amber-900',
+    realizada: 'bg-emerald-50 border-emerald-600 text-emerald-900',
+    no_concedida: 'bg-rose-50 border-rose-500 text-rose-900',
+};
+
+export const ESTADOS_CERRADOS = ['realizada', 'no_concedida'];
+
+export const FILTROS_CLAVES = ['municipio', 'estado', 'tipo', 'entidad', 'desde', 'hasta', 'q', 'prioritaria', 'page'];
+
+export const FILTROS_VACIOS = Object.freeze({ municipio: '', estado: '', tipo: '', entidad: '', desde: '', hasta: '', q: '', prioritaria: '', page: '' });
+
+const lleno = v => v !== null && v !== undefined && v !== '' && v !== false;
+
+// Filters as they live in the URL: only the filled ones, in a fixed order.
+export function filtrosActivos(filtros = {}) {
+    const out = {};
+    FILTROS_CLAVES.forEach(k => {
+        const v = filtros[k];
+        if (!lleno(v)) return;
+        if (k === 'page' && Number(v) <= 1) return;
+        out[k] = k === 'prioritaria' ? '1' : String(v);
+    });
+    return out;
+}
+
+export function consulta(filtros = {}) {
+    return new URLSearchParams(filtrosActivos(filtros)).toString();
+}
+
+export function urlLista(filtros) {
+    const q = consulta(filtros);
+    return q ? `/ayudas/lista?${q}` : '/ayudas/lista';
+}
+
+export function urlExportar(filtros) {
+    const q = consulta({ ...filtros, page: '' });
+    return q ? `/ayudas/exportar?${q}` : '/ayudas/exportar';
+}
+
+// How many filters (without the page) are on.
+export function cantidadFiltros(filtros = {}) {
+    return Object.keys(filtrosActivos({ ...filtros, page: '' })).length;
+}
+
+export function filtrosDesde(props = {}) {
+    return { ...FILTROS_VACIOS, ...filtrosActivos(props) };
+}
+
+export const tipoClave = tipo => {
+    const texto = `${tipo?.codigo ?? ''} ${tipo?.etiqueta ?? ''}`.toLowerCase();
+    if (/polic/.test(texto)) return 'policia';
+    if (/docent|maestr|profesor/.test(texto)) return 'docente';
+    if (/salud|hospital|medic/.test(texto)) return 'salud';
+    return 'otra';
+};
+
+// Labels and help of the guided form change with the tipo that was chosen.
+const TEXTOS_TIPO = {
+    salud: {
+        solicitante: 'Persona que solicita la ayuda',
+        beneficiario: 'Paciente (para quién es la ayuda)',
+        entidadDetalle: 'Hospital, ciudad o médico',
+        entidadDetalleAyuda: 'Ejemplo: Hospital de la ciudad de destino, o el nombre del médico.',
+        descripcion: 'Qué necesita el paciente',
+        detalle: 'Detalle de la gestión',
+        detalleAyuda: 'EPS, clínica, motivo de la atención y quién acompaña al paciente.',
+        detallePlaceholder: 'EPS, clínica, motivo y acompañante',
+    },
+    docente: {
+        solicitante: 'Persona que solicita la ayuda',
+        beneficiario: 'Docente (para quién es la ayuda)',
+        entidadDetalle: 'Colegio, municipio o sede deseada',
+        entidadDetalleAyuda: 'A dónde quiere ser ubicado el docente.',
+        descripcion: 'Qué necesita el docente',
+        detalle: 'Detalle de la gestión',
+        detalleAyuda: 'Cargo, sede actual, sede deseada y motivo.',
+        detallePlaceholder: 'Cargo, sede actual, sede deseada y motivo',
+    },
+    policia: {
+        solicitante: 'Policía que solicita el traslado',
+        beneficiario: 'Policía que sería trasladado',
+        entidadDetalle: 'Unidad o ciudad de destino',
+        entidadDetalleAyuda: 'Dónde pide quedar el policía.',
+        descripcion: 'Motivo del traslado',
+        detalle: 'Datos del policía y del traslado',
+        detalleAyuda: 'Grado, placa, unidad actual y destino solicitado.',
+        detallePlaceholder: 'Grado, placa, unidad actual y destino solicitado',
+    },
+    otra: {
+        solicitante: 'Persona que solicita la ayuda',
+        beneficiario: 'Para quién es la ayuda',
+        entidadDetalle: 'Detalle de la entidad',
+        entidadDetalleAyuda: 'Oficina, persona de contacto o ciudad, si aplica.',
+        descripcion: 'Qué se necesita',
+        detalle: 'Detalle de la gestión',
+        detalleAyuda: 'Cualquier dato que ayude a hacer el seguimiento.',
+        detallePlaceholder: 'Escriba aquí los datos que ayuden a hacer el seguimiento',
+    },
+};
+
+export const textosTipo = tipo => TEXTOS_TIPO[tipoClave(tipo)] ?? TEXTOS_TIPO.otra;
+
+export const formVacio = () => ({
+    tipo: '', estado: 'solicitada', entidad: '', entidad_detalle: '', fecha_solicitud: '', prioritaria: false,
+    descripcion: '', detalle: '',
+    solicitante_nombre: '', solicitante_telefono: '', solicitante_lider_id: null,
+    beneficiario_nombre: '', beneficiario_cedula: '', beneficiario_telefono: '', beneficiario_lider_id: null,
+    geographic_unit_id: '',
+});
+
+const txt = v => (v === null || v === undefined ? '' : String(v));
+
+export function formDesdeAyuda(a) {
+    return {
+        tipo: a.tipo?.codigo ?? '', estado: a.estado?.codigo ?? 'solicitada',
+        entidad: a.entidad?.codigo ?? '', entidad_detalle: txt(a.entidad_detalle),
+        fecha_solicitud: txt(a.fecha_solicitud), prioritaria: !!a.prioritaria,
+        descripcion: txt(a.descripcion), detalle: txt(a.detalle),
+        solicitante_nombre: txt(a.solicitante?.nombre), solicitante_telefono: txt(a.solicitante?.telefono), solicitante_lider_id: a.solicitante?.lider_id ?? null,
+        beneficiario_nombre: txt(a.beneficiario?.nombre), beneficiario_cedula: txt(a.beneficiario?.cedula),
+        beneficiario_telefono: txt(a.beneficiario?.telefono), beneficiario_lider_id: a.beneficiario?.lider_id ?? null,
+        geographic_unit_id: a.municipio?.id ?? '',
+    };
+}
+
+// Empty text goes as null so an edit can clear a field.
+export function cargaUtil(form, token, { incluirEstado = true } = {}) {
+    const vacioNulo = v => (txt(v).trim() === '' ? null : txt(v).trim());
+    // Phones and cédula go without spaces, dots or dashes (the server accepts only digits and an optional +).
+    const numero = v => { const n = txt(v).replace(/[\s.\-()]/g, ''); return n === '' ? null : n; };
+    const carga = {
+        tipo: form.tipo,
+        entidad: vacioNulo(form.entidad),
+        entidad_detalle: vacioNulo(form.entidad_detalle),
+        fecha_solicitud: vacioNulo(form.fecha_solicitud),
+        prioritaria: !!form.prioritaria,
+        descripcion: vacioNulo(form.descripcion),
+        detalle: vacioNulo(form.detalle),
+        solicitante_nombre: txt(form.solicitante_nombre).trim(),
+        solicitante_telefono: numero(form.solicitante_telefono),
+        solicitante_lider_id: form.solicitante_lider_id || null,
+        beneficiario_nombre: vacioNulo(form.beneficiario_nombre),
+        beneficiario_cedula: numero(form.beneficiario_cedula),
+        beneficiario_telefono: numero(form.beneficiario_telefono),
+        beneficiario_lider_id: form.beneficiario_lider_id || null,
+        geographic_unit_id: form.geographic_unit_id || null,
+        request_token: token,
+    };
+    if (incluirEstado) carga.estado = form.estado || 'solicitada';
+    return carga;
+}
+
+export function validar(form, { municipioObligatorio = false } = {}) {
+    const errores = {};
+    if (!form.tipo) errores.tipo = 'Elija qué tipo de ayuda es.';
+    if (!txt(form.solicitante_nombre).trim()) errores.solicitante_nombre = 'Escriba el nombre de quien solicita la ayuda.';
+    if (municipioObligatorio && !form.geographic_unit_id) errores.geographic_unit_id = 'Elija el municipio: su territorio es limitado y la ayuda debe quedar en uno de sus municipios.';
+    return errores;
+}
+
+export const sinPuntoFinal = t => String(t ?? '').trim().replace(/[\s.!:;,]+$/, '').toLowerCase();
+
+// The page asked for: from the props, else from the URL (reload on /ayudas?page=3, Back button).
+export function paginaDe(props = {}) {
+    if (props.page) return String(props.page);
+    if (typeof window === 'undefined') return '';
+    const n = Number(new URLSearchParams(window.location.search).get('page'));
+    return Number.isInteger(n) && n > 1 ? String(n) : '';
+}
+
+export const nuevoToken = () => {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
+        const r = Math.floor(Math.random() * 16);
+        return (c === 'x' ? r : (r % 4) + 8).toString(16);
+    });
+};
+
+// Reopening: a closed ayuda going back to an open state.
+export const esReapertura = (anterior, nuevo) => ESTADOS_CERRADOS.includes(anterior) && ['solicitada', 'en_tramite'].includes(nuevo);
+
+export const puedeVerAyudas = user => {
+    const perms = user?.permissions || [];
+    return !!user?.isSuperadmin || perms.includes('*') || perms.includes('view.ayudas');
+};
+
+export const puedeGestionarAyudas = user => {
+    const perms = user?.permissions || [];
+    return !!user?.isSuperadmin || perms.includes('*') || perms.includes('manage.ayudas');
+};

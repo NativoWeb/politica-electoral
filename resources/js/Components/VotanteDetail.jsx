@@ -4,6 +4,8 @@ import VotanteContactos from '@/Components/VotanteContactos';
 import VotanteInfoPolitica from '@/Components/VotanteInfoPolitica';
 import CampaignChip, { NoWritePermissionNotice, ReadOnlyCampaignNotice } from '@/Components/CampaignChip';
 import PersonaEventos from '@/Components/Eventos/PersonaEventos';
+import PersonaAyudas from '@/Components/Ayudas/PersonaAyudas';
+import { puedeVerAyudas } from '@/lib/ayudas';
 import PersonaOrganizaciones, { canSeeEmpresarios } from '@/Components/Empresarios/PersonaOrganizaciones';
 import UnificarModal from '@/Components/UnificarModal';
 import ReferenteFields from '@/Components/ReferenteFields';
@@ -138,6 +140,8 @@ export default function VotanteDetail({
     const authUser = usePage().props.auth?.user;
     const catalogos = useCatalogos();
     const canSeeEventos = canSeeEventAttendees(authUser);
+    const [ayudasBloqueadas, setAyudasBloqueadas] = useState(false);
+    const canSeeAyudas = puedeVerAyudas(authUser) && !ayudasBloqueadas;
     const canSeeOrganizaciones = canSeeEmpresarios(authUser);
     const [showUnificar, setShowUnificar] = useState(false);
     // A save refused because another record holds the cédula: {message, duplicado}, shown until the user acts.
@@ -860,6 +864,13 @@ export default function VotanteDetail({
                 {!creating && canSeeOrganizaciones && data?.id && (
                     <Accordion title="Empresas y gremios">
                         <PersonaOrganizaciones liderId={data.id} compact />
+                    </Accordion>
+                )}
+
+                {/* Ayudas: read only, loaded when the section is opened */}
+                {!creating && canSeeAyudas && data?.id && (
+                    <Accordion title="Ayudas">
+                        <PersonaAyudas liderId={data.id} compact onSinPermiso={() => setAyudasBloqueadas(true)} />
                     </Accordion>
                 )}
 

@@ -36,6 +36,9 @@ return [
             'whatsapp',
             'whatsapp_phone',
             'whatsapp_number',
+            'beneficiario_cedula',
+            'beneficiario_telefono',
+            'solicitante_telefono',
             // The agent's votantes search (a name or a cédula): a cédula keeps its last 4 digits, a name leaves null.
             'q',
             // The search box of Reportes (a name or a cédula), inside the spec of every download.

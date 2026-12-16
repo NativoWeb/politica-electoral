@@ -32,6 +32,7 @@ class AuditActivity
         'asistentes' => 'evento_asistente',
         'importar' => 'evento_importacion',
         'empresarios' => 'organizacion',
+        'ayudas' => 'ayuda',
         'configuracion' => 'configuracion',
     ];
 
@@ -111,6 +112,11 @@ class AuditActivity
 
         // Empresarios y gremios: only which fields were sent (names of representatives, members and actas never reach the log).
         if (str_starts_with((string) $request->route()?->getName(), 'empresarios.')) {
+            return ['campos' => array_keys($data)];
+        }
+
+        // Ayudas y traslados: only which fields were sent; names, cédula, phones, descripción, detalle and notas never reach the log.
+        if (str_starts_with((string) $request->route()?->getName(), 'ayudas.')) {
             return ['campos' => array_keys($data)];
         }
 

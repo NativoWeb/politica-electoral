@@ -1,0 +1,233 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen, cleanup, fireEvent, waitFor, within, act } from '@testing-library/react';
+import { ayuda, catalogos, listaOk, mockFetch, municipios, resp } from './ayudasFixtures';
+
+const visit = vi.hoisted(() => ({ get: vi.fn() }));
+vi.mock('@inertiajs/react', () => ({
+    router: { get: visit.get, reload: vi.fn(), visit: vi.fn(), on: vi.fn(() => () => {}) },
+    Head: () => null,
+    usePage: () => ({ props: {}, url: '/ayudas' }),
+    Link: ({ children, href }) => <a href={href}>{children}</a>,
+}));
+vi.mock('@/Layouts/AppLayout', () => ({ default: ({ children }) => <div>{children}</div> }));
+const descargar = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/exportDownload', () => ({ descargarExportacion: descargar }));
+
+import AyudasIndex from '@/Pages/Ayudas/Index';
+
+const filas = [
+    ayuda(1, { prioritaria: true }),
+    ayuda(2, { fecha_solicitud: null, tipo: { codigo: 'traslado_policia', etiqueta: 'Traslado de policía' }, estado: { codigo: 'en_tramite', etiqueta: 'En trámite' }, solicitante: { nombre: 'Luis Muestra Dos', telefono: null, lider_id: null, lider_nombre: null }, municipio: null }),
+];
+
+function montar(props = {}) {
+    return render(<AyudasIndex catalogos={catalogos} municipios={municipios} permisos={{ gestionar: true }} filtros={{}} {...props} />);
+}
+
+describe('Ayudas: lista', () => {
+    const original = globalThis.fetch;
+    let f;
+    beforeEach(() => {
+        visit.get.mockClear();
+        descargar.mockClear();
+        f = mockFetch([['/ayudas/lista', () => resp(200, listaOk(filas))]]);
+    });
+    afterEach(() => { cleanup(); globalThis.fetch = original; vi.useRealTimers(); });
+
+    it('muestra la fecha con formato dd/mm/aaaa, «Sin fecha», el municipio y la prioridad', async () => {
+        montar();
+        const lista = await screen.findByRole('list', { name: 'Ayudas' });
+        const items = within(lista).getAllByRole('listitem');
+        expect(items).toHaveLength(2);
+        expect(items[0]).toHaveTextContent('05/03/2026');
+        expect(items[0]).toHaveTextContent('Carla Ejemplo Prueba');
+        expect(items[0]).toHaveTextContent('Pedro Inventado Muestra');
+        expect(items[0]).toHaveTextContent('Valleverde');
+        expect(items[0]).toHaveTextContent('Prioritaria');
+        expect(items[1]).toHaveTextContent('Sin fecha');
+        expect(items[1]).toHaveTextContent('Sin municipio');
+        expect(items[1]).not.toHaveTextContent('Prioritaria');
+    });
+
+    it('cada estado lleva ícono y texto, no solo color', async () => {
+        montar();
+        const lista = await screen.findByRole('list', { name: 'Ayudas' });
+        expect(within(lista).getByText('En trámite').parentElement.querySelector('svg')).toBeTruthy();
+        expect(within(lista).getByText('Solicitada').parentElement.querySelector('svg')).toBeTruthy();
+    });
+
+    it('pide la lista sin filtros al abrir', async () => {
+        montar();
+        await screen.findByRole('list', { name: 'Ayudas' });
+        expect(f.mock.calls[0][0]).toBe('/ayudas/lista');
+    });
+
+    it('los filtros construyen la consulta y la URL (Inertia) en orden fijo', async () => {
+        montar();
+        await screen.findByRole('list', { name: 'Ayudas' });
+        fireEvent.change(screen.getByLabelText('Municipio'), { target: { value: 'm-valle' } });
+        await waitFor(() => expect(f.mock.calls.at(-1)[0]).toBe('/ayudas/lista?municipio=m-valle'));
+        fireEvent.change(screen.getByLabelText('Estado'), { target: { value: 'en_tramite' } });
+        fireEvent.change(screen.getByLabelText('Tipo de ayuda'), { target: { value: 'salud' } });
+        fireEvent.change(screen.getByLabelText('Entidad'), { target: { value: 'policia' } });
+        fireEvent.change(screen.getByLabelText('Desde (fecha de solicitud)'), { target: { value: '2026-01-01' } });
+        fireEvent.change(screen.getByLabelText('Hasta'), { target: { value: '2026-02-01' } });
+        fireEvent.click(screen.getByLabelText('Solo prioritarias'));
+        await waitFor(() => expect(f.mock.calls.at(-1)[0]).toBe('/ayudas/lista?municipio=m-valle&estado=en_tramite&tipo=salud&entidad=policia&desde=2026-01-01&hasta=2026-02-01&prioritaria=1'));
+        expect(visit.get.mock.calls.at(-1)[0]).toBe('/ayudas');
+        expect(visit.get.mock.calls.at(-1)[1]).toEqual({ municipio: 'm-valle', estado: 'en_tramite', tipo: 'salud', entidad: 'policia', desde: '2026-01-01', hasta: '2026-02-01', prioritaria: '1' });
+    });
+
+    it('la búsqueda espera una pausa y se manda recortada', async () => {
+        montar();
+        await screen.findByRole('list', { name: 'Ayudas' });
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        fireEvent.change(screen.getByLabelText('Buscar'), { target: { value: ' Carla ' } });
+        expect(f.mock.calls.every(([u]) => !String(u).includes('q='))).toBe(true);
+        await act(async () => { vi.advanceTimersByTime(450); });
+        vi.useRealTimers();
+        await waitFor(() => expect(f.mock.calls.at(-1)[0]).toBe('/ayudas/lista?q=Carla'));
+        expect(visit.get.mock.calls.filter(c => c[1].q === 'Carla')).toHaveLength(1);
+    });
+
+    it('los filtros de la URL llegan activos y «Limpiar filtros» los quita', async () => {
+        montar({ filtros: { estado: 'realizada', page: '2' } });
+        await waitFor(() => expect(f.mock.calls[0][0]).toBe('/ayudas/lista?estado=realizada&page=2'));
+        expect(screen.getByLabelText('Estado')).toHaveValue('realizada');
+        fireEvent.click(screen.getByRole('button', { name: /Limpiar filtros/ }));
+        await waitFor(() => expect(f.mock.calls.at(-1)[0]).toBe('/ayudas/lista'));
+        expect(visit.get).toHaveBeenLastCalledWith('/ayudas', {}, expect.any(Object));
+        expect(screen.getByLabelText('Estado')).toHaveValue('');
+    });
+
+    it('las tarjetas de resumen muestran los números con ícono y filtran al tocarlas', async () => {
+        montar();
+        const grupo = await screen.findByRole('group', { name: 'Resumen por estado' });
+        expect(within(grupo).getByText('Total de ayudas').previousSibling).toHaveTextContent('3');
+        const tramite = within(grupo).getByRole('button', { name: /En trámite/ });
+        expect(tramite).toHaveAttribute('aria-pressed', 'false');
+        expect(tramite.querySelector('svg')).toBeTruthy();
+        fireEvent.click(tramite);
+        await waitFor(() => expect(f.mock.calls.at(-1)[0]).toBe('/ayudas/lista?estado=en_tramite'));
+    });
+
+    it('«Por municipio» va ordenado por total, deja «Sin municipio» al final y filtra al tocar una fila', async () => {
+        montar();
+        const sec = await screen.findByRole('region', { name: 'Por municipio' });
+        const nombres = within(sec).getAllByRole('listitem').map(li => li.textContent);
+        expect(nombres[0]).toContain('Valleverde');
+        expect(nombres[1]).toContain('Riogris');
+        expect(nombres[2]).toContain('Sin municipio');
+        fireEvent.click(within(sec).getByRole('button', { name: /Sin municipio/ }));
+        await waitFor(() => expect(f.mock.calls.at(-1)[0]).toBe('/ayudas/lista?municipio=sin'));
+        fireEvent.click(within(sec).getByRole('button', { name: /Riogris/ }));
+        await waitFor(() => expect(f.mock.calls.at(-1)[0]).toBe('/ayudas/lista?municipio=m-rio'));
+        expect(within(sec).getByRole('button', { name: /Riogris/ })).toHaveAttribute('aria-pressed', 'true');
+    });
+
+    it('la página sale de filtros.page y, si no viene, de la URL', async () => {
+        montar({ filtros: { page: 3 } });
+        await waitFor(() => expect(f.mock.calls[0][0]).toBe('/ayudas/lista?page=3'));
+        cleanup();
+        window.history.pushState({}, '', '/ayudas?page=4');
+        try {
+            montar({ filtros: {} });
+            await waitFor(() => expect(f.mock.calls.at(-1)[0]).toBe('/ayudas/lista?page=4'));
+        } finally { window.history.pushState({}, '', '/'); }
+    });
+
+    it('los municipios muestran su nombre en el filtro', async () => {
+        montar();
+        await screen.findByRole('list', { name: 'Ayudas' });
+        expect(within(screen.getByLabelText('Municipio')).getByText('Riogris')).toBeInTheDocument();
+    });
+
+    it('con territorio limitado no ofrece «Sin municipio» ni en el filtro ni en la tabla; sin limitar, sí', async () => {
+        const { unmount } = montar({ territorio_limitado: true });
+        const sec = await screen.findByRole('region', { name: 'Por municipio' });
+        expect(within(screen.getByLabelText('Municipio')).queryByText('Sin municipio')).toBeNull();
+        expect(within(sec).queryByText('Sin municipio')).toBeNull();
+        expect(within(sec).getByText('Valleverde')).toBeInTheDocument();
+        unmount();
+        montar({ territorio_limitado: false });
+        const sec2 = await screen.findByRole('region', { name: 'Por municipio' });
+        expect(within(screen.getByLabelText('Municipio')).getByText('Sin municipio')).toBeInTheDocument();
+        expect(within(sec2).getByText('Sin municipio')).toBeInTheDocument();
+    });
+
+    it('una página fuera de rango no dice «Página 9 de 2»', async () => {
+        f = mockFetch([['/ayudas/lista', () => resp(200, listaOk(filas, { meta: { page: 9, per_page: 25, total: 30, last_page: 2 } }))]]);
+        montar({ filtros: { page: 9 } });
+        expect(await screen.findByRole('navigation', { name: 'Páginas de ayudas' })).toHaveTextContent('Página 2 de 2');
+    });
+
+    it('pagina con Anterior y Siguiente', async () => {
+        f = mockFetch([['/ayudas/lista', () => resp(200, listaOk(filas, { meta: { page: 1, per_page: 25, total: 60, last_page: 3 } }))]]);
+        montar();
+        const nav = await screen.findByRole('navigation', { name: 'Páginas de ayudas' });
+        expect(nav).toHaveTextContent('Página 1 de 3');
+        expect(within(nav).getByRole('button', { name: 'Anterior' })).toBeDisabled();
+        fireEvent.click(within(nav).getByRole('button', { name: 'Siguiente' }));
+        await waitFor(() => expect(f.mock.calls.at(-1)[0]).toBe('/ayudas/lista?page=2'));
+    });
+
+    it('sin ayudas muestra un mensaje amable, con filtros ofrece limpiarlos', async () => {
+        f = mockFetch([['/ayudas/lista', () => resp(200, listaOk([], { resumen: { total: 0, por_estado: {}, por_municipio: [] } }))]]);
+        const { unmount } = montar();
+        expect(await screen.findByText('Todavía no hay ayudas registradas.')).toBeInTheDocument();
+        unmount();
+        montar({ filtros: { estado: 'realizada' } });
+        expect(await screen.findByText('No hay ayudas con estos filtros.')).toBeInTheDocument();
+    });
+
+    it('una página fuera de rango ofrece volver a la primera', async () => {
+        f = mockFetch([['/ayudas/lista', () => resp(200, listaOk([], { meta: { page: 5, per_page: 25, total: 3, last_page: 1 } }))]]);
+        montar({ filtros: { page: 5 } });
+        fireEvent.click(await screen.findByRole('button', { name: 'Ir a la primera página' }));
+        await waitFor(() => expect(f.mock.calls.at(-1)[0]).toBe('/ayudas/lista'));
+    });
+
+    it('muestra el error del servidor tal cual y permite reintentar', async () => {
+        let n = 0;
+        f = mockFetch([['/ayudas/lista', () => (++n === 1 ? resp(403, { message: 'No tiene permiso para ver las ayudas de este grupo.' }) : resp(200, listaOk(filas)))]]);
+        montar();
+        expect(await screen.findByRole('alert')).toHaveTextContent('No tiene permiso para ver las ayudas de este grupo.');
+        fireEvent.click(screen.getByRole('button', { name: 'Intentar de nuevo' }));
+        expect(await screen.findByRole('list', { name: 'Ayudas' })).toBeInTheDocument();
+    });
+
+    it('«Exportar Excel» descarga con los filtros puestos', async () => {
+        montar({ filtros: { estado: 'realizada', page: '3' } });
+        await screen.findByRole('list', { name: 'Ayudas' });
+        fireEvent.click(screen.getByRole('button', { name: /Exportar Excel/ }));
+        expect(descargar).toHaveBeenCalledWith('/ayudas/exportar?estado=realizada', 'Ayudas');
+    });
+});
+
+describe('Ayudas: permisos', () => {
+    const original = globalThis.fetch;
+    beforeEach(() => { mockFetch([['/ayudas/lista', () => resp(200, listaOk(filas))]]); });
+    afterEach(() => { cleanup(); globalThis.fetch = original; });
+
+    it('sin gestionar no hay «Nueva ayuda» y la lista se puede consultar', async () => {
+        montar({ permisos: { gestionar: false } });
+        await screen.findByRole('list', { name: 'Ayudas' });
+        expect(screen.queryByRole('button', { name: /Nueva ayuda/ })).toBeNull();
+        expect(screen.getByRole('button', { name: /Exportar Excel/ })).toBeInTheDocument();
+    });
+
+    it('con gestionar aparece «Nueva ayuda» y abre el formulario', async () => {
+        montar();
+        await screen.findByRole('list', { name: 'Ayudas' });
+        fireEvent.click(screen.getByRole('button', { name: /Nueva ayuda/ }));
+        expect(await screen.findByRole('dialog', { name: 'Nueva ayuda' })).toBeInTheDocument();
+    });
+
+    it('al tocar una ayuda abre su detalle', async () => {
+        mockFetch([['/ayudas/lista', () => resp(200, listaOk(filas))], ['/ayudas/a1', () => resp(200, { data: { ...ayuda(1), seguimientos: [] } })]]);
+        montar();
+        const lista = await screen.findByRole('list', { name: 'Ayudas' });
+        fireEvent.click(within(lista).getAllByRole('button')[0]);
+        expect(await screen.findByRole('dialog', { name: /Salud: traslado a hospital/ })).toBeInTheDocument();
+    });
+});

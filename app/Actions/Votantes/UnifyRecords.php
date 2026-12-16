@@ -233,7 +233,9 @@ class UnifyRecords
         $snapshot = ['lideres' => [(array) $a, (array) $b], 'referencias' => []];
         $confirmaciones = Schema::hasTable(ConfirmacionesCampana::TABLA) ? [[ConfirmacionesCampana::TABLA, 'lider_id']] : [];
         foreach ([...MergeLideres::references(), ...$confirmaciones] as [$table, $column]) {
-            $rows = DB::table($table)->whereIn($column, [$a->id, $b->id])->get();
+            // Ayudas hold health data: the snapshot keeps only the id and the links, never the texts.
+            $rows = DB::table($table)->whereIn($column, [$a->id, $b->id])
+                ->when($table === 'ayudas', fn ($q) => $q->select(['id', 'solicitante_lider_id', 'beneficiario_lider_id']))->get();
             if ($rows->isNotEmpty()) {
                 $snapshot['referencias']["{$table}.{$column}"] = $rows->map(fn ($r) => (array) $r)->all();
             }

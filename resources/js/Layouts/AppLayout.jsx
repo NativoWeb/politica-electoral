@@ -262,6 +262,8 @@ const SIDEBAR_ITEMS = [
     { name: 'EMPRESARIOS', href: '/empresarios', label: 'Empresarios', tabLabel: 'Empresas', permission: ['view.empresarios', 'manage.empresarios'] },
     // Hidden until the backend turns the module on with features.campanas; desktop only, the tab bar is already full.
     { name: 'CAMPANAS_ELECTORALES', href: '/campanas-electorales', label: 'Campañas electorales', permission: ['view.campanas', 'manage.campanas'], feature: 'campanas', desktopOnly: true },
+    // Solicitudes de ayuda y traslados; desktop only, the tab bar is already full.
+    { name: 'AYUDAS', href: '/ayudas', label: 'Ayudas', permission: 'view.ayudas', desktopOnly: true },
     // On a phone, Reportes lives in the Exportar sheet (the tab bar is full).
     { name: 'REPORTES', href: '/reportes', label: 'Reportes', permission: 'view.reportes', desktopOnly: true },
     // Bulk WhatsApp of the own grupo político (features.whatsapp); desktop only, the tab bar is already full.
@@ -333,6 +335,11 @@ const ICONS_EXTRA = {
     CAMPANAS_ELECTORALES: (
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="w-5 h-5" aria-hidden="true">
             <path d="M5 21V4m0 0h11l-2 4 2 4H5" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+    ),
+    AYUDAS: (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="w-5 h-5" aria-hidden="true">
+            <path d="M12 20.5s-7.5-4.6-7.5-10.2A4.3 4.3 0 0112 7.7a4.3 4.3 0 017.5 2.6c0 5.6-7.5 10.2-7.5 10.2z" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
     ),
     REPORTES: (

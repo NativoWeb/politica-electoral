@@ -1,0 +1,86 @@
+{
+  "_nota": "Forma del contrato del módulo Ayudas (docs/ayudas.md). Datos INVENTADOS. AyudasTest compara las CLAVES (no los valores) de la respuesta real contra este archivo; el frontend lo lee en AyudasContrato.test.js. Un campo nullable (entidad, municipio) se muestra aquí poblado. Cambiar el contrato exige cambiar este archivo en el mismo commit.",
+  "pagina": {
+    "catalogos": {
+      "tipos": [{ "codigo": "salud", "etiqueta": "Salud: traslado o atención" }],
+      "entidades": [{ "codigo": "hospital", "etiqueta": "Hospital o clínica" }],
+      "estados": [{ "codigo": "solicitada", "etiqueta": "Solicitada" }]
+    },
+    "municipios": [{ "id": "00000000-0000-4000-8000-000000000001", "nombre": "Municipio Zzay", "provincia": "Provincia Zzay", "santander": true }],
+    "permisos": { "gestionar": true },
+    "territorio_limitado": false,
+    "filtros": {
+      "municipio": null, "estado": null, "tipo": null, "entidad": null,
+      "desde": null, "hasta": null, "q": null, "prioritaria": null, "page": 1
+    }
+  },
+  "lista": {
+    "success": true,
+    "data": [
+      {
+        "id": "00000000-0000-4000-8000-000000000002",
+        "tipo": { "codigo": "salud", "etiqueta": "Salud: traslado o atención" },
+        "estado": { "codigo": "solicitada", "etiqueta": "Solicitada" },
+        "entidad": { "codigo": "hospital", "etiqueta": "Hospital o clínica" },
+        "entidad_detalle": "Hospital Zzay",
+        "fecha_solicitud": "2026-12-01",
+        "fecha_cierre": null,
+        "prioritaria": false,
+        "descripcion": "Cita con especialista Zzay",
+        "detalle": "Detalle inventado",
+        "solicitante": { "nombre": "Zzay Solicitante", "telefono": "3000000000", "lider_id": "00000000-0000-4000-8000-000000000003", "lider_nombre": "Zzay Ficha Uno" },
+        "beneficiario": { "nombre": "Zzay Beneficiario", "cedula": "1000000000", "telefono": "3000000001", "lider_id": "00000000-0000-4000-8000-000000000004", "lider_nombre": "Zzay Ficha Dos" },
+        "municipio": { "id": "00000000-0000-4000-8000-000000000001", "nombre": "Municipio Zzay", "provincia": "Provincia Zzay" },
+        "creada_por": "Usuario Zzay",
+        "creada_en": "2026-12-01T10:00:00-05:00",
+        "actualizada_en": "2026-12-01T10:00:00-05:00",
+        "puede_editar": true
+      }
+    ],
+    "meta": { "page": 1, "per_page": 25, "total": 1, "last_page": 1 },
+    "resumen": {
+      "total": 1,
+      "por_estado": { "solicitada": 1, "en_tramite": 0, "realizada": 0, "no_concedida": 0 },
+      "por_municipio": [
+        {
+          "municipio_id": "00000000-0000-4000-8000-000000000001",
+          "nombre": "Municipio Zzay",
+          "total": 1,
+          "por_estado": { "solicitada": 1, "en_tramite": 0, "realizada": 0, "no_concedida": 0 }
+        }
+      ]
+    }
+  },
+  "detalle": {
+    "success": true,
+    "data": {
+      "id": "00000000-0000-4000-8000-000000000002",
+      "tipo": { "codigo": "salud", "etiqueta": "Salud: traslado o atención" },
+      "estado": { "codigo": "en_tramite", "etiqueta": "En trámite" },
+      "entidad": { "codigo": "hospital", "etiqueta": "Hospital o clínica" },
+      "entidad_detalle": "Hospital Zzay",
+      "fecha_solicitud": "2026-12-01",
+      "fecha_cierre": null,
+      "prioritaria": false,
+      "descripcion": "Cita con especialista Zzay",
+      "detalle": "Detalle inventado",
+      "solicitante": { "nombre": "Zzay Solicitante", "telefono": "3000000000", "lider_id": "00000000-0000-4000-8000-000000000003", "lider_nombre": "Zzay Ficha Uno" },
+      "beneficiario": { "nombre": "Zzay Beneficiario", "cedula": "1000000000", "telefono": "3000000001", "lider_id": "00000000-0000-4000-8000-000000000004", "lider_nombre": "Zzay Ficha Dos" },
+      "municipio": { "id": "00000000-0000-4000-8000-000000000001", "nombre": "Municipio Zzay", "provincia": "Provincia Zzay" },
+      "creada_por": "Usuario Zzay",
+      "creada_en": "2026-12-01T10:00:00-05:00",
+      "actualizada_en": "2026-12-01T10:00:00-05:00",
+      "puede_editar": true,
+      "seguimientos": [
+        {
+          "id": "00000000-0000-4000-8000-000000000005",
+          "nota": "Nota inventada",
+          "estado_anterior": "solicitada",
+          "estado_nuevo": "en_tramite",
+          "usuario": "Usuario Zzay",
+          "creada_en": "2026-12-02T09:00:00-05:00"
+        }
+      ]
+    }
+  }
+}

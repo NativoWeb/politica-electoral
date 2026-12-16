@@ -27,8 +27,9 @@ class MergeLideres
         ['taggables', 'taggable_id'], ['event_attendees', 'lider_id'], ['event_organizers', 'lider_id'],
     ];
 
-    // Empresarios y gremios: moved too when the tables exist (memberships and the organization's representative).
-    private const OPTIONAL_REFERENCES = [['organizacion_miembros', 'lider_id'], ['organizaciones', 'representante_lider_id']];
+    // Empresarios y gremios and Ayudas: moved too when the tables exist (memberships, the representative, the ayudas' links).
+    private const OPTIONAL_REFERENCES = [['organizacion_miembros', 'lider_id'], ['organizaciones', 'representante_lider_id'],
+        ['ayudas', 'solicitante_lider_id'], ['ayudas', 'beneficiario_lider_id']];
 
     // REFERENCES plus the optional ones that exist in this database.
     public static function references(): array
