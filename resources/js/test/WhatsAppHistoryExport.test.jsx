@@ -25,6 +25,30 @@ vi.mock('@inertiajs/react', () => ({
     Head: () => null,
     router: { get: vi.fn(), post: vi.fn(), reload: vi.fn() },
 }));
+vi.mock('@/Components/VotanteDetail', () => ({
+    default: ({ data, onClose, onSaved }) => (
+        <div role="dialog" aria-label="Ficha votante">
+            <h2>{data?.nombre}</h2>
+            <button type="button" onClick={() => onSaved(undefined, {
+                phone: '3012223344',
+                previousPhone: '3001112233',
+            })}>Guardar cambios de ficha</button>
+            <button type="button" onClick={onClose}>Cerrar ficha</button>
+        </div>
+    ),
+}));
+vi.mock('@/Components/PersonaPanel', () => ({
+    default: ({ personId, onClose, onSaved }) => (
+        <div role="dialog" aria-label="Ficha personal">
+            <h2>Persona {personId}</h2>
+            <button type="button" onClick={() => onSaved(undefined, {
+                phone: '3012223344',
+                previousPhone: '3001112233',
+            })}>Guardar cambios de ficha</button>
+            <button type="button" onClick={onClose}>Cerrar ficha</button>
+        </div>
+    ),
+}));
 
 const recipients = [
     { id: '1', name: 'Ana Pérez', phone: '3001112233', status: 'error', error_reason: 'Error: "plantilla"; inválida' },
@@ -289,36 +313,27 @@ describe('acciones del historial de WhatsApp', () => {
         );
     });
 
-    it.each([
-        {
-            scenario: 'varias coincidencias',
-            message: 'No se pudo actualizar el celular porque esta persona tiene varios contactos actuales con el mismo número registrado en el historial. Revisa sus contactos antes de realizar el cambio.',
-        },
-        {
-            scenario: 'ninguna coincidencia',
-            message: 'No se pudo actualizar el celular porque el número del historial no coincide con ninguno de los celulares actuales de esta persona. Revisa sus contactos antes de realizar el cambio.',
-        },
-        {
-            scenario: 'registro ambiguo',
-            message: 'No se pudo identificar de forma única el registro de esta persona. Se requiere una revisión manual.',
-        },
-    ])('muestra el mensaje de $scenario y permite reintentar o cancelar', async ({ message }) => {
-        const historyRecipient = {
-            id: 'conflict-recipient',
-            name: 'Ana Pérez',
-            phone: '3001112233',
-            status: 'error',
-            error_reason: 'Número no disponible',
-            message_text: 'Mensaje de prueba',
-            image_url: null,
-        };
-        const historyUrl = '/admin/whatsapp/events/history';
-        const updateUrl = '/admin/whatsapp/history/recipients/conflict-recipient/phone';
-        const json = (body, status = 200) => new Response(JSON.stringify(body), {
-            status,
-            headers: { 'Content-Type': 'application/json' },
-        });
-
+    const historyUrl = '/admin/whatsapp/events/history';
+    const profileId = '123e4567-e89b-42d3-a456-426614174000';
+    const recipient = (overrides = {}) => ({
+        id: 21,
+        person_id: profileId,
+        person_source: 'lideres',
+        person_type: 'votante',
+        name: 'Ana Pérez',
+        phone: '3001112233',
+        status: 'error',
+        error_reason: 'Número no disponible',
+        message_text: 'Mensaje de prueba',
+        image_url: null,
+        ...overrides,
+    });
+    const json = (body, status = 200) => new Response(JSON.stringify(body), {
+        status,
+        headers: { 'Content-Type': 'application/json' },
+    });
+    const renderHistory = async (historyRecipient, profileUrl, profileResponse = {}) => {
+        const syncUrl = `/admin/whatsapp/history/recipients/${historyRecipient.id}/phone`;
         originalFetch = globalThis.fetch;
         globalThis.fetch = vi.fn((url, options = {}) => {
             if (url.startsWith(`${historyUrl}?`)) {
@@ -329,11 +344,15 @@ describe('acciones del historial de WhatsApp', () => {
                     recipients: [historyRecipient],
                 }));
             }
-
-            if (url === updateUrl && options.method === 'PATCH') {
-                return Promise.resolve(json({ message }, 409));
+            if (url === profileUrl) {
+                return Promise.resolve(json(profileResponse.body ?? {
+                    success: true,
+                    data: { id: profileId, nombre: 'Ana Pérez' },
+                }, profileResponse.status ?? 200));
             }
-
+            if (url === syncUrl && options.method === 'PATCH') {
+                return Promise.resolve(json({ success: true, recipient_id: historyRecipient.id, phone: '+573012223344' }));
+            }
             return Promise.resolve(json({ message: 'Solicitud inesperada.' }, 501));
         });
 
@@ -344,44 +363,80 @@ describe('acciones del historial de WhatsApp', () => {
                 filters={{ template_id: eventTemplate.id }}
             />
         );
-
         fireEvent.click(screen.getByRole('button', { name: /Historial de eventos/ }));
         fireEvent.click(screen.getByRole('button', { name: 'Consultar historial' }));
-        const oldPhone = await screen.findByText('3001112233');
-        const row = oldPhone.closest('tr');
+        await screen.findByText(historyRecipient.phone);
+        const row = screen.getByText(historyRecipient.name).closest('tr');
+        return { row, syncUrl };
+    };
 
-        fireEvent.click(within(row).getByRole('button', { name: 'Editar celular de Ana Pérez' }));
-        const phoneInput = within(row).getByRole('textbox', { name: 'Celular de Ana Pérez' });
-        fireEvent.change(phoneInput, { target: { value: '3012223344' } });
-        fireEvent.click(within(row).getByRole('button', { name: 'Guardar celular de Ana Pérez' }));
+    it('abre la ficha de votante y sincroniza el celular del destinatario fallido sin salir del historial', async () => {
+        const historyRecipient = recipient();
+        const { row, syncUrl } = await renderHistory(historyRecipient, `/votantes/${profileId}`);
 
-        expect(await within(row).findByRole('alert')).toHaveTextContent(message);
-        expect(phoneInput).toHaveValue('3012223344');
-        expect(within(row).getByRole('button', { name: 'Guardar celular de Ana Pérez' }))
-            .toBeEnabled();
-        expect(globalThis.fetch).toHaveBeenLastCalledWith(updateUrl, expect.objectContaining({
+        fireEvent.click(within(row).getByRole('button', { name: 'Abrir ficha de Ana Pérez' }));
+        expect(await screen.findByRole('dialog', { name: 'Ficha votante' })).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios de ficha' }));
+
+        expect(await screen.findByRole('status')).toHaveTextContent('Ficha guardada y celular del envío sincronizado.');
+        expect(globalThis.fetch).toHaveBeenCalledWith(syncUrl, expect.objectContaining({
             method: 'PATCH',
             body: JSON.stringify({ phone: '3012223344' }),
         }));
+        expect(await within(row).findByText('+573012223344')).toBeInTheDocument();
 
-        const saveButton = within(row).getByRole('button', { name: 'Guardar celular de Ana Pérez' });
-        fireEvent.click(saveButton);
-        await waitFor(() => expect(saveButton).toBeEnabled());
+        fireEvent.click(within(screen.getByRole('dialog', { name: 'Ficha votante' }))
+            .getByRole('button', { name: 'Cerrar ficha' }));
+        expect(screen.getByLabelText('Filtrar por estado')).toHaveValue('todos');
+        expect(screen.getByText('Ana Pérez')).toBeInTheDocument();
+    });
 
-        const patchRequests = globalThis.fetch.mock.calls.filter(
-            ([url, options]) => url === updateUrl && options.method === 'PATCH'
-        );
-        expect(patchRequests).toHaveLength(2);
-        expect(patchRequests[1][1]).toEqual(expect.objectContaining({
-            method: 'PATCH',
-            body: JSON.stringify({ phone: '3012223344' }),
-        }));
-        expect(within(row).getByRole('alert')).toHaveTextContent(message);
+    it.each([
+        { label: 'líder', source: 'lideres', type: 'lider' },
+        { label: 'persona', source: 'persons', type: 'persona' },
+    ])('abre la ficha existente de $label con PersonaPanel', async ({ source, type }) => {
+        const historyRecipient = recipient({
+            person_source: source,
+            person_type: type,
+            status: 'enviado',
+        });
+        const profileUrl = `/mapa-politico/persona/${profileId}`;
+        const { row } = await renderHistory(historyRecipient, profileUrl, {
+            body: { id: profileId, source: source === 'persons' ? 'persona' : 'lider' },
+        });
 
-        fireEvent.click(within(row).getByRole('button', { name: 'Cancelar edición del celular de Ana Pérez' }));
+        fireEvent.click(within(row).getByRole('button', { name: 'Abrir ficha de Ana Pérez' }));
+        expect(await screen.findByRole('dialog', { name: 'Ficha personal' })).toHaveTextContent(profileId);
+        expect(globalThis.fetch).toHaveBeenCalledWith(profileUrl, expect.objectContaining({ method: 'GET' }));
+        fireEvent.click(within(screen.getByRole('dialog', { name: 'Ficha personal' }))
+            .getByRole('button', { name: 'Cerrar ficha' }));
+        expect(screen.getByText('Ana Pérez')).toBeInTheDocument();
+    });
 
-        expect(within(row).getByText('3001112233')).toBeInTheDocument();
-        expect(within(row).queryByRole('alert')).not.toBeInTheDocument();
+    it('no ofrece abrir una ficha cuando el historial no puede resolver el origen', async () => {
+        const historyRecipient = recipient({ person_source: null, person_type: null });
+        const { row } = await renderHistory(historyRecipient, '');
+
+        expect(within(row).queryByRole('button', { name: 'Abrir ficha de Ana Pérez' })).not.toBeInTheDocument();
+    });
+
+    it.each([
+        { type: 'votante', source: 'lideres', url: `/votantes/${profileId}` },
+        { type: 'lider', source: 'lideres', url: `/mapa-politico/persona/${profileId}` },
+    ])('muestra el rechazo de permisos al abrir ficha $type', async ({ type, source, url }) => {
+        const historyRecipient = recipient({
+            person_source: source,
+            person_type: type,
+        });
+        const { row } = await renderHistory(historyRecipient, url, {
+            status: 403,
+            body: { message: 'Forbidden' },
+        });
+
+        fireEvent.click(within(row).getByRole('button', { name: 'Abrir ficha de Ana Pérez' }));
+        expect(await screen.findByRole('alert')).toHaveTextContent('No tienes permiso para consultar esta ficha.');
+        fireEvent.click(screen.getByRole('button', { name: 'Cerrar' }));
+        expect(screen.getByText('Ana Pérez')).toBeInTheDocument();
     });
 });
 

@@ -1,10 +1,11 @@
 import AppLayout from '@/Layouts/AppLayout';
 import ConfirmDialog from '@/Components/ConfirmDialog';
 import { Head, router } from '@inertiajs/react';
+import VotanteDetail from '@/Components/VotanteDetail';
+import PersonaPanel from '@/Components/PersonaPanel';
 import {
     DocumentArrowDownIcon,
-    CheckIcon,
-    PencilSquareIcon,
+    EyeIcon,
     TableCellsIcon,
     XMarkIcon,
 } from '@heroicons/react/24/outline';
@@ -42,6 +43,29 @@ const WHATSAPP_STATUS_DESCRIPTIONS = {
 };
 
 const normalizeStatus = (status) => String(status ?? '').toLowerCase();
+
+async function whatsappFichaApiFetch(url, options = {}) {
+    const xsrfToken = document.cookie.split('; ').find((cookie) => cookie.startsWith('XSRF-TOKEN='));
+    const response = await fetch(url, {
+        ...options,
+        headers: {
+            'X-XSRF-TOKEN': xsrfToken ? decodeURIComponent(xsrfToken.split('=')[1]) : '',
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+            ...options.headers,
+        },
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+        throw { status: response.status, ...data };
+    }
+    return data;
+}
+
+const historyPhoneKey = (phone) => {
+    const digits = String(phone ?? '').replace(/\D/g, '');
+    return digits.length === 12 && digits.startsWith('57') ? digits.slice(2) : digits;
+};
 
 export const getFilteredSummary = (recipients) => ({
     pendiente: recipients.filter((item) => normalizeStatus(item.status) === 'pendiente').length,
@@ -324,9 +348,8 @@ export default function WhatsApp({
     const [birthdayHistory, setBirthdayHistory] = useState(null);
     const [birthdayHistoryLoading, setBirthdayHistoryLoading] = useState(false);
     const [birthdayHistoryError, setBirthdayHistoryError] = useState('');
-    const [editingHistoryPhone, setEditingHistoryPhone] = useState(null);
-    const [savingHistoryPhoneId, setSavingHistoryPhoneId] = useState(null);
-    const [historyPhoneFeedback, setHistoryPhoneFeedback] = useState(null);
+    const [historyFicha, setHistoryFicha] = useState(null);
+    const [historyFichaFeedback, setHistoryFichaFeedback] = useState(null);
 
         // Historial de eventos
     const [eventMode, setEventMode] = useState('manual');
@@ -1003,167 +1026,152 @@ export default function WhatsApp({
         }
     };
 
-    const saveHistoryRecipientPhone = async (recipient, historyType) => {
+    const closeHistoryFicha = () => {
+        setHistoryFicha(null);
+        setHistoryFichaFeedback(null);
+    };
+
+    const openHistoryFicha = async (recipient, historyType) => {
+        const validPerson =
+            (recipient.person_source === 'persons' && recipient.person_type === 'persona')
+            || (recipient.person_source === 'lideres'
+                && ['votante', 'lider'].includes(recipient.person_type));
+        if (!validPerson || !recipient.person_id) return;
+
+        const component = recipient.person_type === 'votante' ? 'votante' : 'persona';
+        setHistoryFichaFeedback(null);
+        setHistoryFicha({
+            recipientId: recipient.id,
+            historyType,
+            personId: recipient.person_id,
+            personSource: recipient.person_source,
+            personType: recipient.person_type,
+            status: recipient.status,
+            component,
+            loading: true,
+        });
+
+        const url = component === 'votante'
+            ? `/votantes/${recipient.person_id}`
+            : `/mapa-politico/persona/${recipient.person_id}`;
+        try {
+            const data = await whatsappFichaApiFetch(url, { method: 'GET' });
+            if (component === 'votante' && (!data.success || !data.data)) {
+                throw { message: data.message || 'No se encontró la ficha.' };
+            }
+            setHistoryFicha((current) => (
+                current?.recipientId === recipient.id
+                    ? {
+                        ...current,
+                        loading: false,
+                        data: component === 'votante' ? data.data : null,
+                    }
+                    : current
+            ));
+        } catch (error) {
+            setHistoryFicha((current) => (
+                current?.recipientId === recipient.id
+                    ? {
+                        ...current,
+                        loading: false,
+                        error: error?.status === 403
+                            ? 'No tienes permiso para consultar esta ficha.'
+                            : error?.message || 'No fue posible cargar la ficha.',
+                    }
+                    : current
+            ));
+        }
+    };
+
+    const syncHistoryPhoneAfterSave = async (ficha, savedFields) => {
         if (
-            !editingHistoryPhone
-            || editingHistoryPhone.id !== recipient.id
-            || editingHistoryPhone.type !== historyType
+            !savedFields
+            || normalizeStatus(ficha.status) !== 'error'
+            || !historyPhoneKey(savedFields.phone)
+            || historyPhoneKey(savedFields.phone) === historyPhoneKey(savedFields.previousPhone)
         ) {
             return;
         }
 
-        const phone = editingHistoryPhone.value.trim();
-
-        if (!phone) {
-            setHistoryPhoneFeedback({
-                recipientId: recipient.id,
-                type: 'error',
-                message: 'Ingresa un número de celular.',
-            });
-            return;
-        }
-
-        setSavingHistoryPhoneId(recipient.id);
-        setHistoryPhoneFeedback(null);
-
         try {
-            const response = await fetch(
-                `/admin/whatsapp/history/recipients/${recipient.id}/phone`,
+            const result = await whatsappFichaApiFetch(
+                `/admin/whatsapp/history/recipients/${ficha.recipientId}/phone`,
                 {
                     method: 'PATCH',
-                    headers: {
-                        Accept: 'application/json',
-                        'Content-Type': 'application/json',
-                        'X-Requested-With': 'XMLHttpRequest',
-                        'X-CSRF-TOKEN':
-                            document.querySelector('meta[name="csrf-token"]')
-                                ?.getAttribute('content') ?? '',
-                    },
-                    body: JSON.stringify({ phone }),
+                    body: JSON.stringify({ phone: savedFields.phone }),
                 }
             );
-            const data = await response.json();
-
-            if (!response.ok) {
-                throw new Error(
-                    data?.message ?? 'No fue posible actualizar el celular.'
-                );
-            }
-
-            const savedPhone = data.phone ?? phone;
             const updateHistory = (setHistory) => setHistory((history) => (
                 history
                     ? {
                         ...history,
                         recipients: history.recipients.map((item) => (
-                            item.id === recipient.id
-                                ? { ...item, phone: savedPhone }
+                            item.id === ficha.recipientId
+                                ? { ...item, phone: result.phone ?? null }
                                 : item
                         )),
                     }
                     : history
             ));
 
-            if (historyType === 'birthday') {
+            if (ficha.historyType === 'birthday') {
                 updateHistory(setBirthdayHistory);
             } else {
                 updateHistory(setEventHistory);
             }
-
-            setEditingHistoryPhone(null);
-            setHistoryPhoneFeedback({
-                recipientId: recipient.id,
+            setHistoryFichaFeedback({
                 type: 'success',
-                message: 'El número de celular se actualizó correctamente.',
+                message: 'Ficha guardada y celular del envío sincronizado.',
             });
         } catch (error) {
-            setHistoryPhoneFeedback({
-                recipientId: recipient.id,
+            setHistoryFichaFeedback({
                 type: 'error',
-                message: error?.message ?? 'Ocurrió un error al guardar el celular.',
+                message: `La ficha se guardó, pero el celular del historial no se pudo sincronizar: ${error?.message || 'intenta de nuevo.'}`,
             });
-        } finally {
-            setSavingHistoryPhoneId(null);
+        }
+    };
+
+    const onHistoryVotanteSaved = async (_id, savedFields) => {
+        const ficha = historyFicha;
+        if (!ficha) return;
+
+        await syncHistoryPhoneAfterSave(ficha, savedFields);
+        try {
+            const response = await whatsappFichaApiFetch(`/votantes/${ficha.personId}`, { method: 'GET' });
+            if (response.success && response.data) {
+                setHistoryFicha((current) => (
+                    current?.recipientId === ficha.recipientId
+                        ? { ...current, data: response.data, version: (current.version || 0) + 1 }
+                        : current
+                ));
+            }
+        } catch (error) {
+            setHistoryFichaFeedback({
+                type: 'error',
+                message: `Los cambios se guardaron, pero no se pudo recargar la ficha: ${error?.message || 'intenta de nuevo.'}`,
+            });
         }
     };
 
     const renderHistoryPhone = (recipient, historyType) => {
-        const isEditing = editingHistoryPhone?.id === recipient.id
-            && editingHistoryPhone?.type === historyType;
-        const feedback = historyPhoneFeedback?.recipientId === recipient.id
-            ? historyPhoneFeedback
-            : null;
+        const canOpenFicha = recipient.person_id
+            && ((recipient.person_source === 'persons' && recipient.person_type === 'persona')
+                || (recipient.person_source === 'lideres'
+                    && ['votante', 'lider'].includes(recipient.person_type)));
 
         return (
-            <div className="space-y-1">
-                {isEditing ? (
-                    <div className="flex items-center gap-1">
-                        <input
-                            type="tel"
-                            value={editingHistoryPhone.value}
-                            onChange={(event) => setEditingHistoryPhone((current) => (
-                                current
-                                    ? { ...current, value: event.target.value }
-                                    : current
-                            ))}
-                            maxLength={30}
-                            aria-label={`Celular de ${recipient.name}`}
-                            className="w-32 min-w-0 rounded-md border border-[var(--color-line)] bg-white px-2 py-1 text-[11px] text-[var(--color-ink)] focus:border-[var(--color-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)]"
-                        />
-                        <button
-                            type="button"
-                            onClick={() => saveHistoryRecipientPhone(recipient, historyType)}
-                            disabled={savingHistoryPhoneId === recipient.id}
-                            title="Guardar número"
-                            aria-label={`Guardar celular de ${recipient.name}`}
-                            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-green-700 hover:bg-green-50 disabled:opacity-50"
-                        >
-                            <CheckIcon className="h-4 w-4" aria-hidden="true" />
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => {
-                                setEditingHistoryPhone(null);
-                                setHistoryPhoneFeedback(null);
-                            }}
-                            disabled={savingHistoryPhoneId === recipient.id}
-                            title="Cancelar edición"
-                            aria-label={`Cancelar edición del celular de ${recipient.name}`}
-                            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-gray-500 hover:bg-gray-100 disabled:opacity-50"
-                        >
-                            <XMarkIcon className="h-4 w-4" aria-hidden="true" />
-                        </button>
-                    </div>
-                ) : (
-                    <div className="flex items-center gap-1">
-                        <span>{recipient.phone || 'Sin celular'}</span>
-                        {normalizeStatus(recipient.status) === 'error' && (
-                            <button
-                                type="button"
-                                onClick={() => {
-                                    setEditingHistoryPhone({
-                                        id: recipient.id,
-                                        type: historyType,
-                                        value: recipient.phone ?? '',
-                                    });
-                                    setHistoryPhoneFeedback(null);
-                                }}
-                                title="Editar celular"
-                                aria-label={`Editar celular de ${recipient.name}`}
-                                className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-gray-500 hover:bg-gray-100 hover:text-[var(--color-primary)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-primary)]"
-                            >
-                                <PencilSquareIcon className="h-3.5 w-3.5" aria-hidden="true" />
-                            </button>
-                        )}
-                    </div>
-                )}
-                {feedback && (
-                    <p
-                        role={feedback.type === 'error' ? 'alert' : 'status'}
-                        className={`text-[10px] ${feedback.type === 'error' ? 'text-red-600' : 'text-green-700'}`}
+            <div className="flex items-center gap-1">
+                <span>{recipient.phone || 'Sin celular'}</span>
+                {canOpenFicha && (
+                    <button
+                        type="button"
+                        onClick={() => openHistoryFicha(recipient, historyType)}
+                        title="Abrir ficha completa"
+                        aria-label={`Abrir ficha de ${recipient.name}`}
+                        className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-gray-500 hover:bg-gray-100 hover:text-[var(--color-primary)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-primary)]"
                     >
-                        {feedback.message}
-                    </p>
+                        <EyeIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
                 )}
             </div>
         );
@@ -2782,6 +2790,86 @@ export default function WhatsApp({
                             </div>
                         </div>
                     </div>
+                </div>
+            )}
+
+            {historyFicha && (historyFicha.loading || historyFicha.error) && (
+                <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-4">
+                    <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-2xl">
+                        {historyFicha.loading ? (
+                            <p role="status" className="text-center text-sm text-[var(--color-ink-soft)]">
+                                Cargando ficha...
+                            </p>
+                        ) : (
+                            <>
+                                <p role="alert" className="text-sm text-red-700">{historyFicha.error}</p>
+                                <button
+                                    type="button"
+                                    onClick={closeHistoryFicha}
+                                    className="mt-4 rounded-lg border border-[var(--color-line)] px-4 py-2 text-sm font-semibold text-[var(--color-ink)]"
+                                >
+                                    Cerrar
+                                </button>
+                            </>
+                        )}
+                    </div>
+                </div>
+            )}
+
+            {historyFicha?.component === 'votante' && !historyFicha.loading && !historyFicha.error && (
+                <>
+                    <button
+                        type="button"
+                        aria-label="Cerrar ficha"
+                        className="fixed inset-0 z-[60] bg-black/50"
+                        onClick={closeHistoryFicha}
+                    />
+                    <aside className="fixed inset-y-0 right-0 z-[61] w-full overflow-y-auto bg-white shadow-2xl md:w-[440px]">
+                        <VotanteDetail
+                            key={historyFicha.version || 0}
+                            data={historyFicha.data}
+                            loading={false}
+                            creating={false}
+                            onClose={closeHistoryFicha}
+                            onSaved={onHistoryVotanteSaved}
+                            onDeleted={closeHistoryFicha}
+                            apiFetch={whatsappFichaApiFetch}
+                            municipios={[]}
+                            showToast={(message, type = 'success') => setHistoryFichaFeedback({
+                                type: type === 'error' ? 'error' : 'success',
+                                message,
+                            })}
+                        />
+                    </aside>
+                </>
+            )}
+
+            {historyFicha?.component === 'persona' && !historyFicha.loading && !historyFicha.error && (
+                <PersonaPanel
+                    personId={historyFicha.personId}
+                    onClose={closeHistoryFicha}
+                    onSaved={(_id, savedFields) => syncHistoryPhoneAfterSave(historyFicha, savedFields)}
+                />
+            )}
+
+            {historyFichaFeedback && (
+                <div
+                    role={historyFichaFeedback.type === 'error' ? 'alert' : 'status'}
+                    className={`fixed right-4 top-4 z-[80] flex max-w-lg items-start gap-3 rounded-lg border px-4 py-3 text-sm shadow-lg ${
+                        historyFichaFeedback.type === 'error'
+                            ? 'border-red-200 bg-red-50 text-red-800'
+                            : 'border-green-200 bg-green-50 text-green-800'
+                    }`}
+                >
+                    <span>{historyFichaFeedback.message}</span>
+                    <button
+                        type="button"
+                        aria-label="Cerrar aviso"
+                        onClick={() => setHistoryFichaFeedback(null)}
+                        className="shrink-0 rounded p-0.5 hover:bg-black/5"
+                    >
+                        <XMarkIcon className="h-4 w-4" aria-hidden="true" />
+                    </button>
                 </div>
             )}
 

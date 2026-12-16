@@ -1492,12 +1492,16 @@ class WhatsAppController extends Controller
         $ambiguousRecipientIds = $personBirthDates->keys()
             ->intersect($leaderBirthDates->keys())
             ->flip();
+        $historySources = $this->historyRecipientSources(
+            $sends->flatMap(fn (WhatsAppSend $send) => $send->recipients)
+        );
 
         $recipients = $sends
             ->flatMap(function (WhatsAppSend $send) use (
                 $personBirthDates,
                 $leaderBirthDates,
                 $ambiguousRecipientIds,
+                $historySources,
                 $birthday
             ) {
                 return $send->recipients
@@ -1521,13 +1525,18 @@ class WhatsAppController extends Controller
                     ->map(function (WhatsAppSendRecipient $recipient) use (
                         $send,
                         $personBirthDates,
-                        $leaderBirthDates
+                        $leaderBirthDates,
+                        $historySources
                     ) {
                         $birthDate = $personBirthDates->get($recipient->person_id)
                             ?? $leaderBirthDates->get($recipient->person_id);
+                        $source = $historySources[$recipient->id] ?? [];
 
                         return [
                             'id' => $recipient->id,
+                            'person_id' => $recipient->person_id,
+                            'person_source' => $source['person_source'] ?? null,
+                            'person_type' => $source['person_type'] ?? null,
                             'send_id' => $send->id,
                             'name' => $recipient->name,
                             'phone' => $recipient->phone,
@@ -1588,13 +1597,21 @@ class WhatsAppController extends Controller
             ->orderBy('id')
             ->get();
 
+        $historySources = $this->historyRecipientSources(
+            $sends->flatMap(fn (WhatsAppSend $send) => $send->recipients)
+        );
         $recipients = $sends
-            ->flatMap(function (WhatsAppSend $send) {
+            ->flatMap(function (WhatsAppSend $send) use ($historySources) {
                 return $send->recipients->map(function (
                     WhatsAppSendRecipient $recipient
-                ) use ($send) {
+                ) use ($send, $historySources) {
+                    $source = $historySources[$recipient->id] ?? [];
+
                     return [
                         'id' => $recipient->id,
+                        'person_id' => $recipient->person_id,
+                        'person_source' => $source['person_source'] ?? null,
+                        'person_type' => $source['person_type'] ?? null,
                         'send_id' => $send->id,
                         'name' => $recipient->name,
                         'phone' => $recipient->phone,
@@ -1699,10 +1716,12 @@ class WhatsAppController extends Controller
                         : 'Esta persona está inactiva y no recibe mensajes. No se cambió el celular.');
                 }
 
-                // The ficha's normal path: before/after of the change and the pending "Teléfono" cleared.
-                $action = app(UpdateVotante::class);
-                $action->handle($leader->id, ['telefono' => $phone]);
-                $this->auditHistoryPhone('lider', $leader->id, $recipient->id, $action->before, $action->after);
+                // The ficha may already have saved this phone. Avoid a second write and audit in that case.
+                if ($this->historyPhoneKey($leader->telefono) !== $this->historyPhoneKey($phone)) {
+                    $action = app(UpdateVotante::class);
+                    $action->handle($leader->id, ['telefono' => $phone]);
+                    $this->auditHistoryPhone('lider', $leader->id, $recipient->id, $action->before, $action->after);
+                }
                 // lideres.telefono holds the 10 digits, and so does the recipient of a ficha (birthday list).
                 $recipientPhone = $phone;
             } elseif ($person && $this->includesPersons()) {
@@ -1725,6 +1744,12 @@ class WhatsAppController extends Controller
                         || $this->historyPhoneKey($contact->value_raw)
                             === $oldPhoneKey
                     ));
+                $matchingRequestedContacts = $contacts->filter(fn (PersonContactPoint $contact) => (
+                    $this->historyPhoneKey($contact->value_normalized)
+                        === $this->historyPhoneKey($recipientPhone)
+                    || $this->historyPhoneKey($contact->value_raw)
+                        === $this->historyPhoneKey($recipientPhone)
+                ));
 
                 if ($contacts->isEmpty()) {
                     PersonContactPoint::create([
@@ -1736,11 +1761,13 @@ class WhatsAppController extends Controller
                         'data_classification' => 'confidential',
                     ]);
                     $this->auditHistoryPhone('persona', $person->id, $recipient->id, [], ['telefono' => $recipientPhone]);
-                } elseif ($matchingContacts->count() !== 1) {
+                } elseif ($matchingContacts->count() !== 1 && ! (
+                    $matchingContacts->isEmpty() && $matchingRequestedContacts->count() === 1
+                )) {
                     abort(409, $matchingContacts->isNotEmpty()
                         ? 'No se pudo actualizar el celular porque esta persona tiene varios contactos actuales con el mismo número registrado en el historial. Revisa sus contactos antes de realizar el cambio.'
                         : 'No se pudo actualizar el celular porque el número del historial no coincide con ninguno de los celulares actuales de esta persona. Revisa sus contactos antes de realizar el cambio.');
-                } else {
+                } elseif ($matchingContacts->count() === 1) {
                     $contact = $matchingContacts->first();
                     $previous = $contact->value_normalized ?: $contact->value_raw;
                     $contact->update([
@@ -1763,6 +1790,43 @@ class WhatsAppController extends Controller
             'recipient_id' => $updatedRecipient->id,
             'phone' => $updatedRecipient->phone,
         ]);
+    }
+
+    /**
+     * Resolve the table and ficha kind for history recipients. A collision between persons and
+     * this campaign's lideres must remain unopenable because the send stores no source discriminator.
+     */
+    private function historyRecipientSources(Collection $recipients): array
+    {
+        $ids = $recipients->pluck('person_id')->filter()->unique()->values();
+        if ($ids->isEmpty()) {
+            return [];
+        }
+
+        $persons = $this->includesPersons()
+            ? Person::query()->whereIn('id', $ids)->whereNull('merged_into_id')->pluck('id')->flip()
+            : collect();
+        $leaders = Lider::query()
+            ->where('campaign_id', $this->ownCampaignId())
+            ->whereIn('id', $ids)
+            ->get(['id', 'tipo'])
+            ->keyBy('id');
+
+        return $recipients->mapWithKeys(function (WhatsAppSendRecipient $recipient) use ($persons, $leaders) {
+            $personId = $recipient->person_id;
+            $isPerson = $persons->has($personId);
+            $leader = $leaders->get($personId);
+            $isLeader = $leader !== null;
+            $source = $isPerson === $isLeader ? null : ($isPerson ? 'persons' : 'lideres');
+            $type = $source === 'persons'
+                ? 'persona'
+                : ($source === 'lideres' ? ($leader->tipo === Lider::TIPO_VOTANTE ? 'votante' : 'lider') : null);
+
+            return [$recipient->id => [
+                'person_source' => $source,
+                'person_type' => $type,
+            ]];
+        })->all();
     }
 
     // Trace on the ficha or person itself; AuditLog masks the numbers to their last 4 digits.

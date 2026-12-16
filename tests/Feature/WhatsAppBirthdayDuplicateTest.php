@@ -119,6 +119,14 @@ class WhatsAppBirthdayDuplicateTest extends TestCase
             $t->boolean('fallecido')->default(false);
             $t->timestamps();
         });
+        Schema::create('persons', function (Blueprint $t) {
+            $t->uuid('id')->primary();
+            $t->string('full_name');
+            $t->date('birth_date')->nullable();
+            $t->uuid('merged_into_id')->nullable();
+            $t->softDeletes();
+            $t->timestamps();
+        });
         Schema::create('lider_contactos', function (Blueprint $t) {
             $t->uuid('id')->primary();
             $t->uuid('lider_id');
@@ -144,6 +152,7 @@ class WhatsAppBirthdayDuplicateTest extends TestCase
             $t->string('campaign_type')->nullable();
             $t->date('campaign_date')->nullable();
             $t->uuid('campaign_id')->default(Campaign::DEFAULT_ID);
+            $t->string('image_url')->nullable();
             $t->timestamps();
         });
         Schema::create('whatsapp_send_recipients', function (Blueprint $t) {
@@ -153,6 +162,9 @@ class WhatsAppBirthdayDuplicateTest extends TestCase
             $t->string('name')->nullable();
             $t->string('phone')->nullable();
             $t->string('status')->nullable();
+            $t->string('error_reason')->nullable();
+            $t->text('message_text')->nullable();
+            $t->string('image_url')->nullable();
             $t->timestamps();
         });
     }
@@ -216,6 +228,115 @@ class WhatsAppBirthdayDuplicateTest extends TestCase
     private function sendsOf(string $campaignId): int
     {
         return DB::table('whatsapp_sends')->where('campaign_id', $campaignId)->count();
+    }
+
+    private function historySend(string $campaignType, int $templateId): int
+    {
+        return DB::table('whatsapp_sends')->insertGetId([
+            'template_id' => $templateId,
+            'campaign_type' => $campaignType,
+            'campaign_date' => '2026-12-01',
+            'campaign_id' => Campaign::DEFAULT_ID,
+        ]);
+    }
+
+    private function historyRecipient(int $sendId, string $personId, string $name): int
+    {
+        return DB::table('whatsapp_send_recipients')->insertGetId([
+            'whatsapp_send_id' => $sendId,
+            'person_id' => $personId,
+            'name' => $name,
+            'phone' => '3001112233',
+            'status' => 'error',
+        ]);
+    }
+
+    private function fichaRecords(string $votanteId, string $liderId, string $personId, string $ambiguousId): void
+    {
+        foreach ([
+            [$votanteId, 'Votante', 'votante'],
+            [$liderId, 'Líder', 'directorio'],
+            [$ambiguousId, 'Ambigua', 'directorio'],
+        ] as [$id, $nombre, $tipo]) {
+            DB::table('lideres')->insert([
+                'id' => $id,
+                'campaign_id' => Campaign::DEFAULT_ID,
+                'nombre' => $nombre,
+                'tipo' => $tipo,
+                'fecha_nacimiento' => '1990-12-01',
+                'is_active' => true,
+                'fallecido' => false,
+            ]);
+        }
+
+        foreach ([[$personId, 'Persona'], [$ambiguousId, 'Ambigua']] as [$id, $name]) {
+            DB::table('persons')->insert([
+                'id' => $id,
+                'full_name' => $name,
+                'birth_date' => '1990-12-01',
+            ]);
+        }
+    }
+
+    public function test_event_history_resolves_source_and_keeps_ambiguous_recipients_unopenable(): void
+    {
+        $votanteId = (string) Str::uuid();
+        $liderId = (string) Str::uuid();
+        $personId = (string) Str::uuid();
+        $ambiguousId = (string) Str::uuid();
+        $this->fichaRecords($votanteId, $liderId, $personId, $ambiguousId);
+
+        $sendId = $this->historySend('event', $this->template(Campaign::DEFAULT_ID, 'invitacion_evento'));
+        $recipientIds = [
+            'Votante' => $this->historyRecipient($sendId, $votanteId, 'Votante'),
+            'Líder' => $this->historyRecipient($sendId, $liderId, 'Líder'),
+            'Persona' => $this->historyRecipient($sendId, $personId, 'Persona'),
+            'Ambigua' => $this->historyRecipient($sendId, $ambiguousId, 'Ambigua'),
+        ];
+
+        $recipients = collect($this->actingAs($this->adminCd)
+            ->getJson('/admin/whatsapp/events/history?date=2026-12-01')
+            ->assertOk()
+            ->json('recipients'))->keyBy('name');
+
+        $this->assertSame($recipientIds['Votante'], $recipients['Votante']['id']);
+        $this->assertSame($votanteId, $recipients['Votante']['person_id']);
+        $this->assertSame('lideres', $recipients['Votante']['person_source']);
+        $this->assertSame('votante', $recipients['Votante']['person_type']);
+        $this->assertSame('lideres', $recipients['Líder']['person_source']);
+        $this->assertSame('lider', $recipients['Líder']['person_type']);
+        $this->assertSame('persons', $recipients['Persona']['person_source']);
+        $this->assertSame('persona', $recipients['Persona']['person_type']);
+        $this->assertSame($ambiguousId, $recipients['Ambigua']['person_id']);
+        $this->assertNull($recipients['Ambigua']['person_source']);
+        $this->assertNull($recipients['Ambigua']['person_type']);
+    }
+
+    public function test_birthday_history_includes_source_for_resolved_records_and_keeps_ambiguous_filter(): void
+    {
+        $votanteId = (string) Str::uuid();
+        $liderId = (string) Str::uuid();
+        $personId = (string) Str::uuid();
+        $ambiguousId = (string) Str::uuid();
+        $this->fichaRecords($votanteId, $liderId, $personId, $ambiguousId);
+
+        $sendId = $this->historySend('birthday', $this->birthdayCd);
+        $this->historyRecipient($sendId, $votanteId, 'Votante');
+        $this->historyRecipient($sendId, $liderId, 'Líder');
+        $this->historyRecipient($sendId, $personId, 'Persona');
+        $this->historyRecipient($sendId, $ambiguousId, 'Ambigua');
+
+        $recipients = collect($this->actingAs($this->adminCd)
+            ->getJson('/admin/whatsapp/birthdays/history?date=2026-12-01')
+            ->assertOk()
+            ->json('recipients'))->keyBy('name');
+
+        $this->assertSame('lideres', $recipients['Votante']['person_source']);
+        $this->assertSame('votante', $recipients['Votante']['person_type']);
+        $this->assertSame('lideres', $recipients['Líder']['person_source']);
+        $this->assertSame('persons', $recipients['Persona']['person_source']);
+        $this->assertSame(3, $recipients->count());
+        $this->assertArrayNotHasKey('Ambigua', $recipients->all());
     }
 
     public function test_the_first_birthday_send_of_the_day_goes_out_as_before(): void

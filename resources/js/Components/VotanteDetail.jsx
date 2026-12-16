@@ -241,7 +241,7 @@ export default function VotanteDetail({
                     body: JSON.stringify(payload),
                 });
                 setEditing(false);
-                onSaved();
+                onSaved(undefined, { phone: form.telefono, previousPhone: data?.telefono });
             }
         } catch (err) {
             const msg = err.status >= 500 || !err.status

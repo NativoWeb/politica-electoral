@@ -273,7 +273,7 @@ export default function PersonaPanel({ personId, onClose, onSaved, cargosPorTipo
             .then(res => {
                 setMessage(res.message || 'Guardado');
                 setEditMode(false);
-                onSaved?.();
+                onSaved?.(undefined, { phone: form.telefono, previousPhone: data?.telefono });
                 loadData();
                 if (form.partido || form.nombre !== data.nombre) {
                     setTimeout(() => router.reload({ only: ['data'] }), 500);
