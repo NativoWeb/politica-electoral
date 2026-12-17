@@ -1671,7 +1671,6 @@ class WhatsAppController extends Controller
         ) {
             $recipient = WhatsAppSendRecipient::query()
                 ->whereKey($recipientId)
-                ->whereRaw('LOWER(status) = ?', ['error'])
                 ->whereHas('send', function ($query) {
                     $query->where('campaign_id', $this->ownCampaignId())
                         ->where(function ($typeQuery) {
@@ -1687,7 +1686,7 @@ class WhatsAppController extends Controller
                 ->first();
 
             if (! $recipient) {
-                abort(404, 'El destinatario no existe, no pertenece a esta campaña o ya no tiene estado de error.');
+                abort(404, 'El destinatario no existe o no pertenece a esta campaña.');
             }
 
             $leader = DB::table('lideres')

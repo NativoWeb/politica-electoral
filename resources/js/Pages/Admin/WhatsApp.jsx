@@ -1086,7 +1086,6 @@ export default function WhatsApp({
     const syncHistoryPhoneAfterSave = async (ficha, savedFields) => {
         if (
             !savedFields
-            || normalizeStatus(ficha.status) !== 'error'
             || !historyPhoneKey(savedFields.phone)
             || historyPhoneKey(savedFields.phone) === historyPhoneKey(savedFields.previousPhone)
         ) {
