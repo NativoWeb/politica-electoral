@@ -6,7 +6,7 @@ const page = { props: {}, url: '/empresarios' };
 vi.mock('@inertiajs/react', () => ({
     usePage: () => page,
     router: { reload: vi.fn(), visit: vi.fn(), on: vi.fn(() => () => {}) },
-    Link: ({ href, children, className, 'aria-current': ariaCurrent }) => <a href={href} className={className} aria-current={ariaCurrent}>{children}</a>,
+    Link: ({ href, children, className, 'aria-current': ariaCurrent, 'aria-label': ariaLabel, title }) => <a href={href} className={className} aria-current={ariaCurrent} aria-label={ariaLabel} title={title}>{children}</a>,
     useForm: () => ({ data: {}, setData: () => {}, post: () => {}, processing: false, errors: {} }),
 }));
 vi.mock('@/Components/OfflineManager', () => ({ OfflineIndicator: () => null, default: () => null }));
@@ -213,7 +213,7 @@ describe('AppLayout: submenú «2027» bajo Mapa Político', () => {
     const URL_2027 = '/mapa-politico?cargo=' + encodeURIComponent('Candidato Alcaldía 2027,Candidato Concejo 2027,Candidato Asamblea 2027,Candidato Edil 2027,Candidato Directorio 2027');
     const user = (permissions) => ({ name: 'Ana', permissions, campaign: { id: 'cd', name: 'CD' }, canEditElectoral: true });
     const sidebar = () => document.querySelector('aside');
-    const item2027 = () => [...sidebar().querySelectorAll('a')].find(a => a.textContent.trim() === '2027');
+    const item2027 = () => [...sidebar().querySelectorAll('a')].find(a => a.textContent.trim() === '2027' || a.getAttribute('aria-label') === '2027');
     const itemMapa = () => [...sidebar().querySelectorAll('a')].find(a => a.getAttribute('href') === '/mapa-politico');
     const tabsMovil = () => [...document.querySelector('nav[data-barra-inferior]').querySelectorAll('a')].map(a => a.textContent.trim());
 
@@ -261,13 +261,13 @@ describe('AppLayout: submenú «2027» bajo Mapa Político', () => {
         expect(item2027().getAttribute('aria-current')).toBe(activo === '2027' ? 'page' : null);
     });
 
-    it('con el menú colapsado se oculta; la pestaña Mapa del móvil sigue activa también en la vista 2027', () => {
+    it('con el menú colapsado «2027» se ve como ícono propio y es el activo en su vista; Mapa del móvil sigue activa', () => {
         window.localStorage.setItem('sidebar-plegado', '1');
         page.url = URL_2027;
         render(<AppLayout title="t">x</AppLayout>);
-        expect(item2027()).toBeUndefined();
-        // Hidden «2027»: Mapa Político stays lit in the desktop menu, so one entry is always the current one.
-        expect(itemMapa().getAttribute('aria-current')).toBe('page');
+        expect(item2027()).toBeDefined();
+        expect(item2027().getAttribute('aria-current')).toBe('page');
+        expect(itemMapa().getAttribute('aria-current')).toBeNull();
         const tabMapa = [...document.querySelector('nav[data-barra-inferior]').querySelectorAll('a')].find(a => a.textContent.trim() === 'Mapa');
         expect(tabMapa.className).toContain('text-[var(--color-accent)]');
     });

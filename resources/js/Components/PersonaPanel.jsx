@@ -4,6 +4,7 @@ import { getOfflinePersona, offlineUpdatePersona, offlineCreateNexo, offlineDele
 import { apiFetch, showGlobalToast } from '@/lib/api';
 import { FullScreenSpinner } from '@/Components/Spinner';
 import TabBar from '@/Components/TabBar';
+import PartidoSelect from '@/Components/PartidoSelect';
 import ContactosManager from '@/Components/ContactosManager';
 import InfoPoliticaManager from '@/Components/InfoPoliticaManager';
 import TagsPanel from '@/Components/TagsPanel';
@@ -617,7 +618,7 @@ export default function PersonaPanel({ personId, onClose, onSaved, cargosPorTipo
                             {data.is_active === false && (
                                 <span className="inline-block px-2 py-0.5 bg-red-500 text-white text-[10px] font-bold rounded mt-1">INACTIVO</span>
                             )}
-                            <p className="text-[12px] lg:text-[14px] text-white/60 mt-1 truncate">{data.municipio ?? '—'} · {data.cargo ?? '—'}</p>
+                            <p className="text-[12px] lg:text-[14px] text-white/60 mt-1 truncate">{data.municipio ?? '—'} · {data.cargo ?? '—'}{data.partido ? ` · ${data.partido}` : ''}</p>
                             <CampaignChip campaignId={data.campaign_id} className="mt-2" />
                         </div>
                         <button onClick={onClose} className="w-10 h-10 lg:w-12 lg:h-12 rounded-full bg-white/15 hover:bg-white/30 flex items-center justify-center text-white transition-colors flex-shrink-0">
@@ -804,6 +805,9 @@ export default function PersonaPanel({ personId, onClose, onSaved, cargosPorTipo
                                         {nombreError && <p id="persona-nombre-error" role="alert" className="mt-1 text-[13px] font-semibold text-red-600">{nombreError}</p>}
                                     </div>
                                     <div>
+                                        <PartidoSelect value={form.partido} partidos={data.partidos} onChange={v => set('partido', v)} labelClassName={labelCls} buttonClassName={fieldCls} />
+                                    </div>
+                                    <div>
                                         <label className={labelCls}>Observaciones</label>
                                         <textarea className={fieldCls} rows={4} maxLength={1000} value={f('observacion')} onChange={e => set('observacion', e.target.value)} placeholder="Información clave del registro" />
                                     </div>
@@ -877,6 +881,7 @@ export default function PersonaPanel({ personId, onClose, onSaved, cargosPorTipo
                                         <p className="text-[12px] font-bold uppercase tracking-wider text-amber-700 mb-1">Observaciones</p>
                                         <p className="text-[15px] text-[var(--color-ink)] whitespace-pre-line break-words">{data.observacion || 'Sin observaciones.'}</p>
                                     </div>
+                                    <DataRow label="Partido" value={data.partido || 'Sin partido'} />
                                     <DataRow label="Cedula" value={data.cedula} />
                                     <DataRow label="Tipo doc." value={etiquetaDe(catalogos, 'tipo_documento', data.tipo_documento)} />
                                     <DataRow label="Fec. expedicion" value={dateVal(data.fecha_expedicion_doc)} />
@@ -1098,11 +1103,7 @@ export default function PersonaPanel({ personId, onClose, onSaved, cargosPorTipo
                                 {editMode ? (
                                     <div className="space-y-4">
                                         <div>
-                                            <label className={labelCls}>Partido</label>
-                                            <select className={fieldCls} value={f('partido')} onChange={e => set('partido', e.target.value)}>
-                                                <option value="">Sin partido</option>
-                                                {(data.partidos || []).map(p => <option key={p} value={p}>{p}</option>)}
-                                            </select>
+                                            <PartidoSelect value={form.partido} partidos={data.partidos} onChange={v => set('partido', v)} labelClassName={labelCls} buttonClassName={fieldCls} />
                                         </div>
                                         {/* Tipo checkboxes */}
                                         <div>

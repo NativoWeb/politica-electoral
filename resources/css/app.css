@@ -134,3 +134,10 @@ html[data-a11y-enlaces] :is(a[href], [role="link"], button[class*="hover:underli
     text-decoration-thickness: 2px;
     text-underline-offset: 0.2em;
 }
+
+/* Tablet (768-1023 px): the side menu replaces the bottom tab bar, so the bars that pages stick to the bottom
+   (data-barra-inferior, written for the 72px phone bar) go to the bottom edge and start after the side menu. */
+@media (min-width: 768px) and (max-width: 1023.98px) {
+    [data-barra-inferior]:not(nav) { bottom: 0 !important; }
+    [data-barra-inferior].fixed:not(nav) { left: var(--menu-ancho, 0px) !important; }
+}

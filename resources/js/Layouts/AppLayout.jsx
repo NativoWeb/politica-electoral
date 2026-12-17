@@ -239,11 +239,11 @@ function TextoTab({ texto }) {
     return <>{texto.slice(0, corte)}<wbr />{texto.slice(corte)}</>;
 }
 
-// Which menu entry is current. «2027» is the Mapa Político filtered to the 2027 candidates: the two never light up together.
-// With the menu collapsed «2027» is hidden, so Mapa Político stays lit in that view: one entry is always the current one.
-function itemActivo(item, url, plegado = false) {
+// Which menu entry is current. «2027» is the Mapa Político filtered to the 2027 candidates: the two never light up together
+// (folded or open, «2027» is always an entry of its own).
+function itemActivo(item, url) {
     if (item.name === 'MAPA_2027') return esVista2027(url);
-    if (item.name === 'MAPA') return url.startsWith(item.href) && (plegado || !esVista2027(url));
+    if (item.name === 'MAPA') return url.startsWith(item.href) && !esVista2027(url);
     return url === item.href || (item.href !== '/' && url.startsWith(item.href));
 }
 
@@ -360,11 +360,41 @@ const ICONS_EXTRA = {
 const SIDEBAR_KEY = 'sidebar-plegado';
 
 // The desktop side menu folded to its icons, remembered in this browser (storage may be blocked: then it opens).
+// Without a saved choice the menu starts folded on a tablet (768-1023 px: the content needs the room) and open from 1024 px.
+export const SIDEBAR_ANCHO_ABIERTO = 1024;
+
+function guardado() {
+    try {
+        const saved = window.localStorage.getItem(SIDEBAR_KEY);
+        if (saved === '1' || saved === '0') return saved;
+    } catch { /* storage blocked: decide by width */ }
+    return null;
+}
+
 export function useSidebarCollapsed() {
     const [collapsed, setCollapsed] = useState(() => {
-        try { return window.localStorage.getItem(SIDEBAR_KEY) === '1'; } catch { return false; }
+        const saved = guardado();
+        if (saved !== null) return saved === '1';
+        return typeof window !== 'undefined' && window.innerWidth < SIDEBAR_ANCHO_ABIERTO;
     });
+    const manual = useRef(false);
+
+    // Turning the tablet follows the width, but only while the user has not chosen (saved or just toggled): a choice is never overridden.
+    useEffect(() => {
+        let timer;
+        function alCambiar() {
+            clearTimeout(timer);
+            timer = setTimeout(() => {
+                if (manual.current || guardado() !== null) return;
+                setCollapsed(window.innerWidth < SIDEBAR_ANCHO_ABIERTO);
+            }, 150);
+        }
+        window.addEventListener('resize', alCambiar);
+        return () => { clearTimeout(timer); window.removeEventListener('resize', alCambiar); };
+    }, []);
+
     function toggle() {
+        manual.current = true;
         setCollapsed(prev => {
             const next = !prev;
             try { window.localStorage.setItem(SIDEBAR_KEY, next ? '1' : '0'); } catch { /* not remembered, still folds */ }
@@ -561,19 +591,21 @@ export default function AppLayout({ children, title, breadcrumb }) {
     }
     // enFila: the link is inside a row that already draws the background (Mapa Político with its chevron).
     const enlaceMenu = (item, enFila = false) => {
-        const isActive = itemActivo(item, url, sidebarCollapsed);
-        if (item.child && sidebarCollapsed) return null;
+        const isActive = itemActivo(item, url);
+        // Folded, «2027» is an entry of its own under Mapa (same size as the others); open, it is the indented child.
+        const hijoPlegado = item.child && sidebarCollapsed;
+        const hijoAbierto = item.child && !sidebarCollapsed;
         return (
             <Link
                 key={item.name}
                 href={item.href}
                 prefetch="hover"
-                title={sidebarCollapsed ? item.label : undefined}
+                title={hijoPlegado ? 'Mapa Político · 2027' : sidebarCollapsed ? item.label : undefined}
                 aria-label={sidebarCollapsed ? item.label : undefined}
                 aria-current={isActive ? 'page' : undefined}
                 className={`
-                    relative flex items-center gap-3 py-2.5 transition-all font-semibold tracking-wide focus:outline-none focus-visible:ring-2 focus-visible:ring-white/60
-                    ${enFila ? 'flex-1 min-w-0 whitespace-nowrap rounded-l-lg pl-3 pr-1 text-[13px]' : `rounded-lg ${item.child ? 'min-h-[44px] pl-10 pr-3 text-[12px]' : `px-3 text-[13px] ${sidebarCollapsed ? 'justify-center' : ''}`}`}
+                    relative flex items-center gap-3 py-2.5 min-h-[44px] transition-all font-semibold tracking-wide focus:outline-none focus-visible:ring-2 focus-visible:ring-white/60
+                    ${enFila ? 'flex-1 min-w-0 whitespace-nowrap rounded-l-lg pl-3 pr-1 text-[13px]' : `rounded-lg ${hijoAbierto ? 'min-h-[44px] pl-10 pr-3 text-[12px]' : `px-3 text-[13px] ${sidebarCollapsed ? 'justify-center' : ''}`}`}
                     ${enFila
                         ? (isActive ? 'text-white' : 'text-white/50 hover:text-white/90')
                         : isActive
@@ -585,9 +617,11 @@ export default function AppLayout({ children, title, breadcrumb }) {
                 {isActive && (
                     <div className="absolute left-0 top-1/2 -translate-y-1/2 w-[3px] h-5 bg-[var(--color-accent)] rounded-r-full" />
                 )}
-                {item.child
+                {hijoAbierto
                     ? <span aria-hidden="true" className="absolute left-6 top-1/2 -translate-y-1/2 w-1.5 h-1.5 rounded-full bg-current opacity-60" />
-                    : <span className="flex-shrink-0">{ICONS[item.icon ?? item.name] || ICONS_EXTRA[item.icon ?? item.name]}</span>}
+                    : hijoPlegado
+                        ? <span aria-hidden="true" className="flex-shrink-0 w-5 h-5 flex items-center justify-center rounded-[5px] border-[1.8px] border-current text-[10px] font-extrabold leading-none tracking-tight">27</span>
+                        : <span className="flex-shrink-0">{ICONS[item.icon ?? item.name] || ICONS_EXTRA[item.icon ?? item.name]}</span>}
                 {!sidebarCollapsed && <span>{item.label}</span>}
             </Link>
         );
@@ -606,34 +640,34 @@ export default function AppLayout({ children, title, breadcrumb }) {
     }, []);
 
     return (
-        <div className="min-h-screen bg-[var(--color-bg)]">
+        <div className="min-h-screen bg-[var(--color-bg)]" style={{ '--menu-ancho': sidebarCollapsed ? '64px' : '200px' }}>
             {/* Header */}
             <header className="bg-[var(--color-primary)] text-white relative z-40 safe-top">
-                <div className="flex items-center justify-between px-3 lg:px-6 h-11 lg:h-14">
+                <div className="flex items-center justify-between px-3 md:px-6 h-11 md:h-14">
                     <div className="flex items-center gap-3 min-w-0">
-                        <Link href="/" className="flex items-center gap-2 lg:gap-3 flex-shrink-0">
-                            <div className="w-6 h-4 lg:w-7 lg:h-5 rounded-[3px] overflow-hidden flex flex-col flex-shrink-0 shadow-sm">
+                        <Link href="/" className="flex items-center gap-2 md:gap-3 flex-shrink-0">
+                            <div className="w-6 h-4 md:w-7 md:h-5 rounded-[3px] overflow-hidden flex flex-col flex-shrink-0 shadow-sm">
                                 <span className="flex-[2] bg-[#FCD116]" />
                                 <span className="flex-1 bg-[#003893]" />
                                 <span className="flex-1 bg-[#CE1126]" />
                             </div>
                             <div>
-                                <p className="text-[11px] lg:text-[13px] font-bold tracking-wide leading-tight">ELECTORAL</p>
-                                <p className="text-[8px] lg:text-[9px] text-white/50 tracking-[0.2em] hidden lg:block">SANTANDER</p>
+                                <p className="text-[11px] md:text-[13px] font-bold tracking-wide leading-tight">ELECTORAL</p>
+                                <p className="text-[8px] md:text-[9px] text-white/50 tracking-[0.2em] hidden md:block">SANTANDER</p>
                             </div>
                         </Link>
                         {grupoVista?.options?.length > 1
-                            ? <GrupoPoliticoSelector vista={grupoVista} className="max-w-[52vw] md:max-w-[260px] lg:max-w-[320px]" />
-                            : <CampaignBadge campaign={auth?.campaign} className="max-w-[46vw] md:max-w-[220px] lg:max-w-[260px]" />}
+                            ? <GrupoPoliticoSelector vista={grupoVista} className="max-w-[52vw] md:max-w-[170px] lg:max-w-[320px]" />
+                            : <CampaignBadge campaign={auth?.campaign} className="max-w-[46vw] md:max-w-[150px] lg:max-w-[260px]" />}
                     </div>
 
                     {/* Every search result is an electoral page: no search for a group without the results. */}
-                    <div className="hidden md:block flex-1 max-w-lg mx-8">
+                    <div className="hidden md:block flex-1 min-w-0 max-w-lg mx-3 lg:mx-8">
                         {auth?.seesElectoralResults !== false && <GlobalSearch />}
                     </div>
 
-                    {/* Desktop header actions */}
-                    <div className="hidden lg:flex items-center gap-2 flex-shrink-0">
+                    {/* Header actions from 768 px (tablet and desktop) */}
+                    <div className="hidden md:flex items-center gap-2 flex-shrink-0">
                         <OfflineIndicator />
                         {canSeeCompromisos && <CompromisosCampana />}
                         {canExport && <ExportButtons url={url} />}
@@ -642,7 +676,7 @@ export default function AppLayout({ children, title, breadcrumb }) {
                                 <div className="w-8 h-8 rounded-full bg-white/15 border border-white/20 flex items-center justify-center text-white text-[12px] font-bold flex-shrink-0">
                                     {auth?.name?.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase() || 'U'}
                                 </div>
-                                <div className="text-right">
+                                <div className="text-right hidden lg:block">
                                     <p className="text-[11px] font-semibold text-white/90 leading-tight">{auth?.name || 'Usuario'}</p>
                                     <p className="text-[9px] text-white/40">{auth?.role || auth?.email || ''}</p>
                                 </div>
@@ -665,8 +699,8 @@ export default function AppLayout({ children, title, breadcrumb }) {
                         </div>
                     </div>
 
-                    {/* Mobile: offline + user menu */}
-                    <div className="lg:hidden flex items-center gap-1.5">
+                    {/* Phone: offline + user menu */}
+                    <div className="md:hidden flex items-center gap-1.5">
                         <OfflineIndicator />
                         {canSeeCompromisos && <CompromisosCampana />}
                         <button
@@ -678,9 +712,9 @@ export default function AppLayout({ children, title, breadcrumb }) {
                     </div>
                 </div>
 
-                {/* Breadcrumb — desktop only */}
+                {/* Breadcrumb — from 768 px */}
                 {breadcrumb && (
-                    <div className={`hidden lg:flex bg-black/15 px-4 ${sidebarCollapsed ? 'lg:pl-[calc(64px+1.5rem)]' : 'lg:pl-[calc(200px+1.5rem)]'} py-1.5 text-[11px] items-center gap-1.5 text-white/60`}>
+                    <div className={`hidden md:flex bg-black/15 px-4 ${sidebarCollapsed ? 'md:pl-[calc(64px+1.5rem)]' : 'md:pl-[calc(200px+1.5rem)]'} py-1.5 text-[11px] items-center gap-1.5 text-white/60`}>
                         {breadcrumb.map((item, i) => (
                             <span key={i} className="flex items-center gap-1.5">
                                 {i > 0 && <span className="text-white/25">/</span>}
@@ -695,14 +729,14 @@ export default function AppLayout({ children, title, breadcrumb }) {
                 )}
                 {/* Mobile search bar */}
                 {auth?.seesElectoralResults !== false && (
-                    <div className="lg:hidden bg-[var(--color-primary-dark)] px-3 py-2">
+                    <div className="md:hidden bg-[var(--color-primary-dark)] px-3 py-2">
                         <GlobalSearch />
                     </div>
                 )}
             </header>
 
             {grupoVista?.createBlocked && (
-                <div role="status" className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 lg:px-6 py-2.5 text-[15px] font-semibold">
+                <div role="status" className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 md:px-6 py-2.5 text-[15px] font-semibold">
                     {grupoVista.createBlocked}
                 </div>
             )}
@@ -742,10 +776,10 @@ export default function AppLayout({ children, title, breadcrumb }) {
             <PasswordModal open={showPasswordModal} onClose={() => setShowPasswordModal(false)} />
 
             <div className="flex">
-                {/* Sidebar — desktop only */}
+                {/* Sidebar — from 768 px (tablet and desktop) */}
                 <aside
                     aria-label="Menú principal"
-                    className={`hidden lg:flex fixed lg:sticky top-0 left-0 z-30 lg:z-0 ${sidebarCollapsed ? 'w-[64px]' : 'w-[200px]'} bg-[#002244] h-screen overflow-y-auto overflow-x-hidden flex-col transition-[width] duration-200`}
+                    className={`hidden md:flex sticky top-0 left-0 z-0 ${sidebarCollapsed ? 'w-[64px]' : 'w-[200px]'} bg-[#002244] h-screen overflow-y-auto overflow-x-hidden flex-col transition-[width] duration-200`}
                 >
                     <div className={`h-14 flex-shrink-0 flex items-end px-2 ${sidebarCollapsed ? 'justify-center' : 'justify-end'}`}>
                         <button
@@ -764,11 +798,12 @@ export default function AppLayout({ children, title, breadcrumb }) {
                     <nav className="flex flex-col py-3 gap-0.5 px-2">
                         {visibleItems.map((item) => {
                             if (item.child) return null;
-                            const hijo = item.name === 'MAPA' && !sidebarCollapsed ? visibleItems.find(i => i.child) : null;
+                            const hijo = item.name === 'MAPA' ? visibleItems.find(i => i.child) : null;
                             if (!hijo) return enlaceMenu(item);
+                            if (sidebarCollapsed) return [enlaceMenu(item), enlaceMenu(hijo)];
                             return (
                                 <div key={item.name} className="flex flex-col gap-0.5">
-                                    <div className={`flex items-stretch rounded-lg transition-all ${itemActivo(item, url, sidebarCollapsed) ? 'bg-white/15 shadow-sm' : 'hover:bg-white/8'}`}>
+                                    <div className={`flex items-stretch rounded-lg transition-all ${itemActivo(item, url) ? 'bg-white/15 shadow-sm' : 'hover:bg-white/8'}`}>
                                         {enlaceMenu(item, true)}
                                         <button
                                             type="button"
@@ -778,7 +813,7 @@ export default function AppLayout({ children, title, breadcrumb }) {
                                             aria-disabled={en2027 ? true : undefined}
                                             aria-label={submenuMapaAbierto ? 'Ocultar submenú de Mapa Politico' : 'Mostrar submenú de Mapa Politico'}
                                             title={en2027 ? 'Abierto mientras ves 2027' : undefined}
-                                            className="relative w-10 flex-shrink-0 flex items-center justify-center rounded-r-lg text-white/60 hover:text-white hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white/60 transition-colors before:content-[''] before:absolute before:inset-x-0 before:-inset-y-1"
+                                            className="relative w-11 min-h-[44px] flex-shrink-0 flex items-center justify-center rounded-r-lg text-white/60 hover:text-white hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white/60 transition-colors before:content-[''] before:absolute before:inset-x-0 before:-inset-y-1"
                                         >
                                             <svg className={`w-4 h-4 motion-safe:transition-transform motion-safe:duration-150 ${submenuMapaAbierto ? '' : '-rotate-90'}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5} aria-hidden="true" focusable="false"><path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" /></svg>
                                         </button>
@@ -792,14 +827,14 @@ export default function AppLayout({ children, title, breadcrumb }) {
                     </nav>
                 </aside>
 
-                {/* Main content — pb-24 on mobile for tab bar */}
-                <main className="flex-1 min-w-0 pb-24 lg:pb-0">
+                {/* Main content — pb-24 on a phone for the tab bar */}
+                <main className="flex-1 min-w-0 pb-24 md:pb-0">
                     {children}
                 </main>
             </div>
 
-            {/* ══ Bottom Tab Bar — mobile only, BIG for elderly users ══ */}
-            <nav data-barra-inferior className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#002244] safe-bottom shadow-[0_-4px_20px_rgba(0,0,0,0.3)]">
+            {/* ══ Bottom Tab Bar — phone only (< 768 px), BIG for elderly users ══ */}
+            <nav data-barra-inferior className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#002244] safe-bottom shadow-[0_-4px_20px_rgba(0,0,0,0.3)]">
                 <div className="flex items-stretch h-[72px]">
                     {tabItems.map((item) => {
                         // No «2027» tab on a phone: the Mapa tab stays lit in that view too.
