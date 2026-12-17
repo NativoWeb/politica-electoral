@@ -1030,15 +1030,19 @@ class CampaignAdminTest extends TestCase
         $this->assertDatabaseMissing('audit_logs', ['action' => 'WHATSAPP_HISTORY_PHONE_UPDATE']);
     }
 
-    public function test_history_phone_edit_only_accepts_recipients_in_error_status(): void
+    // The phone of a recipient can be corrected whatever its send status is (sent, pending, read…): the status is never touched.
+    public function test_history_phone_edit_accepts_recipients_in_any_status_without_changing_it(): void
     {
-        $leaderId = $this->lider($this->campY, 'Ya enviado');
         foreach (['enviado', 'pendiente', 'leido'] as $status) {
+            $leaderId = $this->lider($this->campY, 'Ya '.$status);
             $recipientId = $this->historyRecipient($leaderId, $this->campY, $status);
-            $this->actingAs($this->adminY)->patchJson($this->phoneUrl($recipientId), ['phone' => '3012223344'])->assertNotFound();
-        }
 
-        $this->assertDatabaseHas('lideres', ['id' => $leaderId, 'telefono' => '3001112233']);
+            $this->actingAs($this->adminY)->patchJson($this->phoneUrl($recipientId), ['phone' => '3012223344'])
+                ->assertOk()->assertJsonPath('phone', '3012223344');
+
+            $this->assertDatabaseHas('lideres', ['id' => $leaderId, 'telefono' => '3012223344']);
+            $this->assertDatabaseHas('whatsapp_send_recipients', ['id' => $recipientId, 'phone' => '3012223344', 'status' => $status]);
+        }
     }
 
     public function test_history_phone_edit_validates_the_number_after_normalizing_it(): void
