@@ -42,7 +42,7 @@ const WHATSAPP_STATUS_DESCRIPTIONS = {
     'En curso': 'Mensajes cuyo envío está en proceso.',
 };
 
-const normalizeStatus = (status) => String(status ?? '').toLowerCase();
+const normalizeStatus = (status) => String(status ?? '').toLowerCase().replace(/^enviando$/, 'enviado');
 
 async function whatsappFichaApiFetch(url, options = {}) {
     const xsrfToken = document.cookie.split('; ').find((cookie) => cookie.startsWith('XSRF-TOKEN='));
