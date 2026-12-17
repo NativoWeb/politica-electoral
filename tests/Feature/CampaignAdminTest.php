@@ -854,7 +854,7 @@ class CampaignAdminTest extends TestCase
         }
     }
 
-    public function test_birthday_history_phone_edit_updates_only_the_owned_error_lider(): void
+    public function test_birthday_history_phone_edit_updates_owned_pending_lider_without_changing_status(): void
     {
         $leaderId = $this->lider($this->campY, 'Líder con error');
         $otherLeaderId = $this->lider($this->campY, 'Otro destinatario');
@@ -912,7 +912,18 @@ class CampaignAdminTest extends TestCase
             ->patchJson("/admin/whatsapp/history/recipients/{$otherRecipientId}/phone", [
                 'phone' => '3012223344',
             ])
-            ->assertNotFound();
+            ->assertOk()
+            ->assertJsonPath('phone', '3012223344');
+
+        $this->assertDatabaseHas('lideres', [
+            'id' => $otherLeaderId,
+            'telefono' => '3012223344',
+        ]);
+        $this->assertDatabaseHas('whatsapp_send_recipients', [
+            'id' => $otherRecipientId,
+            'phone' => '3012223344',
+            'status' => 'pendiente',
+        ]);
 
         $foreignSendId = DB::table('whatsapp_sends')->insertGetId([
             'template_id' => $this->template($this->campX, 'Cumpleaños X'),
