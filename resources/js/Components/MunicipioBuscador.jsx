@@ -6,8 +6,15 @@ export const TODOS_LOS_MUNICIPIOS = 'Todos los municipios';
 
 // Municipio filter with a search box: type to narrow the list (no accents, no capitals), arrows move, Enter chooses,
 // Escape closes only the list. «Todos los municipios» is the first option and clears the filter.
-export default function MunicipioBuscador({ municipios = [], value, onChange, label = 'Municipio', className = '' }) {
-    const id = useId();
+// Other uses (the ayuda form): `primera` is the first option's text («Sin municipio»), or null for no first option (the
+// municipio is then required); `placeholder` shows while nothing is chosen; `labelClassName`, `ayuda` and `error` fit the
+// control into a form, with `id` as the id of the button (the form focuses it on an error).
+export default function MunicipioBuscador({
+    municipios = [], value, onChange, label = 'Municipio', className = '', id: idProp,
+    primera = TODOS_LOS_MUNICIPIOS, placeholder, labelClassName, ayuda, error, obligatorio = false,
+}) {
+    const idAuto = useId();
+    const id = idProp ?? idAuto;
     const listId = `${id}-lista`;
     const [open, setOpen] = useState(false);
     const [search, setSearch] = useState('');
@@ -16,11 +23,11 @@ export default function MunicipioBuscador({ municipios = [], value, onChange, la
     const inputRef = useRef(null);
     const panelRef = useRef(null);
 
-    const todos = [{ valor: '', texto: TODOS_LOS_MUNICIPIOS }, ...[...municipios].sort((a, b) => String(a.name).localeCompare(String(b.name), 'es')).map(m => ({ valor: m.id, texto: m.name }))];
+    const todos = [...(primera ? [{ valor: '', texto: primera }] : []), ...[...municipios].map(m => ({ valor: m.id, texto: m.name ?? m.nombre })).sort((a, b) => String(a.texto).localeCompare(String(b.texto), 'es'))];
     const q = normalizar(search.trim());
     const items = todos.filter(o => !q || normalizar(o.texto).includes(q));
     const indiceActivo = Math.min(activo, Math.max(items.length - 1, 0));
-    const actual = value ? municipios.find(m => m.id === value)?.name ?? 'Municipio elegido' : '';
+    const actual = value ? (() => { const m = municipios.find(x => x.id === value); return m ? (m.name ?? m.nombre) : 'Municipio elegido'; })() : '';
     const optionId = (i) => `${id}-op-${i}`;
 
     useEffect(() => {
@@ -75,7 +82,7 @@ export default function MunicipioBuscador({ municipios = [], value, onChange, la
 
     return (
         <div className={`relative ${className}`} onKeyDown={onKeyDown}>
-            <label htmlFor={id} className="block text-[12px] font-extrabold uppercase tracking-wider text-[var(--color-ink)] mb-1">{label}</label>
+            <label htmlFor={id} className={labelClassName ?? "block text-[12px] font-extrabold uppercase tracking-wider text-[var(--color-ink)] mb-1"}>{label}{obligatorio && <span className="text-red-700"> (obligatorio)</span>}</label>
             <button
                 ref={buttonRef}
                 id={id}
@@ -83,12 +90,16 @@ export default function MunicipioBuscador({ municipios = [], value, onChange, la
                 aria-haspopup="listbox"
                 aria-expanded={open}
                 aria-controls={open ? listId : undefined}
+                aria-invalid={error ? true : undefined}
+                aria-describedby={error ? `${id}-error` : undefined}
                 onClick={() => (open ? cerrar() : abrir())}
-                className="w-full min-h-[44px] px-4 flex items-center justify-between gap-2 text-left bg-white border border-[var(--color-line-strong)] rounded-lg text-[15px] font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] focus-visible:ring-offset-2 hover:border-[var(--color-primary)]"
+                className={`w-full min-h-[44px] px-4 flex items-center justify-between gap-2 text-left bg-white border ${error ? 'border-red-500 bg-red-50' : 'border-[var(--color-line-strong)]'} rounded-lg text-[15px] font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] focus-visible:ring-offset-2 hover:border-[var(--color-primary)]`}
             >
-                <span className={`truncate ${actual ? 'text-[var(--color-primary)] font-bold' : 'text-[var(--color-ink-soft)]'}`}>{actual || TODOS_LOS_MUNICIPIOS}</span>
+                <span className={`truncate ${actual ? 'text-[var(--color-primary)] font-bold' : 'text-[var(--color-ink-soft)]'}`}>{actual || placeholder || primera || TODOS_LOS_MUNICIPIOS}</span>
                 <svg aria-hidden="true" className={`w-4 h-4 text-[var(--color-ink-soft)] flex-shrink-0 transition-transform motion-reduce:transition-none ${open ? 'rotate-180' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" /></svg>
             </button>
+            {ayuda && !error && <p className="text-[13px] text-[var(--color-ink-soft)] mt-1">{ayuda}</p>}
+            {error && <p id={`${id}-error`} role="alert" className="text-[13px] font-semibold text-red-700 mt-1">{error}</p>}
             {open && (
                 <>
                     <div aria-hidden="true" className="fixed inset-0 z-30" onClick={() => cerrar(false)} />

@@ -181,6 +181,23 @@ export function paginaDe(props = {}) {
     return Number.isInteger(n) && n > 1 ? String(n) : '';
 }
 
+const normaliza = t => String(t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+
+// A saved ayuda whose beneficiario is the solicitante. The same linked ficha says so. Without a ficha on both sides, only the
+// same name plus the same phone on both (and no cédula of its own in the beneficiario) does: two namesakes without a phone
+// or ficha, or a beneficiario with an own cédula, are two people.
+export function esMismaPersona(a) {
+    const s = a?.solicitante ?? {};
+    const b = a?.beneficiario ?? {};
+    if (s.lider_id && b.lider_id) return s.lider_id === b.lider_id;
+    if (s.lider_id || b.lider_id) return false;
+    if (!normaliza(s.nombre) || normaliza(s.nombre) !== normaliza(b.nombre)) return false;
+    const ts = String(s.telefono ?? '').replace(/\D/g, '');
+    const tb = String(b.telefono ?? '').replace(/\D/g, '');
+    if (!ts || !tb || ts !== tb) return false;
+    return String(b.cedula ?? '').trim() === '';
+}
+
 export const nuevoToken = () => {
     if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
     return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
