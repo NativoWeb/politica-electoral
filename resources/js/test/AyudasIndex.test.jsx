@@ -100,15 +100,35 @@ describe('Ayudas: lista', () => {
         expect(screen.getByLabelText('Estado')).toHaveValue('');
     });
 
-    it('las tarjetas de resumen muestran los números con ícono y filtran al tocarlas', async () => {
+    it('las tarjetas son solo las 4 de estado (sin «Total de ayudas»), con ícono, y filtran; tocar la activa la desactiva', async () => {
         montar();
         const grupo = await screen.findByRole('group', { name: 'Resumen por estado' });
-        expect(within(grupo).getByText('Total de ayudas').previousSibling).toHaveTextContent('3');
+        expect(within(grupo).getAllByRole('button')).toHaveLength(4);
+        expect(screen.queryByText('Total de ayudas')).not.toBeInTheDocument();
         const tramite = within(grupo).getByRole('button', { name: /En trámite/ });
         expect(tramite).toHaveAttribute('aria-pressed', 'false');
         expect(tramite.querySelector('svg')).toBeTruthy();
         fireEvent.click(tramite);
         await waitFor(() => expect(f.mock.calls.at(-1)[0]).toBe('/ayudas/lista?estado=en_tramite'));
+        fireEvent.click(within(grupo).getByRole('button', { name: /En trámite/ }));
+        await waitFor(() => expect(f.mock.calls.at(-1)[0]).toBe('/ayudas/lista'));
+        expect(screen.getByLabelText('Estado')).toHaveValue('');
+        expect(screen.getByRole('heading', { name: /Lista de ayudas/ })).toHaveTextContent('en total');
+    });
+
+    it('la tabla va en el orden Municipio, Solicitante, Para quién, Tipo, Entidad, Fecha y Estado', async () => {
+        montar();
+        const lista = await screen.findByRole('list', { name: 'Ayudas' });
+        const cabecera = [...lista.parentElement.querySelectorAll('[aria-hidden="true"] > span')].map(x => x.textContent).filter(Boolean);
+        expect(cabecera).toEqual(['Municipio', 'Solicitante', 'Para quién', 'Tipo', 'Entidad', 'Fecha', 'Estado']);
+        const celdas = [...within(lista).getAllByRole('listitem')[0].querySelectorAll('button > span')].map(x => x.textContent);
+        expect(celdas[0]).toContain('Valleverde');
+        expect(celdas[1]).toContain('Carla Ejemplo Prueba');
+        expect(celdas[2]).toContain('Pedro Inventado Muestra');
+        expect(celdas[3]).toContain('Salud: traslado a hospital');
+        expect(celdas[4]).toContain('Secretaría de Salud');
+        expect(celdas[5]).toContain('05/03/2026');
+        expect(celdas[6]).toContain('Solicitada');
     });
 
     it('«Por municipio» va ordenado por total, deja «Sin municipio» al final y filtra al tocar una fila', async () => {

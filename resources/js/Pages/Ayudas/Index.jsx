@@ -13,18 +13,14 @@ import { ESTADOS_ORDEN, cantidadFiltros, filtrosActivos, filtrosDesde, paginaDe,
 
 const inputCls = 'w-full min-w-0 px-3 py-2.5 min-h-[44px] border border-[var(--color-line-strong)] rounded-lg text-[15px] bg-white focus:outline-none focus:border-[var(--color-primary)]';
 const labelCls = 'block text-[13px] font-bold text-[var(--color-ink-soft)] mb-1';
-const COLUMNAS = 'lg:grid-cols-[96px_minmax(0,1fr)_minmax(0,1.2fr)_minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1fr)_150px_28px]';
+const COLUMNAS = 'lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1fr)_96px_150px_28px]';
 
 function Resumen({ resumen, filtros, onEstado }) {
     const porEstado = resumen?.por_estado ?? {};
     const activo = filtros.estado;
     const base = 'min-h-[64px] text-left px-3 py-2 rounded-xl border-2 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]';
     return (
-        <div role="group" aria-label="Resumen por estado" className="grid grid-cols-2 lg:grid-cols-5 gap-3">
-            <button type="button" aria-pressed={!activo} onClick={() => onEstado('')} className={`${base} ${!activo ? 'bg-blue-50 border-[var(--color-primary)]' : 'bg-white border-[var(--color-line)] hover:border-[var(--color-primary)]/50'}`}>
-                <span className="block text-[24px] font-extrabold tabular-nums leading-none text-[var(--color-ink)]">{(resumen?.total ?? 0).toLocaleString('es-CO')}</span>
-                <span className="block text-[13px] font-bold uppercase tracking-wide text-[var(--color-ink-soft)] mt-1">Total de ayudas</span>
-            </button>
+        <div role="group" aria-label="Resumen por estado" className="grid grid-cols-2 lg:grid-cols-4 gap-3">
             {ESTADOS_ORDEN.map(codigo => (
                 <button key={codigo} type="button" aria-pressed={activo === codigo} onClick={() => onEstado(activo === codigo ? '' : codigo)}
                     className={`${base} ${activo === codigo ? 'bg-blue-50 border-[var(--color-primary)]' : 'bg-white border-[var(--color-line)] hover:border-[var(--color-primary)]/50'}`}>
@@ -80,16 +76,14 @@ function FilaAyuda({ a, onAbrir }) {
     return (
         <li>
             <button type="button" onClick={() => onAbrir(a.id)} className={`w-full text-left min-h-[44px] px-3 py-3 border-b border-[var(--color-line)] hover:bg-blue-50 flex flex-col gap-1 lg:grid ${COLUMNAS} lg:gap-3 lg:items-center text-[15px] text-[var(--color-ink)]`}>
-                <span className="flex items-center justify-between gap-2 flex-wrap lg:contents">
-                    <span className="text-[14px] text-[var(--color-ink-soft)]">{formatDate(a.fecha_solicitud) || 'Sin fecha'}</span>
-                    <span className="lg:col-start-7 lg:row-start-1"><EstadoChip estado={a.estado} /></span>
-                </span>
-                <span className="font-bold break-words">{a.tipo?.etiqueta}</span>
+                <span className="break-words min-w-0">{etiqueta('Municipio')}{a.municipio?.nombre ?? 'Sin municipio'}</span>
                 <span className="break-words min-w-0">{etiqueta('Solicita')}{a.solicitante?.nombre}</span>
                 <span className="break-words min-w-0">{etiqueta('Para')}{a.beneficiario?.nombre || <span className="text-[var(--color-ink-soft)]">—</span>}</span>
-                <span className="break-words min-w-0">{etiqueta('Municipio')}{a.municipio?.nombre ?? 'Sin municipio'}</span>
+                <span className="font-bold break-words min-w-0">{etiqueta('Tipo')}{a.tipo?.etiqueta}</span>
                 <span className="break-words min-w-0">{etiqueta('Entidad')}{a.entidad?.etiqueta ?? <span className="text-[var(--color-ink-soft)]">—</span>}</span>
-                {a.prioritaria && <span className="lg:col-start-8 lg:row-start-1 lg:flex lg:justify-center"><Prioritaria conTexto="responsivo" /></span>}
+                <span className="text-[14px] text-[var(--color-ink-soft)]">{etiqueta('Fecha')}{formatDate(a.fecha_solicitud) || 'Sin fecha'}</span>
+                <span><EstadoChip estado={a.estado} /></span>
+                {a.prioritaria && <span className="lg:flex lg:justify-center"><Prioritaria conTexto="responsivo" /></span>}
             </button>
         </li>
     );
@@ -243,7 +237,7 @@ export default function AyudasIndex({ catalogos = {}, municipios = [], permisos 
                         Lista de ayudas{lista.meta ? <span className="font-semibold text-[var(--color-ink-soft)]"> · {total.toLocaleString('es-CO')} en total</span> : null}
                     </h2>
                     <div aria-hidden="true" className={`hidden lg:grid ${COLUMNAS} gap-3 px-3 py-2 bg-gray-50 border-y border-[var(--color-line)] text-[12px] font-bold uppercase tracking-wide text-[var(--color-ink-soft)]`}>
-                        <span>Fecha</span><span>Tipo</span><span>Solicitante</span><span>Para quién</span><span>Municipio</span><span>Entidad</span><span>Estado</span><span />
+                        <span>Municipio</span><span>Solicitante</span><span>Para quién</span><span>Tipo</span><span>Entidad</span><span>Fecha</span><span>Estado</span><span />
                     </div>
                     {lista.loading && <p role="status" className="px-4 py-6 text-[15px] text-[var(--color-ink-soft)]">Cargando ayudas…</p>}
                     {lista.error && (
