@@ -221,10 +221,11 @@ describe('Ayudas: lista', () => {
         expect(await screen.findByRole('list', { name: 'Ayudas' })).toBeInTheDocument();
     });
 
-    it('«Exportar Excel» descarga con los filtros puestos', async () => {
+    it('«Exportar» → Excel descarga con los filtros puestos', async () => {
         montar({ filtros: { estado: 'realizada', page: '3' } });
         await screen.findByRole('list', { name: 'Ayudas' });
-        fireEvent.click(screen.getByRole('button', { name: /Exportar Excel/ }));
+        fireEvent.click(screen.getByRole('button', { name: /Exportar/ }));
+        fireEvent.click(screen.getByRole('menuitem', { name: 'Excel (.xlsx)' }));
         expect(descargar).toHaveBeenCalledWith('/ayudas/exportar?estado=realizada', 'Ayudas');
     });
 });
@@ -238,7 +239,7 @@ describe('Ayudas: permisos', () => {
         montar({ permisos: { gestionar: false } });
         await screen.findByRole('list', { name: 'Ayudas' });
         expect(screen.queryByRole('button', { name: /Nueva ayuda/ })).toBeNull();
-        expect(screen.getByRole('button', { name: /Exportar Excel/ })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /Exportar/ })).toBeInTheDocument();
     });
 
     it('con gestionar aparece «Nueva ayuda» y abre el formulario', async () => {

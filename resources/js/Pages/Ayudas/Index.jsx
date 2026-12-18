@@ -1,14 +1,14 @@
 import AppLayout from '@/Layouts/AppLayout';
 import { Head, router } from '@inertiajs/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowDownTrayIcon, MagnifyingGlassIcon, PlusIcon, XMarkIcon } from '@heroicons/react/24/outline';
+import { MagnifyingGlassIcon, PlusIcon, XMarkIcon } from '@heroicons/react/24/outline';
 import AyudaDetalle from '@/Components/Ayudas/AyudaDetalle';
 import AyudaFormModal from '@/Components/Ayudas/AyudaFormModal';
 import EstadoChip, { Prioritaria } from '@/Components/Ayudas/EstadoChip';
 import { failure, formatDate, request } from '@/lib/actas';
 import { showGlobalToast } from '@/lib/api';
-import { descargarExportacion } from '@/lib/exportDownload';
-import { ESTADOS_ORDEN, cantidadFiltros, esOtraOpcion, filtrosActivos, filtrosDesde, paginaDe, urlExportar, urlLista } from '@/lib/ayudas';
+import ExportarAyudas from '@/Components/Ayudas/ExportarAyudas';
+import { ESTADOS_ORDEN, cantidadFiltros, esOtraOpcion, filtrosActivos, filtrosDesde, paginaDe, urlLista } from '@/lib/ayudas';
 
 const inputCls = 'w-full min-w-0 px-3 py-2.5 min-h-[44px] border border-[var(--color-line-strong)] rounded-lg text-[15px] bg-white focus:outline-none focus:border-[var(--color-primary)]';
 const labelCls = 'block text-[13px] font-bold text-[var(--color-ink-soft)] mb-1';
@@ -136,9 +136,7 @@ export default function AyudasIndex({ catalogos: catalogosProp = {}, municipios 
                                 <PlusIcon className="w-5 h-5" aria-hidden="true" />Nueva ayuda
                             </button>
                         )}
-                        <button type="button" onClick={() => descargarExportacion(urlExportar(filtros), 'Ayudas')} className="min-h-[48px] px-4 rounded-xl border-2 border-white/70 text-white text-[15px] font-bold inline-flex items-center gap-2">
-                            <ArrowDownTrayIcon className="w-5 h-5" aria-hidden="true" />Exportar Excel
-                        </button>
+                        <ExportarAyudas filtros={filtros} />
                     </div>
                 </header>
 

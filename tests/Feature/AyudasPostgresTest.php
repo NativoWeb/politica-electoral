@@ -11,6 +11,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\View;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
@@ -139,6 +140,33 @@ class AyudasPostgresTest extends TestCase
         // Only this test's ayuda: the table keeps rows of other tests and runs.
         $this->assertSame(['a' => 'en_tramite', 'ayuda_id' => $inSimacota, 'de' => 'solicitada'],
             collect(json_decode(DB::table('audit_logs')->where('action', 'AYUDA_ESTADO')->where('entity_id', $inSimacota)->value('metadata'), true))->sortKeys()->all());
+    }
+
+    // The PDF of the list on PostgreSQL: the group by estado, the narrow select over the listing's joins and the territory.
+    public function test_the_pdf_export_on_postgres_keeps_the_filters_and_the_territory(): void
+    {
+        $limited = $this->user(['view.ayudas'], [$this->simacota]);
+        $this->actingAs($this->manager)->postJson('/ayudas', $this->payload(['solicitante_nombre' => 'Zzay Pdf Simacota', 'beneficiario_cedula' => '1000000011']))->assertCreated();
+        $this->actingAs($this->manager)->postJson('/ayudas', $this->payload(['solicitante_nombre' => 'Zzay Pdf Socorro', 'beneficiario_cedula' => '1000000012', 'municipio_id' => $this->socorro]))->assertCreated();
+
+        $data = null;
+        View::composer('ayudas.pdf', function ($view) use (&$data) {
+            $data = $view->getData();
+        });
+        $res = $this->actingAs($limited)->get('/ayudas/exportar?formato=pdf&q=zzay+pdf')->assertOk();
+        $this->assertStringStartsWith('%PDF', $res->getContent());
+        $html = view('ayudas.pdf', $data)->render();
+        $this->assertStringContainsString('Zzay Pdf Simacota', $html);
+        $this->assertStringNotContainsString('Zzay Pdf Socorro', $html);
+        $this->assertStringContainsString('1 <span>ayuda</span>', $html);
+        $this->assertStringNotContainsString('1000000011', $html);
+        $this->assertStringNotContainsString('cardiología', $html);
+
+        $this->actingAs($this->manager)->get("/ayudas/exportar?formato=pdf&municipio={$this->socorro}&q=zzay+pdf")->assertOk();
+        $html = view('ayudas.pdf', $data)->render();
+        $this->assertStringContainsString('Zzay Pdf Socorro', $html);
+        $this->assertStringNotContainsString('Zzay Pdf Simacota', $html);
+        $this->assertStringContainsString('Municipio: Socorro', $html);
     }
 
     // «Otra» creates a tipo / entidad: the unique index (catalogo, nombre_normalizado) decides a race. A second REAL

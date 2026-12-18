@@ -78,7 +78,7 @@ Todas bajo sesión web (`auth`, `password.changed`, `audit`). JSON salvo la pág
 |---|---|---|
 | `GET /ayudas` | `view.ayudas` | Página Inertia `Ayudas/Index` |
 | `GET /ayudas/lista` | `view.ayudas` | `{success, data:[recurso], meta, resumen}` |
-| `GET /ayudas/exportar` | `view.ayudas` | `ayudas.xlsx` (por `DescargaGuard`) |
+| `GET /ayudas/exportar` | `view.ayudas` | `ayudas.xlsx` (por `DescargaGuard`); con `?formato=pdf`, `ayudas-AAAA-MM-DD.pdf` (ver «Exportar en PDF») |
 | `GET /ayudas/persona/{liderId}` | `view.ayudas` | `{success, data:[recurso]}` (máx. 200) |
 | `GET /ayudas/{id}` | `view.ayudas` | `{success, data: recurso + seguimientos}` |
 | `POST /ayudas` | `can.write` + `manage.ayudas` + `grupo.propio` | `201 {success, message, data}` (o `200` si el `request_token` ya existía) |
@@ -151,6 +151,20 @@ Nota obligatoria (≤ 4000); crea un seguimiento sin cambio de estado.
 ### `GET /ayudas/exportar`
 
 Mismos filtros de la lista (sin paginar). Se escribe fila por fila (openspout, en trozos de 1 000: memoria plana; 5 000 filas ≈ 2,8 s y ≈ 96 MB de pico del proceso de prueba, antes 9,3 s y 198 MB). **Tope 20 000 filas**: si el conjunto filtrado lo pasa, `422 {success:false, message:"Hay 20.001 ayudas; filtra para exportar menos de 20.000."}` (o la página de error si es un enlace del navegador), sin gastar cupo ni escribir auditoría. Pasa por `DescargaGuard` (un Excel a la vez, 5 por minuto / 30 por hora, auditoría antes del archivo). Sin `export.datos_personales` se quitan `CELULAR SOLICITANTE`, `CÉDULA BENEFICIARIO`, `TELÉFONO BENEFICIARIO` y `DETALLE`, el archivo trae el aviso y la respuesta lleva `X-Columnas-Quitadas`.
+
+### Exportar en PDF (`GET /ayudas/exportar?formato=pdf`)
+
+Parámetro opcional `formato`: `xlsx` (por defecto, el Excel de arriba, sin cambios) o `pdf`. **Cualquier otro valor** (`PDF`, `docx`, `formato[]=…`) → `422 {success:false, message:"Formato no válido: use xlsx o pdf.", errors:{formato:[…]}}`, sin gastar cupo ni auditar. Un `formato=` vacío cuenta como ausente (Excel).
+
+- **Mismos filtros, permiso y alcance que el Excel**: `municipio` (incluido `sin`), `estado`, `tipo`, `entidad`, `desde`, `hasta`, `q`, `prioritaria`, y el territorio y el grupo del usuario (`AyudaListing::filtered`, el mismo código). Un usuario con territorio limitado solo ve en el PDF sus municipios. Sin `view.ayudas` → 403 (JSON) o redirección a `/` (navegador); sin sesión → 401 / `/login`. `Cache-Control: no-store` (`NoStoreResponse`).
+- **Respuesta:** `200 application/pdf`, `Content-Disposition: attachment; filename=ayudas-AAAA-MM-DD.pdf` (fecha de Bogotá). Pasa por `DescargaGuard`: un archivo a la vez, 5 por minuto / 30 por hora (el mismo cupo que el Excel y Reportes), auditoría antes del archivo. Todas las negativas de este modo (422, 429, 403) responden JSON aunque el `Accept` pida PDF primero, para que la pantalla lea el mensaje.
+- **Tope: `config('ayudas.pdf_max')` = 2 000** (`AYUDAS_PDF_MAX`; DomPDF guarda cada celda en memoria). Con más: `422 {success:false, message:"Hay 2.001 ayudas con estos filtros; el PDF admite hasta 2.000. Filtre más o use Excel."}` (el número real), antes de gastar cupo y sin auditar.
+- **0 ayudas (decisión):** se genera el PDF igual, con la leyenda «No hay ayudas con estos filtros.» y los contadores en 0 (no es un error: es una respuesta válida y la pantalla no necesita un caso especial). Cuenta para el cupo y se audita con `filas: 0`, como el Excel vacío.
+- **Contenido** (A4 horizontal, mismo estilo que el PDF de Reportes: banda azul #003B71, DejaVu Sans, logo del Centro Democrático solo en su grupo y subgrupos): título «Ayudas», nombre del grupo, «Generado por <usuario>, <fecha y hora de Bogotá>», total, línea «Filtros» legible (`Municipio: Girón · Estado: Solicitada` o `Ninguno: todas las ayudas.`), resumen por estado (los cuatro, en el orden de la pantalla) y la tabla `# · Municipio · Solicitante · Para quién · Tipo · Entidad · Fecha · Estado` con «★ Prioritaria» bajo el estado, en el **mismo orden que la lista** (abiertas, prioritarias, más recientes; ayudas sin fecha al final, «Sin fecha»). Numerada de corrido, encabezado repetido en cada página, pie con la nota legal y «Página N de M».
+- **Decisión de privacidad:** el PDF es para circular e imprimir, así que lleva **solo lo que ya muestra la tabla de la pantalla**. **Nunca** `descripcion`, `detalle`, `entidad_detalle`, cédula ni teléfonos (ni siquiera con `export.datos_personales`): esas columnas ni se leen de la base para el PDF. Por eso el PDF no pide ese permiso (el Excel sí lo exige para esas columnas). Quien las necesite usa el Excel.
+- **Memoria:** filas en trozos de 500 y tablas de 50 filas (`AyudaPdf::BLOQUE`); la consulta trae solo las 9 columnas necesarias, sin relaciones. Nombres de solicitante / beneficiario de más de 60 caracteres se cortan con «…» en el PDF (el Excel los lleva completos); una palabra larguísima se parte en la celda (`word-wrap`). Todo va con Blade `{{ }}` (HTML, `=…` y emojis salen como texto; DejaVu no dibuja la mayoría de los emojis). El servicio sube el límite a 768 MB y el tiempo a 300 s durante la generación. Medido con 2 000 filas de nombres de 200 caracteres (el peor caso): ≈ 24 s y ≈ 500 MB de pico del proceso de prueba (≈ 90 MB solo de arranque); con nombres de ~45 caracteres ≈ 19 s y ≈ 470 MB. El pico crece con las filas (≈ 190 KB por fila en DomPDF): por eso el tope.
+- **Auditoría** (`audit_logs`, `entity_type: reporte`): `EXPORT ayudas.pdf` con `metadata {fuente:'ayudas', formato:'pdf', filas, filtros:[nombres de los filtros usados], con_datos_personales:false, ruta}`. Solo **nombres** de filtros, nunca su valor (la búsqueda `q` es texto libre). El Excel ya auditaba así (`EXPORT ayudas.excel`, `formato:'excel'`): sin cambios.
+- Contrato compartido con el frontend: clave `exportar_pdf` de `tests/Fixtures/ayudas-contrato.json` (`AyudasPdfTest` lo comprueba contra las respuestas reales).
 
 ## Auditoría
 

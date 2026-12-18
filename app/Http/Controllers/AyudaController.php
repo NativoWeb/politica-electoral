@@ -9,6 +9,7 @@ use App\Models\AuditLog;
 use App\Models\Ayuda;
 use App\Models\AyudaSeguimiento;
 use App\Services\Ayudas\AyudaListing;
+use App\Services\Ayudas\AyudaPdf;
 use App\Services\Ayudas\AyudaScope;
 use App\Services\CachedQueries;
 use App\Services\Configuracion\Catalogo;
@@ -236,8 +237,16 @@ class AyudaController extends Controller
     // export.datos_personales no cédula, phone or free text reaches the file. Written row by row (openspout, like the
     // other big exports) from chunks of the query: memory stays flat. Over EXPORT_MAX_FILAS it is refused (422) before
     // spending the quota.
-    public function exportar(Request $request, DescargaGuard $guard): SymfonyResponse
+    public function exportar(Request $request, DescargaGuard $guard, AyudaPdf $pdf): SymfonyResponse
     {
+        $formato = $request->query('formato');
+        if ($formato === 'pdf') {
+            return $this->exportarPdf($request, $guard, $pdf);
+        }
+        if ($formato !== null && $formato !== 'xlsx') {
+            throw ReporteException::invalido('Formato no válido: use xlsx o pdf.', ['formato' => ['Formato no válido: use xlsx o pdf.']]);
+        }
+
         $filters = $this->listing->filters($request);
         $columns = ['fecha_solicitud', 'tipo', 'estado', 'prioritaria', 'solicitante', 'celular', 'beneficiario', 'cedula', 'telefono',
             'descripcion', 'observaciones', 'entidad', 'entidad_detalle', 'provincia', 'municipio', 'fecha_cierre'];
@@ -271,6 +280,30 @@ class AyudaController extends Controller
         }
 
         return $response;
+    }
+
+    // ?formato=pdf: the same filters and scope, through the same guard (lock, quota, audit before the file). Only the columns
+    // of the screen table (no cédula, phones nor free text, so no export.datos_personales is needed). Over config('ayudas.pdf_max')
+    // it is refused (422, before spending the quota). The answers are always JSON: the screen fetches it and reads the message.
+    private function exportarPdf(Request $request, DescargaGuard $guard, AyudaPdf $pdf): SymfonyResponse
+    {
+        $request->headers->set('Accept', 'application/json');
+        $filters = $this->listing->filters($request);
+        $resumen = $pdf->resumen($filters);
+        $max = AyudaPdf::max();
+        if ($resumen['total'] > $max) {
+            throw ReporteException::invalido('Hay '.number_format($resumen['total'], 0, ',', '.').' ayudas con estos filtros; el PDF admite hasta '
+                .number_format($max, 0, ',', '.').'. Filtre más o use Excel.');
+        }
+
+        return $guard->descargar($request, 'EXPORT ayudas.pdf', fn () => [
+            'metadata' => [
+                'fuente' => 'ayudas', 'formato' => 'pdf', 'filas' => $resumen['total'],
+                'filtros' => array_keys(array_filter(array_diff_key($filters, ['page' => 1]))),
+                'con_datos_personales' => false,
+            ],
+            'generar' => fn () => $pdf->download($filters, $resumen, $request->user()),
+        ]);
     }
 
     // 'YYYY-MM-DD' as 'DD/MM/YYYY' (a Carbon per cell is slow over thousands of rows).

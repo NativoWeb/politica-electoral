@@ -83,6 +83,28 @@
       ]
     }
   },
+  "exportar_pdf": {
+    "_nota": "GET /ayudas/exportar?formato=pdf|xlsx (por defecto xlsx, igual que antes). Con pdf recibe los MISMOS filtros que el Excel (municipio incl. «sin», estado, tipo, entidad, desde, hasta, q, prioritaria) y el territorio del usuario, y devuelve el PDF como descarga. Solo lleva lo que muestra la tabla de la pantalla (sin descripción, detalle, cédula ni teléfonos). Cualquier otro valor de formato es 422; más de `tope` ayudas con los filtros es 422 con el número real (config ayudas.pdf_max; el frontend muestra `message`). Sin ayudas genera un PDF que dice «No hay ayudas con estos filtros.». Las respuestas de error son siempre JSON aunque el Accept pida PDF primero. 403 sin permiso, 429 por descargas seguidas (mismo guardia que el Excel).",
+    "formatos": ["xlsx", "pdf"],
+    "formato_por_defecto": "xlsx",
+    "tope": 2000,
+    "url_ejemplo": "/ayudas/exportar?municipio=00000000-0000-4000-8000-000000000001&estado=solicitada&formato=pdf",
+    "exito": {
+      "estado": 200,
+      "content_type": "application/pdf",
+      "content_disposition": "attachment",
+      "nombre_archivo": "ayudas-AAAA-MM-DD.pdf",
+      "cache_control": "no-store"
+    },
+    "formato_invalido": {
+      "estado": 422,
+      "cuerpo": { "success": false, "message": "Formato no válido: use xlsx o pdf.", "errors": { "formato": ["Formato no válido: use xlsx o pdf."] } }
+    },
+    "tope_superado": {
+      "estado": 422,
+      "cuerpo": { "success": false, "message": "Hay 2.001 ayudas con estos filtros; el PDF admite hasta 2.000. Filtre más o use Excel." }
+    }
+  },
   "catalogo_crear": {
     "_nota": "POST /ayudas/catalogos/{tipos|entidades} {nombre}: «Otra» del formulario. 201 crea; 409 ya existe uno equivalente (sin tildes, mayúsculas, espacios ni puntuación; inactivo=true si está desactivado: no se reactiva); 422 validación estándar. El item es {id, codigo, etiqueta}: igual que las opciones de catalogos.tipos/entidades más el id.",
     "creado": {

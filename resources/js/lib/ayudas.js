@@ -1,3 +1,6 @@
+import { guardarOAbrir } from '@/lib/descargaArchivo';
+import { nombreArchivo } from '@/lib/reportes';
+
 // Módulo Ayudas: solicitudes de ayuda y traslados. Estados, consultas, rótulos por tipo y carga útil del formulario.
 
 export const ESTADOS_ORDEN = ['solicitada', 'en_tramite', 'realizada', 'no_concedida'];
@@ -48,6 +51,41 @@ export function urlLista(filtros) {
 export function urlExportar(filtros) {
     const q = consulta({ ...filtros, page: '' });
     return q ? `/ayudas/exportar?${q}` : '/ayudas/exportar';
+}
+
+// The same export URL with the same filters, asking for the PDF.
+export function urlExportarPdf(filtros) {
+    const q = consulta({ ...filtros, page: '' });
+    return `/ayudas/exportar?${q ? `${q}&` : ''}formato=pdf`;
+}
+
+const hoy = () => new Date().toISOString().slice(0, 10);
+
+// The PDF is fetched (not navigated to) so a refusal can be read: 422 says how many ayudas there are, the others are told
+// in words. Resolves {ok: true} after saving the file, or {error: text}; never throws.
+export async function descargarPdfAyudas(url) {
+    let res;
+    try {
+        res = await fetch(url, { credentials: 'same-origin', headers: { Accept: 'application/pdf, application/json', 'X-Requested-With': 'XMLHttpRequest' } });
+    } catch {
+        return { error: 'No hay conexión con el servidor. Intente de nuevo.' };
+    }
+    const tipo = res.headers?.get?.('content-type') || '';
+    if (res.ok && tipo.includes('pdf')) {
+        try {
+            const blob = await res.blob();
+            guardarOAbrir(blob, nombreArchivo(res.headers.get('content-disposition'), `ayudas-${hoy()}.pdf`), url);
+            return { ok: true };
+        } catch {
+            return { error: 'No se pudo guardar el PDF. Intente de nuevo.' };
+        }
+    }
+    const cuerpo = await res.json().catch(() => null);
+    if (res.status === 422) return { error: cuerpo?.message || 'No se pudo generar el PDF con estos filtros.' };
+    if (res.status === 403) return { error: cuerpo?.message || 'No tiene permiso para exportar estos datos.' };
+    if (res.status === 429) return { error: cuerpo?.message || 'Pidió varias descargas seguidas. Espere un minuto e intente de nuevo.' };
+    if (res.status === 401 || res.status === 419) return { error: 'La página estuvo abierta mucho tiempo. Recárguela e intente de nuevo.' };
+    return { error: 'No se pudo generar el PDF. Intente de nuevo en un momento.' };
 }
 
 // How many filters (without the page) are on.

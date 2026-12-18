@@ -219,7 +219,7 @@ class ReportesController extends Controller
     }
 
     // The Centro Democrático logo, embedded (never fetched), only on the files of its grupo and subgrupos.
-    private static function logo(?string $grupo): ?string
+    public static function logo(?string $grupo): ?string
     {
         $archivo = public_path('img/partidos/centro-democratico.png');
         if ($grupo === null || ! is_file($archivo)
