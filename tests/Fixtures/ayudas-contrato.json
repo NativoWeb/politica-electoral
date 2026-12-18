@@ -82,5 +82,25 @@
         }
       ]
     }
+  },
+  "catalogo_crear": {
+    "_nota": "POST /ayudas/catalogos/{tipos|entidades} {nombre}: «Otra» del formulario. 201 crea; 409 ya existe uno equivalente (sin tildes, mayúsculas, espacios ni puntuación; inactivo=true si está desactivado: no se reactiva); 422 validación estándar. El item es {id, codigo, etiqueta}: igual que las opciones de catalogos.tipos/entidades más el id.",
+    "creado": {
+      "estado": 201,
+      "cuerpo": { "success": true, "item": { "id": "00000000-0000-4000-8000-000000000006", "codigo": "otro_defensoria_del_pueblo", "etiqueta": "Defensoría del Pueblo" } }
+    },
+    "repetido": {
+      "estado": 409,
+      "cuerpo": {
+        "success": false,
+        "message": "«Defensoría del Pueblo» ya existe: se usará la que ya está.",
+        "existente": { "id": "00000000-0000-4000-8000-000000000006", "codigo": "otro_defensoria_del_pueblo", "etiqueta": "Defensoría del Pueblo" },
+        "inactivo": false
+      }
+    },
+    "invalido": {
+      "estado": 422,
+      "cuerpo": { "message": "El nombre debe tener al menos 3 caracteres.", "errors": { "nombre": ["El nombre debe tener al menos 3 caracteres."] } }
+    }
   }
 }

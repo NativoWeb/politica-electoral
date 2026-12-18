@@ -41,6 +41,29 @@ Sembrados por la migración (una lista sin filas devolvería `[]`); el superadmi
 
 Una opción apagada en el Centro deja de aceptarse en ayudas nuevas, pero las ayudas que ya la tienen la conservan (y se pueden seguir editando sin cambiarla).
 
+## Crear tipo o entidad desde el formulario («Otra»)
+
+Al elegir «Otra/Otro» en «Tipo de ayuda» o «Entidad que la gestiona», el formulario puede crear la opción al momento, sin pasar por el Centro de configuración, **sin duplicar** una que ya exista.
+
+`POST /ayudas/catalogos/{catalogo}` con `{catalogo}` = `tipos` (lista `ayuda_tipos`) o `entidades` (`ayuda_entidades`); cualquier otro valor → `404`. Cuerpo `{ "nombre": "texto" }`. Mismos permisos que escribir una ayuda (`manage.ayudas`, rol que escribe, grupo propio): solo `view.ayudas` → `403` en la API; sin sesión → `401`. Máximo **20 por minuto por usuario** (`429`). Cache-Control `no-store` como todo `/ayudas*`.
+
+Un ítem tiene la misma forma que las opciones de `catalogos.tipos/entidades` de la página, más su `id`: **`{ id, codigo, etiqueta }`** (el campo es `codigo`, no `clave`).
+
+| Resultado | Respuesta |
+|---|---|
+| Se creó | `201 {success:true, item:{id,codigo,etiqueta}}` |
+| Ya existe uno equivalente (activo o no) | `409 {success:false, message, existente:{id,codigo,etiqueta}, inactivo:bool}`; no se crea nada |
+| Nombre inválido | `422 {message, errors:{nombre:[...]}}` |
+
+- **Validación:** obligatorio, texto, 3 a 80 caracteres **después de recortar** y colapsar espacios, sin `<` ni `>`, con al menos una letra, y que no sea solo símbolos/emojis/dígitos. No son opciones «Aún no se sabe», «Ninguna» ni «Ninguno» (palabras de la pantalla): `422`.
+- **Qué se guarda:** `etiqueta` = el nombre recortado y con espacios colapsados, **con las tildes y mayúsculas que escribió** (no se corrige ortografía). `codigo` = `otro_<slug ascii>` (p. ej. `otro_defensoria_del_pueblo`); si ya existe ese código (de otro nombre) se le añade `_2`, `_3`… Queda **activa**, con `orden` después de las demás opciones normales y **antes de «Otra/Otro»**, que siempre sigue siendo la última. Se anota en el historial del Centro de configuración (`config_cambios`, acción `crear`, con el usuario), igual que una opción creada allí.
+- **Qué es «equivalente»** (`App\Support\Configuracion\NombreCatalogo`, el único lugar donde se decide): minúsculas, sin tildes ni diéresis (`ñ` = `n`), sin puntuación (`. , ' ’` se quitan; `: / - ( )` y demás signos separan palabras), espacios colapsados, texto normalizado igual en NFC y NFD. Se compara contra **todas** las opciones de la lista, activas o no, sembradas o creadas. «Policia nacional», « POLICÍA   NACIONAL. » y «Policía Nacional» son la misma; «Hospital/clínica» y «hospital clinica» también. Se compara por la `etiqueta`, no por el código.
+- **Decisión: una equivalente DESACTIVADA** responde `409` con `existente` e `inactivo: true` y **no se reactiva sola**: reactivar una opción es una decisión del administrador (Centro de configuración); el formulario debe avisar y no usarla (una desactivada no pasa la validación de `AyudaRequest` en ayudas nuevas).
+- **Decisión: «Otra/Otro/Otras/Otros»** son la misma palabra reservada: `409` con la opción «Otra/Otro» de esa lista (para que el formulario no cree nada). Si la lista hubiera perdido esa opción → `422` «Ese nombre está reservado». «Otro hospital» **no** es reservado.
+- **Integridad:** `catalogo_opciones.nombre_normalizado` (la forma anterior, con «Otra/Otro» como `otra`) lleva un índice **único** `(catalogo, nombre_normalizado)`; solo se llena en las listas que prohíben duplicados (`CatalogoRegistry` `sin_duplicados`: las dos de Ayudas; en las demás queda `null`). Lo mantiene el modelo `CatalogoOpcion` al guardar, de modo que el Centro de configuración (crear, renombrar, revertir) tampoco puede crear una equivalente: lo rechaza con un `422` claro. Dos peticiones iguales a la vez: gana una; la otra choca con el índice, relee y recibe `409` con la ganadora (nunca un `500`).
+- Los selectores del formulario y los filtros leen las mismas listas del Centro (`Catalogo`, con caché que se invalida al crear), así que el ítem nuevo aparece sin más cambios, se acepta en `AyudaRequest` (solo opciones existentes y **activas**; o la que ya tenía la ayuda) y sale en la lista, el detalle, los filtros `tipo`/`entidad` y el Excel.
+- **Migración** `2026_12_18_000001_add_nombre_normalizado_to_catalogo_opciones`: agrega la columna y el índice solo si faltan (idempotente) y rellena las filas existentes. **Si dos opciones ya existentes normalizan igual, aborta antes de cambiar nada** y lista sus códigos («Desactive o renombre una de cada grupo desde el Centro de configuración y vuelva a migrar»); no borra ni fusiona. `migrate:rollback` quita índice y columna.
+
 ## Contrato de rutas
 
 Todas bajo sesión web (`auth`, `password.changed`, `audit`). JSON salvo la página. Todas las respuestas JSON de éxito llevan `success: true`. Errores:
@@ -62,6 +85,7 @@ Todas bajo sesión web (`auth`, `password.changed`, `audit`). JSON salvo la pág
 | `PUT /ayudas/{id}` | idem | `200 {success, message, data}` |
 | `PUT /ayudas/{id}/estado` | idem | `200 {success, message, data}` |
 | `POST /ayudas/{id}/seguimientos` | idem | `201 {success, message, data}` |
+| `POST /ayudas/catalogos/{tipos\|entidades}` | idem + `throttle` 20/min por usuario | `201 {success, item}` · `409 {success, message, existente, inactivo}` · `422` (ver «Crear tipo o entidad desde el formulario») |
 | `DELETE /ayudas/{id}` | idem | `200 {success, message}` (borrado lógico) |
 
 `{id}` y `{liderId}` son uuid (otra cosa → 404).
@@ -132,6 +156,7 @@ Mismos filtros de la lista (sin paginar). Se escribe fila por fila (openspout, e
 
 - Ruta `ayudas.*` en `AuditActivity`: la fila genérica (`POST ayudas.store`, `PUT ayudas.estado`, …) guarda **solo los nombres de los campos enviados** (`metadata.campos`) y el id de la ayuda en la URL. Nunca nombres, cédula, teléfonos, descripción, detalle ni notas. La nota de seguimiento solo vive en `ayuda_seguimientos`.
 - Filas propias (`AuditLog`): `AYUDA_CREADA {ayuda_id, tipo, estado}`, `AYUDA_ESTADO {ayuda_id, de, a}`, `AYUDA_ELIMINADA {ayuda_id}` (solo ids y códigos).
+- Crear tipo/entidad: `AYUDA_CATALOGO_CREADO {catalogo, codigo, etiqueta}` (entity `ayuda_catalogo`, id de la opción) y, aparte, `AYUDA_CATALOGO_DUPLICADO {catalogo, existente, inactivo}` cuando se bloquea un duplicado. Lo que se escribió en el intento duplicado o inválido **no se guarda**; la fila genérica del POST solo trae `campos: [nombre]`.
 - `config/audit.php` enmascara además `beneficiario_cedula`, `beneficiario_telefono` y `solicitante_telefono` (últimos 4) por si otro escritor los envía.
 - Las ediciones de `PUT /ayudas/{id}` no guardan estado anterior/nuevo de los campos (por la misma razón).
 - **Unificar fichas:** `merge_history.snapshot` (`UnifyRecords`) guarda, de las ayudas, **solo `id` y las columnas de vínculo** (`solicitante_lider_id`, `beneficiario_lider_id`), nunca descripción, detalle ni cédula (datos de salud). Para el resto de tablas guarda las filas completas, como antes.
@@ -147,7 +172,7 @@ Ayudas no es offline: `public/sw.js` no la precachea (el precache lo decide el c
 
 ## Prueba de forma del contrato
 
-`tests/Fixtures/ayudas-contrato.json` (datos inventados) guarda la forma de las props de la página, de `GET /ayudas/lista` y de `GET /ayudas/{id}`. `AyudasTest::test_the_response_shapes_match_the_shared_contract_fixture` compara las **claves exactas** (no los valores) de la respuesta real contra ese archivo, y el frontend lo lee en `AyudasContrato.test.js`: cualquier cambio de contrato rompe un test del servidor y uno del cliente.
+`tests/Fixtures/ayudas-contrato.json` (datos inventados) guarda la forma de las props de la página, de `GET /ayudas/lista` y de `GET /ayudas/{id}`. `AyudasTest::test_the_response_shapes_match_the_shared_contract_fixture` y `AyudaCatalogosTest::test_the_responses_match_the_shared_contract_fixture` (clave `catalogo_crear`: 201, 409 y 422 de «Otra») comparan las **claves exactas** (no los valores) de la respuesta real contra ese archivo, y el frontend lo lee en `AyudasContrato.test.js`: cualquier cambio de contrato rompe un test del servidor y uno del cliente.
 
 ## Probar y deshacer
 

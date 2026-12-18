@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from 'react';
 import ConfirmDialog from '@/Components/ConfirmDialog';
 import PersonaBuscador from '@/Components/Ayudas/PersonaBuscador';
 import MunicipioBuscador from '@/Components/MunicipioBuscador';
+import CatalogoSelect from '@/Components/Ayudas/CatalogoSelect';
 import { failure, request, serverMessage } from '@/lib/actas';
 import { cargaUtil, esMismaPersona, formDesdeAyuda, formVacio, nuevoToken, sinPuntoFinal, textosTipo, validar } from '@/lib/ayudas';
 import useDialogFocus from '@/lib/useDialogFocus';
@@ -34,7 +35,7 @@ function Seccion({ titulo, children }) {
 const primerError = e => (Array.isArray(e) ? e[0] : e);
 
 // Guided capture of one ayuda (create or edit). The request_token is made once when the form opens and reused in every retry.
-export default function AyudaFormModal({ ayuda = null, catalogos = {}, municipios = [], territorioLimitado = false, onClose, onSaved }) {
+export default function AyudaFormModal({ ayuda = null, catalogos = {}, municipios = [], territorioLimitado = false, onClose, onSaved, onCatalogoCreado }) {
     const editando = !!ayuda;
     const ref = useRef(null);
     const token = useRef(nuevoToken());
@@ -57,6 +58,12 @@ export default function AyudaFormModal({ ayuda = null, catalogos = {}, municipio
     // Opening an ayuda never changes what is saved: the box only starts ticked, the sync runs on the user's edits.
     const [mismo, setMismo] = useState(() => !!ayuda && esMismaPersona(ayuda));
     const [cedulaSol, setCedulaSol] = useState('');
+    // The catalogs of the page plus what is created from here (added before «Otra/Otro»); the page learns of it too.
+    const [listas, setListas] = useState({ tipos: catalogos.tipos ?? [], entidades: catalogos.entidades ?? [] });
+    const agregarItem = clase => item => {
+        setListas(l => (l[clase].some(i => i.codigo === item.codigo) ? l : { ...l, [clase]: [...l[clase], item] }));
+        onCatalogoCreado?.(clase, item);
+    };
     useDialogFocus(ref);
 
     // The confirmation dialogs hand the focus back to the form, so the next Escape still reaches it.
@@ -65,7 +72,7 @@ export default function AyudaFormModal({ ayuda = null, catalogos = {}, municipio
     // Closing with something typed and not saved asks first.
     const pedirSalir = () => (JSON.stringify(form) === inicial.current ? onClose() : setSaliendo(true));
 
-    const tipoElegido = useMemo(() => (catalogos.tipos ?? []).find(t => t.codigo === form.tipo), [catalogos.tipos, form.tipo]);
+    const tipoElegido = useMemo(() => listas.tipos.find(t => t.codigo === form.tipo), [listas.tipos, form.tipo]);
     const t = textosTipo(tipoElegido);
 
     const set = (campo, valor) => {
@@ -199,16 +206,28 @@ export default function AyudaFormModal({ ayuda = null, catalogos = {}, municipio
 
                             <Seccion titulo="2. Qué se necesita">
                                 <Campo id="ayuda-tipo" label="Tipo de ayuda" obligatorio error={err('tipo')}>
-                                    <select id="ayuda-tipo" className={`${inputCls} ${err('tipo') ? invalidCls : ''}`} value={form.tipo} onChange={e => set('tipo', e.target.value)} {...attrs('tipo')}>
-                                        <option value="">Elija una opción</option>
-                                        {(catalogos.tipos ?? []).map(o => <option key={o.codigo} value={o.codigo}>{o.etiqueta}</option>)}
-                                    </select>
+                                    <CatalogoSelect
+                                        id="ayuda-tipo"
+                                        clase="tipos"
+                                        items={listas.tipos}
+                                        value={form.tipo}
+                                        onChange={v => set('tipo', v)}
+                                        onNuevo={agregarItem('tipos')}
+                                        vacio={<option value="">Elija una opción</option>}
+                                        selectClassName={`${inputCls} ${err('tipo') ? invalidCls : ''}`}
+                                        selectProps={attrs('tipo')}
+                                    />
                                 </Campo>
                                 <Campo id="ayuda-entidad" label="Entidad que la gestiona" error={err('entidad')}>
-                                    <select id="ayuda-entidad" className={inputCls} value={form.entidad} onChange={e => set('entidad', e.target.value)}>
-                                        <option value="">Aún no se sabe</option>
-                                        {(catalogos.entidades ?? []).map(o => <option key={o.codigo} value={o.codigo}>{o.etiqueta}</option>)}
-                                    </select>
+                                    <CatalogoSelect
+                                        id="ayuda-entidad"
+                                        clase="entidades"
+                                        items={listas.entidades}
+                                        value={form.entidad}
+                                        onChange={v => set('entidad', v)}
+                                        onNuevo={agregarItem('entidades')}
+                                        vacio={<option value="">Aún no se sabe</option>}
+                                    />
                                 </Campo>
                                 <Campo id="ayuda-entidad_detalle" label={t.entidadDetalle} ayuda={t.entidadDetalleAyuda} error={err('entidad_detalle')}>
                                     <input id="ayuda-entidad_detalle" className={inputCls} value={form.entidad_detalle} maxLength={200} onChange={e => set('entidad_detalle', e.target.value)} {...attrs('entidad_detalle')} />

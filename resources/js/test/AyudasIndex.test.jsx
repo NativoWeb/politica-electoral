@@ -256,3 +256,25 @@ describe('Ayudas: permisos', () => {
         expect(await screen.findByRole('dialog', { name: /Salud: traslado a hospital/ })).toBeInTheDocument();
     });
 });
+
+describe('Ayudas: lo creado desde «Otra» llega a los filtros sin recargar', () => {
+    const original = globalThis.fetch;
+    afterEach(() => { cleanup(); globalThis.fetch = original; });
+
+    it('una entidad creada en el formulario aparece en el filtro Entidad antes de «Otra»', async () => {
+        const cat = { ...catalogos, entidades: [...catalogos.entidades, { codigo: 'otra', etiqueta: 'Otra' }] };
+        mockFetch([
+            ['/ayudas/lista', () => resp(200, listaOk(filas))],
+            [(u, m) => u === '/ayudas/catalogos/entidades' && m === 'POST', () => resp(201, { item: { id: 'e9', codigo: 'defensoria', etiqueta: 'Defensoría Ficticia' } })],
+        ]);
+        render(<AyudasIndex catalogos={cat} municipios={municipios} permisos={{ gestionar: true }} filtros={{}} />);
+        await screen.findByRole('list', { name: 'Ayudas' });
+        fireEvent.click(screen.getByRole('button', { name: /Nueva ayuda/ }));
+        fireEvent.change(await screen.findByLabelText(/Entidad que la gestiona/), { target: { value: 'otra' } });
+        fireEvent.change(screen.getByLabelText('Escriba el nombre de la entidad'), { target: { value: 'Defensoría Ficticia' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Crear y usar' }));
+        await waitFor(() => expect(screen.getByLabelText(/Entidad que la gestiona/)).toHaveValue('defensoria'));
+        const opciones = [...document.querySelectorAll('#f-entidad option')].map(o => o.textContent);
+        expect(opciones.slice(-2)).toEqual(['Defensoría Ficticia', 'Otra']);
+    });
+});

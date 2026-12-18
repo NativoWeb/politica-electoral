@@ -81,6 +81,10 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('eventos-ocr', fn (Request $request) => Limit::perMinute(60)
             ->by('eventos-ocr|'.($request->user()?->id ?? $request->ip())));
 
+        // Ayudas: creating a tipo / entidad from the form («Otra»). Bounded per user so the list cannot be spammed.
+        RateLimiter::for('ayudas-catalogo', fn (Request $request) => Limit::perMinute(20)
+            ->by('ayudas-catalogo|'.($request->user()?->id ?? $request->ip())));
+
         // Reportes: counting and listing follow every chip the user taps (debounced on the screen); downloads are
         // checked by DescargaGuard (5 per minute and 30 per hour, one at a time), also for the old /exportar/*.
         RateLimiter::for('reportes-consulta', fn (Request $request) => Limit::perMinute(120)

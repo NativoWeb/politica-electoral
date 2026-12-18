@@ -11,6 +11,7 @@ use App\Http\Controllers\Admin\WhatsAppController;
 use App\Http\Controllers\Admin\WhatsAppTemplateController;
 use App\Http\Controllers\AdminController;
 use App\Http\Controllers\Auth\LoginController;
+use App\Http\Controllers\AyudaCatalogoController;
 use App\Http\Controllers\AyudaController;
 use App\Http\Controllers\CampanaEventosController;
 use App\Http\Controllers\CampanaTableroController;
@@ -246,6 +247,8 @@ Route::middleware(['auth', 'password.changed', 'audit'])->group(function () {
 
         Route::middleware(['can.write', 'permission:manage.ayudas', 'grupo.propio'])->group(function () {
             Route::post('/', [AyudaController::class, 'store'])->name('store');
+            // «Otra» of the form: creates the tipo / entidad (or answers with the one that already exists). 20 per minute per user.
+            Route::post('/catalogos/{catalogo}', [AyudaCatalogoController::class, 'store'])->name('catalogos.store')->middleware('throttle:ayudas-catalogo');
             Route::put('/{id}', [AyudaController::class, 'update'])->name('update')->whereUuid('id');
             Route::put('/{id}/estado', [AyudaController::class, 'estado'])->name('estado')->whereUuid('id');
             Route::post('/{id}/seguimientos', [AyudaController::class, 'seguimiento'])->name('nota')->whereUuid('id');

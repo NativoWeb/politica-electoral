@@ -165,7 +165,7 @@ describe('Ayudas: formulario guiado', () => {
         fireEvent.click(await screen.findByRole('button', { name: /Ana Registrada Ficticia/ }));
         expect(document.getElementById('ayuda-solicitante_nombre')).toHaveValue('Ana Registrada Ficticia');
         expect(screen.getByText(/Ficha registrada:/)).toBeInTheDocument();
-        fireEvent.change(screen.getByLabelText(/Tipo de ayuda/), { target: { value: 'otra' } });
+        fireEvent.change(screen.getByLabelText(/Tipo de ayuda/), { target: { value: 'salud' } });
         guardar();
         await waitFor(() => expect(llamadas(f, 'POST')).toHaveLength(1));
         expect(JSON.parse(llamadas(f, 'POST')[0][1].body)).toMatchObject({ solicitante_lider_id: 'l1', solicitante_telefono: '3000000077' });

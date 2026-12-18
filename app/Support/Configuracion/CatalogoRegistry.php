@@ -104,6 +104,7 @@ class CatalogoRegistry
             'descripcion' => 'Módulo Ayudas: qué clase de ayuda o traslado se solicita.',
             'uso' => ['ayudas', 'tipo'],
             'codigo' => true,
+            'sin_duplicados' => true,
             'opciones' => [
                 ['salud', 'Salud: traslado o atención'], ['educacion', 'Educación: ubicación docente'],
                 ['traslado_policial', 'Traslado de policía'], ['otro', 'Otra'],
@@ -114,6 +115,7 @@ class CatalogoRegistry
             'descripcion' => 'Módulo Ayudas: quién atiende o gestiona la solicitud.',
             'uso' => ['ayudas', 'entidad'],
             'codigo' => true,
+            'sin_duplicados' => true,
             'opciones' => [
                 ['gobernacion', 'Gobernación de Santander'], ['hospital', 'Hospital o clínica'], ['gestor', 'Médico o gestor'],
                 ['policia', 'Policía Nacional'], ['otra', 'Otra'],
@@ -133,6 +135,13 @@ class CatalogoRegistry
     public static function existe(string $catalogo): bool
     {
         return isset(self::DEFINICIONES[$catalogo]);
+    }
+
+    // Lists where two names that differ only in accents, capitals, spaces or punctuation are the same option
+    // (catalogo_opciones.nombre_normalizado, unique per list; see NombreCatalogo).
+    public static function sinDuplicados(string $catalogo): bool
+    {
+        return (bool) (self::DEFINICIONES[$catalogo]['sin_duplicados'] ?? false);
     }
 
     public static function definicion(string $catalogo): array

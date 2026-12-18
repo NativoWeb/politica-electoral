@@ -8,7 +8,7 @@ import EstadoChip, { Prioritaria } from '@/Components/Ayudas/EstadoChip';
 import { failure, formatDate, request } from '@/lib/actas';
 import { showGlobalToast } from '@/lib/api';
 import { descargarExportacion } from '@/lib/exportDownload';
-import { ESTADOS_ORDEN, cantidadFiltros, filtrosActivos, filtrosDesde, paginaDe, urlExportar, urlLista } from '@/lib/ayudas';
+import { ESTADOS_ORDEN, cantidadFiltros, esOtraOpcion, filtrosActivos, filtrosDesde, paginaDe, urlExportar, urlLista } from '@/lib/ayudas';
 
 const inputCls = 'w-full min-w-0 px-3 py-2.5 min-h-[44px] border border-[var(--color-line-strong)] rounded-lg text-[15px] bg-white focus:outline-none focus:border-[var(--color-primary)]';
 const labelCls = 'block text-[13px] font-bold text-[var(--color-ink-soft)] mb-1';
@@ -49,8 +49,19 @@ function FilaAyuda({ a, onAbrir }) {
     );
 }
 
-export default function AyudasIndex({ catalogos = {}, municipios = [], permisos = {}, territorio_limitado: territorioLimitado = false, filtros: filtrosProp = {} }) {
+export default function AyudasIndex({ catalogos: catalogosProp = {}, municipios = [], permisos = {}, territorio_limitado: territorioLimitado = false, filtros: filtrosProp = {} }) {
     const puedeGestionar = !!permisos.gestionar;
+    // What is created from the form (a tipo or an entidad) reaches the filters and the selectors at once, without reloading.
+    const [catalogos, setCatalogos] = useState(catalogosProp);
+    const alCrearCatalogo = useCallback((clase, item) => {
+        setCatalogos(c => {
+            const lista = c[clase] ?? [];
+            if (lista.some(i => i.codigo === item.codigo)) return c;
+            // Before «Otra/Otro», which stays the last option.
+            const i = lista.findIndex(esOtraOpcion);
+            return { ...c, [clase]: i === -1 ? [...lista, item] : [...lista.slice(0, i), item, ...lista.slice(i)] };
+        });
+    }, []);
     const [filtros, setFiltros] = useState(() => filtrosDesde({ ...filtrosProp, page: paginaDe(filtrosProp) }));
     const [texto, setTexto] = useState(() => filtrosProp.q ?? '');
     const [lista, setLista] = useState({ loading: true, error: '', data: [], meta: null, resumen: null });
@@ -241,6 +252,7 @@ export default function AyudasIndex({ catalogos = {}, municipios = [], permisos 
                     catalogos={catalogos}
                     municipios={municipios}
                     territorioLimitado={territorioLimitado === true}
+                    onCatalogoCreado={alCrearCatalogo}
                     onClose={() => setFormAbierto(false)}
                     onSaved={() => { setFormAbierto(false); showGlobalToast('Ayuda guardada.'); refrescar(); }}
                 />
@@ -252,6 +264,7 @@ export default function AyudasIndex({ catalogos = {}, municipios = [], permisos 
                     catalogos={catalogos}
                     municipios={municipios}
                     territorioLimitado={territorioLimitado === true}
+                    onCatalogoCreado={alCrearCatalogo}
                     onClose={() => setDetalle(null)}
                     onChanged={refrescar}
                     onDeleted={() => { setDetalle(null); showGlobalToast('Ayuda eliminada.'); refrescar(); }}

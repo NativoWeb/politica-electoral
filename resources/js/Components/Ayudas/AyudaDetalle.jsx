@@ -33,7 +33,7 @@ function Bloque({ titulo, children }) {
 const persona = p => [p?.nombre, p?.lider_id && p?.lider_nombre && p.lider_nombre !== p.nombre ? `(ficha: ${p.lider_nombre})` : null].filter(Boolean).join(' ');
 
 // One ayuda with its bitácora. With permission: change its estado, add a seguimiento, edit or delete. Without it, read only.
-export default function AyudaDetalle({ ayudaId, puedeGestionar = false, catalogos = null, municipios = [], territorioLimitado = false, onClose, onChanged, onDeleted }) {
+export default function AyudaDetalle({ ayudaId, puedeGestionar = false, catalogos = null, municipios = [], territorioLimitado = false, onCatalogoCreado, onClose, onChanged, onDeleted }) {
     const ref = useRef(null);
     const [ayuda, setAyuda] = useState(null);
     const [error, setError] = useState('');
@@ -119,6 +119,7 @@ export default function AyudaDetalle({ ayudaId, puedeGestionar = false, catalogo
                 catalogos={catalogos ?? {}}
                 municipios={municipios}
                 territorioLimitado={territorioLimitado}
+                onCatalogoCreado={onCatalogoCreado}
                 onClose={() => setEditando(false)}
                 onSaved={async () => { setEditando(false); await cargar(); setAviso('Cambios guardados.'); onChanged?.(); }}
             />

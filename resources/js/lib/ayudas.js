@@ -198,6 +198,12 @@ export function esMismaPersona(a) {
     return String(b.cedula ?? '').trim() === '';
 }
 
+// Same name for the catalog check: no capitals, no accents, no punctuation, spaces collapsed.
+export const normalizarNombre = t => String(t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9ñ\s]/g, ' ').replace(/\s+/g, ' ').trim();
+
+// The «Otra / Otro» option of a catalog: the one that opens the create field.
+export const esOtraOpcion = o => ['otra', 'otro'].includes(String(o?.codigo ?? '').toLowerCase()) || ['otra', 'otro'].includes(normalizarNombre(o?.etiqueta));
+
 export const nuevoToken = () => {
     if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
     return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {

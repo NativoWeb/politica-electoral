@@ -3,8 +3,10 @@
 namespace Tests\Feature;
 
 use App\Models\Campaign;
+use App\Models\CatalogoOpcion;
 use App\Models\Role;
 use App\Models\User;
+use App\Services\Configuracion\Catalogo;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
@@ -137,5 +139,47 @@ class AyudasPostgresTest extends TestCase
         // Only this test's ayuda: the table keeps rows of other tests and runs.
         $this->assertSame(['a' => 'en_tramite', 'ayuda_id' => $inSimacota, 'de' => 'solicitada'],
             collect(json_decode(DB::table('audit_logs')->where('action', 'AYUDA_ESTADO')->where('entity_id', $inSimacota)->value('metadata'), true))->sortKeys()->all());
+    }
+
+    // «Otra» creates a tipo / entidad: the unique index (catalogo, nombre_normalizado) decides a race. A second REAL
+    // connection commits the same name between our read and our insert (the exact window of two simultaneous requests):
+    // one row, the loser gets a 409 with the winner, never a 500. Needs the migration of nombre_normalizado.
+    public function test_two_requests_with_the_same_new_name_leave_one_row_and_no_500(): void
+    {
+        if (! Schema::hasColumn('catalogo_opciones', 'nombre_normalizado')) {
+            $this->markTestSkipped('Needs the nombre_normalizado migration applied.');
+        }
+        config(['database.connections.pgsql_race' => config('database.connections.pgsql')]);
+        $race = DB::connection('pgsql_race');
+        $winner = (string) Str::uuid();
+        $fired = false;
+        CatalogoOpcion::creating(function () use (&$fired, $race, $winner) {
+            if ($fired) {
+                return;
+            }
+            $fired = true;
+            $race->table('catalogo_opciones')->insert(['id' => $winner, 'catalogo' => 'ayuda_entidades', 'valor' => 'zzay_race_gana', 'etiqueta' => 'Zzay Carrera Entidad',
+                'orden' => 99, 'activo' => true, 'nombre_normalizado' => 'zzay carrera entidad', 'created_at' => now(), 'updated_at' => now()]);
+        });
+
+        try {
+            $res = $this->actingAs($this->manager)->postJson('/ayudas/catalogos/entidades', ['nombre' => 'ZZAY Carrera  Entidad.']);
+            $this->assertTrue($fired, 'the competing insert ran inside the window');
+            $res->assertStatus(409)->assertJsonPath('existente.id', $winner)->assertJsonPath('inactivo', false);
+            $this->assertSame(1, $race->table('catalogo_opciones')->where('catalogo', 'ayuda_entidades')->where('nombre_normalizado', 'zzay carrera entidad')->count());
+            $this->assertSame(0, DB::table('catalogo_opciones')->where('catalogo', 'ayuda_entidades')->where('valor', 'like', 'otro_zzay_carrera%')->count());
+            $this->assertSame(1, DB::table('audit_logs')->where('action', 'AYUDA_CATALOGO_DUPLICADO')->where('entity_id', $winner)->count());
+        } finally {
+            $race->table('catalogo_opciones')->where('id', $winner)->delete();
+            Catalogo::olvidar();
+        }
+
+        // Sequential on the real schema: created, then every variant is a 409 and «Otra» is still the last one.
+        $nuevo = $this->actingAs($this->manager)->postJson('/ayudas/catalogos/tipos', ['nombre' => 'Zzay Tipo PG'])->assertCreated()->json('item');
+        $this->actingAs($this->manager)->postJson('/ayudas/catalogos/tipos', ['nombre' => 'zzay  tipo pg.'])->assertStatus(409)->assertJsonPath('existente.id', $nuevo['id']);
+        $this->actingAs($this->manager)->postJson('/ayudas/catalogos/tipos', ['nombre' => 'Policia nacional'])->assertCreated();
+        $this->assertSame('otro', DB::table('catalogo_opciones')->where('catalogo', 'ayuda_tipos')->orderByDesc('orden')->value('valor'));
+        $this->actingAs($this->manager)->postJson('/ayudas/catalogos/entidades', ['nombre' => 'POLICIA   NACIONAL'])->assertStatus(409)->assertJsonPath('existente.codigo', 'policia');
+        Catalogo::olvidar();
     }
 }

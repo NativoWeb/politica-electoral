@@ -7,6 +7,8 @@ use App\Models\ConfigCambio;
 use App\Models\User;
 use App\Support\Configuracion\AjusteRegistry;
 use App\Support\Configuracion\CatalogoRegistry;
+use App\Support\Configuracion\NombreCatalogo;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
@@ -31,6 +33,7 @@ class ConfiguracionService
         if (CatalogoOpcion::where('catalogo', $catalogo)->whereRaw('LOWER(valor) = ?', [mb_strtolower($valor)])->exists()) {
             throw new ConfiguracionException("«{$etiqueta}» ya está en la lista (si está desactivada, actívela).");
         }
+        $this->sinEquivalentes($catalogo, $etiqueta, null);
 
         return $this->write(function () use ($catalogo, $etiqueta, $valor, $data, $user) {
             $opcion = CatalogoOpcion::create([
@@ -57,6 +60,9 @@ class ConfiguracionService
         }
         if (! $despues['activo'] && in_array($opcion->valor, CatalogoRegistry::definicion($opcion->catalogo)['protegidos'], true)) {
             throw new ConfiguracionException("«{$opcion->etiqueta}» la usa el sistema como valor por defecto: no se puede desactivar.");
+        }
+        if ($antes['etiqueta'] !== $despues['etiqueta']) {
+            $this->sinEquivalentes($opcion->catalogo, $despues['etiqueta'], $opcion->id);
         }
         $accion = $antes['activo'] !== $despues['activo'] ? ($despues['activo'] ? 'activar' : 'desactivar') : 'editar';
 
@@ -262,6 +268,23 @@ class ConfiguracionService
         return $this->record(ConfigCambio::TIPO_CATALOGO, $catalogo, $opcion->valor, 'revertir', $antes, $opcion->estado(), $user);
     }
 
+    // Lists that forbid duplicates (Ayudas): a name that only differs in accents, capitals, spaces or punctuation is the same option.
+    private function sinEquivalentes(string $catalogo, string $etiqueta, ?string $exceptoId): void
+    {
+        if (! CatalogoRegistry::sinDuplicados($catalogo)) {
+            return;
+        }
+        $clave = NombreCatalogo::canonico($etiqueta);
+        if ($clave === '') {
+            throw new ConfiguracionException('Escriba un nombre con letras o números.');
+        }
+        $igual = CatalogoOpcion::where('catalogo', $catalogo)->when($exceptoId, fn ($q) => $q->where('id', '!=', $exceptoId))->get(['etiqueta'])
+            ->first(fn ($o) => NombreCatalogo::canonico($o->etiqueta) === $clave);
+        if ($igual) {
+            throw new ConfiguracionException("«{$etiqueta}» es la misma opción que «{$igual->etiqueta}» (se ignoran tildes, mayúsculas y puntuación).");
+        }
+    }
+
     private function aplicarOrden(string $catalogo, array $ordenes): void
     {
         foreach ($ordenes as $valor => $orden) {
@@ -290,7 +313,11 @@ class ConfiguracionService
     // The change and its record commit together; the cache is forgotten after the commit.
     private function write(callable $fn): mixed
     {
-        $result = DB::transaction($fn);
+        try {
+            $result = DB::transaction($fn);
+        } catch (UniqueConstraintViolationException) {
+            throw new ConfiguracionException('Ya hay otra opción igual en la lista (se ignoran tildes, mayúsculas y puntuación). Recargue la página.');
+        }
         Catalogo::olvidar();
         Ajuste::olvidar();
 
