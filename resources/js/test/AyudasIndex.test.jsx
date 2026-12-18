@@ -131,18 +131,36 @@ describe('Ayudas: lista', () => {
         expect(celdas[6]).toContain('Solicitada');
     });
 
-    it('«Por municipio» va ordenado por total, deja «Sin municipio» al final y filtra al tocar una fila', async () => {
+    it('la tarjeta «Por municipio» ya no existe y el filtro Municipio sí filtra (también «Sin municipio»)', async () => {
         montar();
-        const sec = await screen.findByRole('region', { name: 'Por municipio' });
-        const nombres = within(sec).getAllByRole('listitem').map(li => li.textContent);
-        expect(nombres[0]).toContain('Valleverde');
-        expect(nombres[1]).toContain('Riogris');
-        expect(nombres[2]).toContain('Sin municipio');
-        fireEvent.click(within(sec).getByRole('button', { name: /Sin municipio/ }));
-        await waitFor(() => expect(f.mock.calls.at(-1)[0]).toBe('/ayudas/lista?municipio=sin'));
-        fireEvent.click(within(sec).getByRole('button', { name: /Riogris/ }));
+        await screen.findByRole('list', { name: 'Ayudas' });
+        expect(screen.queryByRole('region', { name: 'Por municipio' })).not.toBeInTheDocument();
+        expect(screen.queryByText('Toque un municipio para ver solo sus ayudas.')).not.toBeInTheDocument();
+        fireEvent.change(screen.getByLabelText('Municipio'), { target: { value: 'm-rio' } });
         await waitFor(() => expect(f.mock.calls.at(-1)[0]).toBe('/ayudas/lista?municipio=m-rio'));
-        expect(within(sec).getByRole('button', { name: /Riogris/ })).toHaveAttribute('aria-pressed', 'true');
+        fireEvent.change(screen.getByLabelText('Municipio'), { target: { value: 'sin' } });
+        await waitFor(() => expect(f.mock.calls.at(-1)[0]).toBe('/ayudas/lista?municipio=sin'));
+    });
+
+    it('el orden de la pantalla es encabezado, filtros, tarjetas de estado y tabla', async () => {
+        montar();
+        const lista = await screen.findByRole('list', { name: 'Ayudas' });
+        const pos = (a, b) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+        const filtrosSec = screen.getByRole('region', { name: 'Filtros' });
+        const tarjetas = screen.getByRole('group', { name: 'Resumen por estado' });
+        expect(pos(screen.getByRole('heading', { level: 1 }), filtrosSec)).toBe(true);
+        expect(pos(filtrosSec, tarjetas)).toBe(true);
+        expect(pos(tarjetas, lista)).toBe(true);
+    });
+
+    it('con territorio limitado el filtro no ofrece «Sin municipio»; sin limitar, sí', async () => {
+        const { unmount } = montar({ territorio_limitado: true });
+        await screen.findByRole('list', { name: 'Ayudas' });
+        expect(within(screen.getByLabelText('Municipio')).queryByText('Sin municipio')).toBeNull();
+        unmount();
+        montar({ territorio_limitado: false });
+        await screen.findByRole('list', { name: 'Ayudas' });
+        expect(within(screen.getByLabelText('Municipio')).getByText('Sin municipio')).toBeInTheDocument();
     });
 
     it('la página sale de filtros.page y, si no viene, de la URL', async () => {
@@ -160,19 +178,6 @@ describe('Ayudas: lista', () => {
         montar();
         await screen.findByRole('list', { name: 'Ayudas' });
         expect(within(screen.getByLabelText('Municipio')).getByText('Riogris')).toBeInTheDocument();
-    });
-
-    it('con territorio limitado no ofrece «Sin municipio» ni en el filtro ni en la tabla; sin limitar, sí', async () => {
-        const { unmount } = montar({ territorio_limitado: true });
-        const sec = await screen.findByRole('region', { name: 'Por municipio' });
-        expect(within(screen.getByLabelText('Municipio')).queryByText('Sin municipio')).toBeNull();
-        expect(within(sec).queryByText('Sin municipio')).toBeNull();
-        expect(within(sec).getByText('Valleverde')).toBeInTheDocument();
-        unmount();
-        montar({ territorio_limitado: false });
-        const sec2 = await screen.findByRole('region', { name: 'Por municipio' });
-        expect(within(screen.getByLabelText('Municipio')).getByText('Sin municipio')).toBeInTheDocument();
-        expect(within(sec2).getByText('Sin municipio')).toBeInTheDocument();
     });
 
     it('una página fuera de rango no dice «Página 9 de 2»', async () => {

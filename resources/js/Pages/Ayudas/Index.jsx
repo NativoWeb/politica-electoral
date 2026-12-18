@@ -2,7 +2,6 @@ import AppLayout from '@/Layouts/AppLayout';
 import { Head, router } from '@inertiajs/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowDownTrayIcon, MagnifyingGlassIcon, PlusIcon, XMarkIcon } from '@heroicons/react/24/outline';
-import { MapPinIcon } from '@heroicons/react/24/solid';
 import AyudaDetalle from '@/Components/Ayudas/AyudaDetalle';
 import AyudaFormModal from '@/Components/Ayudas/AyudaFormModal';
 import EstadoChip, { Prioritaria } from '@/Components/Ayudas/EstadoChip';
@@ -29,45 +28,6 @@ function Resumen({ resumen, filtros, onEstado }) {
                 </button>
             ))}
         </div>
-    );
-}
-
-function PorMunicipio({ filas: todas, filtros, onMunicipio, territorioLimitado }) {
-    // With a limited territory «Sin municipio» is never visible to the user: it is not offered.
-    const filas = territorioLimitado ? todas.filter(f => f.municipio_id !== null) : todas;
-    if (!filas.length) return null;
-    const ordenadas = [...filas].sort((a, b) => {
-        if ((a.municipio_id === null) !== (b.municipio_id === null)) return a.municipio_id === null ? 1 : -1;
-        return (b.total ?? 0) - (a.total ?? 0) || String(a.nombre).localeCompare(String(b.nombre), 'es');
-    });
-    return (
-        <section aria-labelledby="ayudas-por-municipio" className="bg-white rounded-xl border border-[var(--color-line)]">
-            <h2 id="ayudas-por-municipio" className="px-4 pt-3 pb-1 text-[16px] font-extrabold text-[var(--color-ink)]">Por municipio</h2>
-            <p className="px-4 text-[13px] text-[var(--color-ink-soft)]">Toque un municipio para ver solo sus ayudas.</p>
-            <ul className="p-2 max-h-[340px] overflow-y-auto">
-                {ordenadas.map(f => {
-                    const clave = f.municipio_id ?? 'sin';
-                    const activo = filtros.municipio === clave;
-                    const contenido = (
-                        <>
-                            <span className="flex items-center gap-2 min-w-0">
-                                <MapPinIcon className="w-4 h-4 shrink-0 text-[var(--color-primary)]" aria-hidden="true" />
-                                <span className="font-bold text-[15px] truncate">{f.nombre}</span>
-                                <span className="ml-auto tabular-nums text-[15px] font-extrabold">{f.total}</span>
-                            </span>
-                            <span className="flex flex-wrap gap-1.5 mt-1">
-                                {ESTADOS_ORDEN.filter(e => (f.por_estado?.[e] ?? 0) > 0).map(e => <EstadoChip key={e} estado={e} numero={f.por_estado[e]} className="!py-0.5 !text-[12px]" />)}
-                            </span>
-                        </>
-                    );
-                    return (
-                        <li key={f.municipio_id ?? 'sin'}>
-                            <button type="button" aria-pressed={activo} onClick={() => onMunicipio(activo ? '' : clave)} className={`w-full text-left px-3 py-2 min-h-[44px] rounded-lg hover:bg-blue-50 ${activo ? 'bg-blue-50 ring-2 ring-[var(--color-primary)]' : ''}`}>{contenido}</button>
-                        </li>
-                    );
-                })}
-            </ul>
-        </section>
     );
 }
 
@@ -230,7 +190,6 @@ export default function AyudasIndex({ catalogos = {}, municipios = [], permisos 
                 </section>
 
                 <Resumen resumen={lista.resumen} filtros={filtros} onEstado={estado => aplicar({ estado })} />
-                <PorMunicipio filas={lista.resumen?.por_municipio ?? []} filtros={filtros} onMunicipio={municipio => aplicar({ municipio })} territorioLimitado={territorioLimitado === true} />
 
                 <section aria-labelledby="ayudas-lista" className="bg-white rounded-xl border border-[var(--color-line)] overflow-hidden">
                     <h2 id="ayudas-lista" className="px-4 pt-3 pb-2 text-[16px] font-extrabold text-[var(--color-ink)]">

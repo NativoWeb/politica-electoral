@@ -54,7 +54,6 @@ describe('Las pantallas leen el contrato tal cual lo manda el servidor', () => {
         expect(within(lista).getAllByText('Municipio Zzay').length).toBeGreaterThan(0);
         expect(within(lista).getByText('01/12/2026')).toBeInTheDocument();
         expect(within(screen.getByLabelText('Municipio')).getByText('Municipio Zzay')).toBeInTheDocument();
-        expect(screen.getByRole('region', { name: 'Por municipio' })).toHaveTextContent('Municipio Zzay');
     });
 
     it('el detalle pinta la ayuda y la bitácora del fixture compartido', async () => {
