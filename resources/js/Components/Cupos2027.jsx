@@ -2,6 +2,8 @@ import ProgressRing from '@/Components/ProgressRing';
 import { PASTILLAS_2027, esProvisional, estadoCupos, lineasVisibles, pastillaActiva, textoAnillo } from '@/lib/vista2027';
 
 const fmt = (n) => Number(n ?? 0).toLocaleString('es-CO');
+// One row from md up (768 px): as many columns as cards, three at most.
+const COLUMNAS = { 1: 'md:grid-cols-1', 2: 'md:grid-cols-2', 3: 'md:grid-cols-3' };
 const plural = (n, uno, varios) => `${fmt(n)} ${n === 1 ? uno : varios}`;
 
 const CHIPS = {
@@ -16,7 +18,7 @@ const CHIPS = {
 function Chip({ tipo, children }) {
     const c = CHIPS[tipo];
     return (
-        <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[13px] font-bold ${c.cls}`}>
+        <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[12px] font-bold ${c.cls}`}>
             <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5} aria-hidden="true" focusable="false"><path strokeLinecap="round" strokeLinejoin="round" d={c.icono} /></svg>
             {children}
         </span>
@@ -27,15 +29,18 @@ function TarjetaCupos({ linea, incompletos = 0, onElegir = null, soloEste = fals
     const pastilla = PASTILLAS_2027.find(p => p.clave === linea.clave);
     const est = estadoCupos(linea);
     const alcaldia = linea.clave === 'alcaldia';
-    const etiqueta = linea.ambito ? `${linea.etiqueta} (${linea.ambito})` : linea.etiqueta;
+    // The ámbito goes in small lowercase text: «(DEPARTAMENTO)» in capitals does not fit a narrow card.
+    const etiqueta = <>{linea.etiqueta}{linea.ambito && <>{' '}<span className="normal-case tracking-normal text-[11px] font-semibold [overflow-wrap:anywhere]">({linea.ambito})</span></>}</>;
     const sinDato = est.tipo === 'sinDato';
     const parcial = est.tipo === 'parcial';
     const grande = sinDato ? 'Sin dato de cupos'
         : parcial ? `Tenemos ${fmt(linea.tenemos)} en tu territorio`
             : alcaldia ? `${linea.cupos === 1 ? 'Municipio' : 'Municipios'} con candidato: ${fmt(linea.tenemos)} de ${fmt(linea.cupos)}` : `Tenemos ${fmt(linea.tenemos)} de ${fmt(linea.cupos)}`;
 
+    // Compact card (the three of a row must fit a tablet beside the side menu): ring and name/chip on top, the big sentence
+    // with a fluid size under them, then the thin bar.
     return (
-        <li className={`relative bg-white rounded-xl border p-4 flex flex-col gap-3 ${soloEste ? 'border-[var(--color-primary)] ring-1 ring-[var(--color-primary)]' : 'border-[var(--color-line)]'} ${onElegir && pastilla ? 'hover:border-[var(--color-primary)]' : ''}`} data-linea={linea.clave}>
+        <li className={`relative bg-white rounded-xl border p-2.5 md:p-3 flex flex-col gap-1.5 md:gap-2 min-w-0 ${soloEste ? 'border-[var(--color-primary)] ring-1 ring-[var(--color-primary)]' : 'border-[var(--color-line)]'} ${onElegir && pastilla ? 'hover:border-[var(--color-primary)]' : ''}`} data-linea={linea.clave}>
             {onElegir && pastilla && (
                 <button
                     type="button"
@@ -45,30 +50,30 @@ function TarjetaCupos({ linea, incompletos = 0, onElegir = null, soloEste = fals
                     className="absolute inset-0 z-10 rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] focus-visible:ring-offset-2"
                 />
             )}
-            <div className="flex items-center gap-4">
+            <div className="flex items-center gap-3">
                 {!sinDato && (
                     <div role="img" aria-label={textoAnillo(linea)} className="flex-shrink-0">
-                        <ProgressRing value={parcial ? 100 : est.pct} size={80} stroke={8} color={CHIPS[est.tipo].ring} text={parcial ? fmt(linea.tenemos) : `${Math.round(est.pct)}%`} />
+                        <ProgressRing value={parcial ? 100 : est.pct} size={52} stroke={5} textSize={14} color={CHIPS[est.tipo].ring} text={parcial ? fmt(linea.tenemos) : `${Math.round(est.pct)}%`} />
                     </div>
                 )}
-                <div className="min-w-0">
-                    <h3 className="text-[12px] font-bold uppercase tracking-wider text-[var(--color-ink-soft)]">{etiqueta}</h3>
-                    <p className="text-[20px] font-extrabold text-[var(--color-ink)] leading-tight">{grande}</p>
-                    {parcial && <p className="text-[13px] text-[var(--color-ink-soft)]">Cupos del departamento: {fmt(linea.cupos)}</p>}
-                    {sinDato && <p className="text-[13px] text-[var(--color-ink-soft)]">{plural(linea.tenemos, 'candidato', 'candidatos')}</p>}
+                <div className="min-w-0 flex flex-wrap items-center md:flex-col md:items-start gap-x-2 gap-y-1">
+                    <h3 className="text-[12px] font-bold uppercase tracking-wider text-[var(--color-ink-soft)] leading-tight [overflow-wrap:anywhere]">{etiqueta}</h3>
+                    <Chip tipo={est.tipo}>{est.chip}</Chip>
                 </div>
+            </div>
+            <div>
+                <p className="text-[clamp(15px,1.8vw,17px)] font-extrabold text-[var(--color-ink)] leading-tight">{grande}</p>
+                {alcaldia && !sinDato && linea.candidatos != null && <p className="text-[13px] text-[var(--color-ink-soft)]">{plural(linea.candidatos, 'candidato', 'candidatos')}</p>}
+                {parcial && <p className="text-[13px] text-[var(--color-ink-soft)]">Cupos del departamento: {fmt(linea.cupos)}</p>}
+                {sinDato && <p className="text-[13px] text-[var(--color-ink-soft)]">{plural(linea.tenemos, 'candidato', 'candidatos')}</p>}
             </div>
             {!sinDato && !parcial && (
                 <div className="h-1.5 rounded-full bg-[var(--color-line)] overflow-hidden" aria-hidden="true">
                     <div className="h-full rounded-full motion-safe:transition-[width] motion-safe:duration-500" style={{ width: `${est.pct}%`, backgroundColor: CHIPS[est.tipo].ring }} />
                 </div>
             )}
-            <div className="flex flex-wrap items-center gap-2">
-                <Chip tipo={est.tipo}>{est.chip}</Chip>
-                {alcaldia && !sinDato && linea.candidatos != null && <span className="text-[13px] text-[var(--color-ink-soft)]">{plural(linea.candidatos, 'candidato', 'candidatos')}</span>}
-            </div>
             {linea.sin_cupo_candidatos > 0 && (
-                <p className="text-[12px] text-[var(--color-ink-soft)]">
+                <p className="text-[12px] text-[var(--color-ink-soft)] leading-snug">
                     Además hay {plural(linea.sin_cupo_candidatos, 'candidato', 'candidatos')}{incompletos > 0 ? ` en ${plural(incompletos, 'municipio', 'municipios')}` : ''} sin dato de cupos (no se cuentan arriba).
                 </p>
             )}
@@ -88,25 +93,25 @@ export default function Cupos2027({ resumen, onElegirCargo = null, cargosActivos
     const vacio = lineas.length > 0 && lineas.every(l => !l.tenemos);
 
     return (
-        <section aria-label="Cupos 2027" className="bg-[var(--color-bg)] rounded-2xl border border-[var(--color-line)] p-4 lg:p-5">
+        <section aria-label="Cupos 2027" className="bg-[var(--color-bg)] rounded-2xl border border-[var(--color-line)] p-3 md:p-4">
             <header>
                 <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="text-[18px] lg:text-[20px] font-extrabold text-[var(--color-primary)]" style={{ fontFamily: 'var(--font-heading)' }}>Cupos 2027 · {resumen.alcance?.nombre}</h2>
+                    <h2 className="text-[17px] md:text-[18px] font-extrabold text-[var(--color-primary)]" style={{ fontFamily: 'var(--font-heading)' }}>Cupos 2027 · {resumen.alcance?.nombre}</h2>
                     {esProvisional(resumen.fuente) && <span className="px-2 py-0.5 rounded-full border border-[var(--color-line-strong)] bg-white text-[11px] font-bold uppercase tracking-wide text-[var(--color-ink-soft)]">Provisional</span>}
                 </div>
-                <p className="text-[13px] text-[var(--color-ink-soft)]">Cuántos de los cupos tenemos cubiertos con candidatos</p>
+                <p className="hidden sm:block text-[13px] text-[var(--color-ink-soft)]">Cuántos de los cupos tenemos cubiertos con candidatos</p>
             </header>
 
             {vacio && <p role="status" className="mt-3 text-[14px] font-semibold text-[var(--color-ink-soft)]">Aún no hay candidatos 2027 en este territorio.</p>}
 
             {conCupos.length > 0 && (
-                <ul className="mt-3 grid grid-cols-1 lg:grid-cols-3 gap-3">
+                <ul className={`mt-2 grid grid-cols-1 ${COLUMNAS[Math.min(conCupos.length, 3)]} gap-2 md:gap-3`}>
                     {conCupos.map(l => <TarjetaCupos key={l.clave} linea={l} incompletos={resumen.incompletos} onElegir={onElegirCargo} soloEste={activa === l.clave} />)}
                 </ul>
             )}
 
             {sinTope.length > 0 && (
-                <ul className="mt-3 flex flex-wrap gap-x-6 gap-y-2" aria-label="Cargos sin tope">
+                <ul className="mt-2 flex flex-wrap gap-x-5 gap-y-1" aria-label="Cargos sin tope">
                     {sinTope.map(l => (
                         <li key={l.clave} className="flex flex-wrap items-center gap-2 text-[14px] text-[var(--color-ink)]">
                             <span className="font-bold">{l.etiqueta}:</span>
@@ -117,7 +122,7 @@ export default function Cupos2027({ resumen, onElegirCargo = null, cargosActivos
                 </ul>
             )}
 
-            <p className="mt-3 text-[12px] text-[var(--color-ink-soft)]">
+            <p className="mt-2 text-[12px] text-[var(--color-ink-soft)] leading-snug">
                 {resumen.fuente}. Se actualiza con los candidatos 2027 y los filtros de territorio.
                 {resumen.incompletos > 0 && lineas.some(l => l.clave === 'alcaldia' || l.clave === 'concejo') && ` ${plural(resumen.incompletos, 'municipio sin dato de cupos', 'municipios sin dato de cupos')}.`}
             </p>

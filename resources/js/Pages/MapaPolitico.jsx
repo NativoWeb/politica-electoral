@@ -19,6 +19,7 @@ import { useCampaign, useCreateBlocked } from '@/lib/campaign';
 import { esVista2027, RUTA_MAPA } from '@/lib/vista2027';
 import Cupos2027 from '@/Components/Cupos2027';
 import Pastillas2027 from '@/Components/Pastillas2027';
+import MunicipioBuscador from '@/Components/MunicipioBuscador';
 
 const TIPO_ICONS = {
     'Alcaldía': (
@@ -672,6 +673,78 @@ export default function MapaPolitico({ data: serverData = [], municipios = [], p
     if (filters.destacado) activeChips.push({ key: 'destacado', label: 'Destacados', onRemove: () => applyFilters({ destacado: undefined }) });
     if (filters.search) activeChips.push({ key: 'search', label: `"${filters.search}"`, onRemove: () => { setLocalSearch(''); applyFilters({ search: undefined }); } });
 
+    // «N registros», Destacados and the offline downloads: in the filters block, or (2027 view) right above the table.
+    const filaConteo = (
+                <div className="flex items-center gap-3 text-[11px] text-[var(--color-ink-faint)] flex-wrap">
+                    <span className="font-bold text-[var(--color-ink)]">{data.length} {data.length === 1 ? 'registro' : 'registros'}{cutSections.length > 0 ? ' cargados' : ''}</span>
+                    {porAlcanceVisibles > 0 && <span className="font-semibold text-violet-800">· {textoPorAlcance(porAlcanceVisibles)}</span>}
+                    {municipioInfo && <span>· {municipioInfo.name} ({municipioInfo.provincia})</span>}
+
+                    {/* Destacados toggle */}
+                    <button
+                        onClick={() => applyFilters({ destacado: filters.destacado ? undefined : '1' })}
+                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-bold transition-colors ${
+                            filters.destacado
+                                ? 'bg-amber-400 text-white'
+                                : 'bg-amber-50 text-amber-600 border border-amber-200'
+                        }`}
+                    >
+                        <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 24 24"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" /></svg>
+                        Destacados
+                    </button>
+
+                    {/* Offline download button — only when a municipio is selected */}
+                    {municipioInfo && offlineStatus === 'idle' && (
+                        <button
+                            onClick={handleOfflineDownload}
+                            className="ml-auto flex items-center gap-1.5 px-3 py-2 bg-[var(--color-primary)] text-white text-[12px] font-bold rounded-lg active:bg-[var(--color-primary-dark)] transition-colors"
+                        >
+                            <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" /></svg>
+                            Guardar sin internet
+                        </button>
+                    )}
+                    {municipioInfo && offlineStatus === 'downloading' && (
+                        <span className="ml-auto flex items-center gap-1.5 px-3 py-2 bg-blue-50 text-[var(--color-primary)] text-[12px] font-bold rounded-lg">
+                            <svg className="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" /><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" /></svg>
+                            Guardando...
+                        </span>
+                    )}
+                    {municipioInfo && (offlineStatus === 'saved' || offlineStatus === 'already') && (
+                        <span className="ml-auto flex items-center gap-1.5 px-3 py-2 bg-emerald-50 text-emerald-700 text-[12px] font-bold rounded-lg">
+                            <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg>
+                            Guardado
+                        </span>
+                    )}
+
+                    {/* Offline download — provincia (when no specific municipio) */}
+                    {selectedProv && !municipioInfo && provOfflineStatus === 'idle' && (
+                        <button
+                            onClick={handleProvOfflineDownload}
+                            className="ml-auto flex items-center gap-1.5 px-3 py-2 bg-[var(--color-primary)] text-white text-[12px] font-bold rounded-lg active:bg-[var(--color-primary-dark)] transition-colors"
+                        >
+                            <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" /></svg>
+                            Guardar {selectedProv} sin internet
+                        </button>
+                    )}
+                    {selectedProv && !municipioInfo && provOfflineStatus === 'downloading' && provProgress && (
+                        <span className="ml-auto flex items-center gap-1.5 px-3 py-2 bg-blue-50 text-[var(--color-primary)] text-[12px] font-bold rounded-lg">
+                            <svg className="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" /><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" /></svg>
+                            {provProgress.current} ({provProgress.completed + provProgress.failed}/{provProgress.total})
+                        </span>
+                    )}
+                    {selectedProv && !municipioInfo && (provOfflineStatus === 'saved' || provOfflineStatus === 'already') && (
+                        <span className="ml-auto flex items-center gap-1.5 px-3 py-2 bg-emerald-50 text-emerald-700 text-[12px] font-bold rounded-lg">
+                            <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg>
+                            {selectedProv} guardada
+                        </span>
+                    )}
+                </div>
+    );
+
+    // 2027 view: the filters are not shown, so any the URL brings (provincia, partido, barrio...) appears as a chip. The cargo
+    // is the «Ver» buttons, the municipio is the Municipio filter and Destacados is its own button.
+    const chips2027 = activeChips.filter(chip => chip.key !== 'mun' && chip.key !== 'destacado' && !chip.key.startsWith('cargo-'));
+
     return (
         <AppLayout title="Mapa Político" breadcrumb={[{ label: 'SANTANDER', href: '/' }, { label: 'MAPA POLITICO' }]}>
             <Head title="Mapa Politico — Inteligencia Electoral" />
@@ -706,7 +779,8 @@ export default function MapaPolitico({ data: serverData = [], municipios = [], p
                 </div>
             )}
 
-            {/* Filtros */}
+            {/* Filtros: not in the 2027 view, where the cards, «Ver» and the Municipio filter take their place */}
+            {!vista2027 && (
             <div className="bg-white border-b border-[var(--color-line)] px-4 lg:px-5 py-2 lg:py-3 space-y-2 lg:space-y-3">
                 {/* Mobile: toggle + search inline */}
                 <div className="flex items-center gap-2 lg:hidden">
@@ -890,77 +964,38 @@ export default function MapaPolitico({ data: serverData = [], municipios = [], p
                     </div>
                 </div>
 
-                <div className="flex items-center gap-3 text-[11px] text-[var(--color-ink-faint)] flex-wrap">
-                    <span className="font-bold text-[var(--color-ink)]">{data.length} {data.length === 1 ? 'registro' : 'registros'}{cutSections.length > 0 ? ' cargados' : ''}</span>
-                    {porAlcanceVisibles > 0 && <span className="font-semibold text-violet-800">· {textoPorAlcance(porAlcanceVisibles)}</span>}
-                    {municipioInfo && <span>· {municipioInfo.name} ({municipioInfo.provincia})</span>}
-
-                    {/* Destacados toggle */}
-                    <button
-                        onClick={() => applyFilters({ destacado: filters.destacado ? undefined : '1' })}
-                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-bold transition-colors ${
-                            filters.destacado
-                                ? 'bg-amber-400 text-white'
-                                : 'bg-amber-50 text-amber-600 border border-amber-200'
-                        }`}
-                    >
-                        <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 24 24"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" /></svg>
-                        Destacados
-                    </button>
-
-                    {/* Offline download button — only when a municipio is selected */}
-                    {municipioInfo && offlineStatus === 'idle' && (
-                        <button
-                            onClick={handleOfflineDownload}
-                            className="ml-auto flex items-center gap-1.5 px-3 py-2 bg-[var(--color-primary)] text-white text-[12px] font-bold rounded-lg active:bg-[var(--color-primary-dark)] transition-colors"
-                        >
-                            <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" /></svg>
-                            Guardar sin internet
-                        </button>
-                    )}
-                    {municipioInfo && offlineStatus === 'downloading' && (
-                        <span className="ml-auto flex items-center gap-1.5 px-3 py-2 bg-blue-50 text-[var(--color-primary)] text-[12px] font-bold rounded-lg">
-                            <svg className="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" /><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" /></svg>
-                            Guardando...
-                        </span>
-                    )}
-                    {municipioInfo && (offlineStatus === 'saved' || offlineStatus === 'already') && (
-                        <span className="ml-auto flex items-center gap-1.5 px-3 py-2 bg-emerald-50 text-emerald-700 text-[12px] font-bold rounded-lg">
-                            <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg>
-                            Guardado
-                        </span>
-                    )}
-
-                    {/* Offline download — provincia (when no specific municipio) */}
-                    {selectedProv && !municipioInfo && provOfflineStatus === 'idle' && (
-                        <button
-                            onClick={handleProvOfflineDownload}
-                            className="ml-auto flex items-center gap-1.5 px-3 py-2 bg-[var(--color-primary)] text-white text-[12px] font-bold rounded-lg active:bg-[var(--color-primary-dark)] transition-colors"
-                        >
-                            <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" /></svg>
-                            Guardar {selectedProv} sin internet
-                        </button>
-                    )}
-                    {selectedProv && !municipioInfo && provOfflineStatus === 'downloading' && provProgress && (
-                        <span className="ml-auto flex items-center gap-1.5 px-3 py-2 bg-blue-50 text-[var(--color-primary)] text-[12px] font-bold rounded-lg">
-                            <svg className="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" /><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" /></svg>
-                            {provProgress.current} ({provProgress.completed + provProgress.failed}/{provProgress.total})
-                        </span>
-                    )}
-                    {selectedProv && !municipioInfo && (provOfflineStatus === 'saved' || provOfflineStatus === 'already') && (
-                        <span className="ml-auto flex items-center gap-1.5 px-3 py-2 bg-emerald-50 text-emerald-700 text-[12px] font-bold rounded-lg">
-                            <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg>
-                            {selectedProv} guardada
-                        </span>
-                    )}
-                </div>
+                {filaConteo}
             </div>
+            )}
             </div>
 
             {(resumen2027 || vista2027) && (
-                <div className="px-4 pt-4 space-y-3">
+                <div className="px-4 pt-3 space-y-3">
                     {resumen2027 && <Cupos2027 resumen={resumen2027} onElegirCargo={cambiarCargos} cargosActivos={selectedCargos} />}
-                    {vista2027 && <Pastillas2027 cargos={selectedCargos} onElegir={cambiarCargos} />}
+                    {vista2027 && (
+                        <div className="flex flex-col md:flex-row md:flex-wrap md:items-end gap-3">
+                            <Pastillas2027 cargos={selectedCargos} onElegir={cambiarCargos} />
+                            <MunicipioBuscador className="w-full md:w-[200px] lg:w-[260px] md:flex-shrink-0" municipios={municipios} value={filters.municipio} onChange={id => applyFilters({ municipio: id })} />
+                        </div>
+                    )}
+                </div>
+            )}
+
+            {vista2027 && (
+                <div className="px-4 pt-3 space-y-2">
+                    {chips2027.length > 0 && (
+                        <div role="group" aria-label="Filtros activos" className="flex flex-wrap items-center gap-2">
+                            {chips2027.map(chip => (
+                                <span key={chip.key} className="inline-flex items-center gap-1 pl-3 pr-1 py-1 bg-blue-50 border border-blue-200 text-[var(--color-primary)] rounded-full text-[14px] font-semibold max-w-[260px]">
+                                    <span className="truncate">{chip.label}</span>
+                                    <button type="button" onClick={chip.onRemove} aria-label={`Quitar filtro ${chip.label}`} className="w-9 h-9 flex items-center justify-center rounded-full hover:bg-blue-100 flex-shrink-0">
+                                        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3} aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>
+                                    </button>
+                                </span>
+                            ))}
+                        </div>
+                    )}
+                    {filaConteo}
                 </div>
             )}
 

@@ -172,3 +172,42 @@ describe('Cupos 2027', () => {
         expect(pie.className).not.toContain('ink-faint');
     });
 });
+
+describe('Cupos 2027: tarjetas compactas en una fila desde md', () => {
+    const tres = () => resumen([
+        linea({ clave: 'alcaldia', etiqueta: 'Alcaldías', cupos: 87, tenemos: 1, faltan: 86, candidatos: 1 }),
+        linea(),
+        linea({ clave: 'asamblea', etiqueta: 'Asamblea', ambito: 'departamento', cupos: 16, tenemos: 3, faltan: 13 }),
+    ]);
+    const lista = () => tarjeta('concejo').parentElement;
+
+    it('tres tarjetas van en una fila de 3 columnas desde md y apiladas en celular', () => {
+        render(<Cupos2027 resumen={tres()} />);
+        expect(lista().className).toContain('grid-cols-1');
+        expect(lista().className).toContain('md:grid-cols-3');
+        expect(lista().className).not.toContain('lg:grid-cols-3');
+    });
+
+    it('con menos tarjetas usa solo las columnas que hacen falta', () => {
+        render(<Cupos2027 resumen={resumen([linea()])} />);
+        expect(lista().className).toContain('md:grid-cols-1');
+        expect(lista().className).not.toContain('md:grid-cols-3');
+    });
+
+    it('la tarjeta es compacta: relleno chico, anillo de 52 px con su texto alternativo, frase fluida y barra fina', () => {
+        render(<Cupos2027 resumen={tres()} />);
+        const t = tarjeta('concejo');
+        expect(t.className).toContain('p-2.5');
+        expect(t.className).toContain('min-w-0');
+        const anillo = within(t).getByRole('img', { name: 'Concejo: 5 de 18 cupos, faltan 13' });
+        expect(anillo.querySelector('svg').getAttribute('width')).toBe('52');
+        expect(within(t).getByText('Tenemos 5 de 18').className).toContain('text-[clamp(15px,1.8vw,17px)]');
+        expect(t.querySelector('[class*="h-1.5"]')).toBeTruthy();
+        expect(within(t).getByText('Faltan 13')).toBeInTheDocument();
+    });
+
+    it('la nota de sin dato de cupos no se pierde', () => {
+        render(<Cupos2027 resumen={resumen([linea({ sin_cupo_candidatos: 9 })], { incompletos: 13 })} />);
+        expect(within(tarjeta('concejo')).getByText(/Además hay 9 candidatos en 13 municipios sin dato de cupos/)).toBeInTheDocument();
+    });
+});

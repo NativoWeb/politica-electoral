@@ -32,10 +32,50 @@ describe('Pastillas 2027', () => {
         expect(screen.getAllByRole('button').filter(b => b.getAttribute('aria-pressed') === 'true')).toHaveLength(0);
     });
 
-    it('objetivos de 44 px y el grupo tiene nombre', () => {
+    it('barra unida: grupo «Ver», 44 px, texto de 15 px, sin pastillas separadas, esquinas solo en los extremos', () => {
         render(<Pastillas2027 cargos={CARGOS_2027} onElegir={vi.fn()} />);
-        screen.getAllByRole('button').forEach(b => expect(b.className).toContain('min-h-[44px]'));
-        expect(screen.getByRole('group', { name: 'Ver candidatos 2027 por cargo' })).toBeInTheDocument();
+        const grupo = screen.getByRole('group', { name: 'Ver' });
+        const botones = screen.getAllByRole('button');
+        expect(botones).toHaveLength(6);
+        botones.forEach(b => {
+            expect(b.className).toContain('min-h-[44px]');
+            expect(b.className).not.toContain('min-h-[52px]');
+            expect(b.className).toContain('text-[15px]');
+            expect(b.className).toContain('font-semibold');
+            expect(b.className).toContain('px-3');
+            expect(b.className).toContain('md:px-2.5');
+            expect(b.className).toContain('lg:px-4');
+            expect(b.className).not.toContain('rounded');
+            expect(b.className).not.toContain('shadow');
+        });
+        // One container joins them: 1 px separators, clipped corners; on a phone 3 columns x 2 rows, from sm one row.
+        expect(grupo.className).toContain('overflow-hidden');
+        expect(grupo.className).toContain('gap-px');
+        expect(grupo.className).toContain('rounded-lg');
+        expect(grupo.className).toContain('grid-cols-3');
+        expect(grupo.className).toContain('sm:flex');
+        expect(grupo.className).not.toContain('flex-wrap');
+        expect(botones.every(b => b.parentElement === grupo)).toBe(true);
+    });
+
+    it('el seleccionado va de lleno con check; los demás, blancos y sin check', () => {
+        render(<Pastillas2027 cargos={['Candidato Edil 2027']} onElegir={vi.fn()} />);
+        const edil = screen.getByRole('button', { name: 'Edil' });
+        expect(edil.className).toContain('bg-[var(--color-primary)]');
+        expect(edil.className).toContain('text-white');
+        expect(edil.querySelector('svg')).toBeTruthy();
+        const otro = screen.getByRole('button', { name: 'Concejo' });
+        expect(otro.className).toContain('bg-white');
+        expect(otro.querySelector('svg')).toBeNull();
+    });
+
+    it('teclado: los botones son botones nativos (Tab, Enter y Espacio) con foco visible', () => {
+        const onElegir = vi.fn();
+        render(<Pastillas2027 cargos={CARGOS_2027} onElegir={onElegir} />);
+        const b = screen.getByRole('button', { name: 'Asamblea' });
+        expect(b.tagName).toBe('BUTTON');
+        expect(b.className).toContain('focus-visible:ring-2');
+        expect(b.getAttribute('tabindex')).toBeNull();
     });
 
     it('helpers', () => {

@@ -13,6 +13,7 @@ export default function ProgressRing({
     trackColor = '#E8E8EE',
     dark = false,
     text,
+    textSize,
 }) {
     const radius = (size - stroke) / 2;
     const circumference = 2 * Math.PI * radius;
@@ -34,7 +35,7 @@ export default function ProgressRing({
                 <div className="absolute inset-0 flex flex-col items-center justify-center">
                     <span
                         className="text-[22px] font-extrabold leading-none font-[var(--font-mono)]"
-                        style={{ color: dark ? '#ffffff' : 'var(--color-ink)' }}
+                        style={{ color: dark ? '#ffffff' : 'var(--color-ink)', ...(textSize ? { fontSize: textSize } : {}) }}
                     >
                         {text ?? `${clamped.toFixed(1).replace('.', ',')}%`}
                     </span>

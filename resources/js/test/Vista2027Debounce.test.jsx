@@ -26,13 +26,15 @@ const MUNICIPIOS = [{ id: 'm1', name: 'Girón', provincia: 'Soto' }, { id: 'm2',
 const montar = (filters = { cargo: CARGOS.join(',') }) => render(
     <MapaPolitico data={[]} municipios={MUNICIPIOS} filters={filters} cargosPorTipo={{ todos: CARGOS }} />,
 );
-const dropdown = (label) => screen.getByText(label, { selector: 'label' }).parentElement.querySelector('button');
 const llamadas = () => routerMock.get.mock.calls.filter(([url]) => url === '/mapa-politico');
 const quitarCargo = (c) => fireEvent.click(screen.getByRole('button', { name: `Quitar filtro ${c}` }));
+const pastilla = (nombre) => fireEvent.click(within(screen.getByRole('group', { name: 'Ver' })).getByRole('button', { name: nombre }));
 const elegirMunicipio = (nombre) => {
-    fireEvent.click(dropdown('Municipio'));
-    fireEvent.click(within(screen.getByRole('listbox', { name: 'Municipio' })).getByRole('checkbox', { name: new RegExp(nombre) }));
+    fireEvent.click(screen.getByLabelText('Municipio', { selector: 'button' }));
+    fireEvent.click(within(screen.getByRole('listbox', { name: 'Municipio' })).getByRole('option', { name: new RegExp(nombre) }));
 };
+// The filters block is not in the 2027 view: the tests of the filters block (Limpiar, search box) use the normal view with two cargos.
+const montarNormal = () => montar({ cargo: 'Líder,Concejal' });
 const pasar = (ms) => act(() => { vi.advanceTimersByTime(ms); });
 
 beforeEach(() => {
@@ -47,18 +49,18 @@ afterEach(() => { vi.useRealTimers(); cleanup(); });
 describe('Filtro Cargo con espera: otros filtros y Limpiar', () => {
     it('(a) cargo pendiente + cambio de municipio antes de 500 ms: UNA petición con el cargo nuevo y el municipio nuevo', () => {
         montar();
-        quitarCargo(CARGOS[1]);
+        pastilla('Concejo');
         elegirMunicipio('Girón');
         expect(llamadas()).toHaveLength(1);
-        expect(llamadas()[0][1]).toMatchObject({ municipio: 'm1', cargo: CARGOS.filter(c => c !== CARGOS[1]).join(',') });
+        expect(llamadas()[0][1]).toMatchObject({ municipio: 'm1', cargo: 'Candidato Concejo 2027' });
 
         pasar(1000);
         expect(llamadas()).toHaveLength(1);
     });
 
     it('(b) cargo pendiente + «Limpiar»: ninguna petición con cargo después de limpiar', () => {
-        montar();
-        quitarCargo(CARGOS[1]);
+        montarNormal();
+        quitarCargo('Concejal');
         fireEvent.click(screen.getAllByRole('button', { name: 'Limpiar' })[0]);
         expect(llamadas()).toHaveLength(1);
         expect(routerMock.get).toHaveBeenLastCalledWith('/mapa-politico', {}, expect.anything());
@@ -70,20 +72,20 @@ describe('Filtro Cargo con espera: otros filtros y Limpiar', () => {
     });
 
     it('(c) cargo pendiente + Enter en el buscador: una petición con cargo y búsqueda', () => {
-        montar();
-        quitarCargo(CARGOS[1]);
+        montarNormal();
+        quitarCargo('Concejal');
         const caja = screen.getAllByPlaceholderText('Nombre o cédula…')[0];
         fireEvent.change(caja, { target: { value: 'ana' } });
         fireEvent.keyDown(caja, { key: 'Enter' });
         expect(llamadas()).toHaveLength(1);
-        expect(llamadas()[0][1]).toMatchObject({ search: 'ana', cargo: CARGOS.filter(c => c !== CARGOS[1]).join(',') });
+        expect(llamadas()[0][1]).toMatchObject({ search: 'ana', cargo: 'Líder' });
         pasar(1000);
         expect(llamadas()).toHaveLength(1);
     });
 
     it('(d) el timer que dispara tras desmontar no pide nada', () => {
         const { unmount } = montar();
-        quitarCargo(CARGOS[1]);
+        pastilla('Concejo');
         unmount();
         pasar(1000);
         expect(routerMock.get).not.toHaveBeenCalled();
@@ -91,19 +93,19 @@ describe('Filtro Cargo con espera: otros filtros y Limpiar', () => {
 
     it('(e) petición de cargo en vuelo + otro filtro: la última lleva todo lo último, y un cargo posterior no pierde el municipio', () => {
         montar();
-        quitarCargo(CARGOS[1]);
+        pastilla('Concejo');
         pasar(600);
         expect(llamadas()).toHaveLength(1);
-        expect(llamadas()[0][1].cargo).toBe(CARGOS.filter(c => c !== CARGOS[1]).join(','));
+        expect(llamadas()[0][1].cargo).toBe('Candidato Concejo 2027');
 
         // The answer has not come back: the server's filters are still the old ones.
         elegirMunicipio('Lebrija');
         expect(llamadas()).toHaveLength(2);
-        expect(llamadas()[1][1]).toMatchObject({ municipio: 'm2', cargo: CARGOS.filter(c => c !== CARGOS[1]).join(',') });
+        expect(llamadas()[1][1]).toMatchObject({ municipio: 'm2', cargo: 'Candidato Concejo 2027' });
 
-        quitarCargo(CARGOS[2]);
+        pastilla('Edil');
         pasar(600);
         expect(llamadas()).toHaveLength(3);
-        expect(llamadas()[2][1]).toMatchObject({ municipio: 'm2', cargo: [CARGOS[0], CARGOS[3], CARGOS[4]].join(',') });
+        expect(llamadas()[2][1]).toMatchObject({ municipio: 'm2', cargo: 'Candidato Edil 2027' });
     });
 });
