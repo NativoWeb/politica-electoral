@@ -163,7 +163,7 @@ function FilterCombobox({
                     }}
                     placeholder={placeholder}
                     autoComplete="off"
-                    className="w-full rounded-lg border border-[var(--color-line)] bg-white px-3 py-2.5 pr-10 text-sm text-[var(--color-ink)] outline-none focus:border-[var(--color-primary)] focus:ring-1 focus:ring-[var(--color-primary)]"
+                    className="min-h-[44px] w-full rounded-lg border border-[var(--color-line-strong)] bg-white px-3 py-2.5 pr-10 text-[15px] text-[var(--color-ink)] outline-none focus:border-[var(--color-primary)] focus:ring-1 focus:ring-[var(--color-primary)]"
                 />
 
                 <button
@@ -1271,9 +1271,9 @@ export default function WhatsApp({
     const getStatusClass = (status) => {
         switch (normalizeStatus(status)) {
             case 'pendiente': return 'bg-gray-100 text-gray-600';
-            case 'enviando': return 'bg-blue-100 text-blue-700';
+            case 'enviando': return 'bg-amber-100 text-amber-800';
             case 'enviado': return 'bg-green-100 text-green-700';
-            case 'leido': return 'bg-purple-100 text-purple-700';
+            case 'leido': return 'bg-blue-100 text-blue-700';
             case 'error': return 'bg-red-100 text-red-700';
             default: return 'bg-gray-100 text-gray-600';
         }
@@ -1409,16 +1409,16 @@ export default function WhatsApp({
         >
             <Head title="Envíos de WhatsApp — Inteligencia Electoral" />
 
-            <div className="bg-[var(--color-primary)] px-6 py-8 text-white">
-                <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
-                    <div>
-                        <p className="mb-1 text-[10px] font-semibold uppercase tracking-[0.25em] text-white/50">
+            <div className="px-4 pt-4 lg:px-6 lg:pt-6">
+                <header className="flex flex-col gap-4 rounded-2xl bg-[var(--color-primary)] px-5 py-4 text-white sm:flex-row sm:items-center sm:justify-between lg:px-6">
+                    <div className="min-w-0">
+                        <p className="mb-1 text-[11px] font-semibold uppercase tracking-[0.2em] text-white/70">
                             Comunicaciones
                         </p>
-                        <h1 className="font-[var(--font-heading)] text-[28px] font-extrabold tracking-tight">
-                            ENVÍOS DE WHATSAPP
+                        <h1 className="font-[var(--font-heading)] text-[24px] font-extrabold tracking-tight lg:text-[28px]">
+                            Envíos de WhatsApp
                         </h1>
-                        <p className="mt-1 text-[13px] text-white/60">
+                        <p className="mt-1 text-[14px] text-white/85">
                             Preparar envíos mediante plantillas aprobadas.
                         </p>
                     </div>
@@ -1427,33 +1427,33 @@ export default function WhatsApp({
                         <button
                             type="button"
                             onClick={() => setAnalyticsOpen(true)}
-                            className="self-start rounded-lg border border-white/30 bg-white/10 px-4 py-2.5 text-[11px] font-semibold text-white transition hover:bg-white/20 sm:self-center"
+                            className="min-h-[44px] self-start rounded-xl border-2 border-white/70 px-4 py-2.5 text-[14px] font-bold text-white transition hover:bg-white/15 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white sm:self-center"
                         >
                             Analíticas
                         </button>
                     )}
-                </div>
+                </header>
             </div>
 
-            <div className="p-4 lg:p-6">
+            <div className="px-4 pb-6 pt-4 lg:px-6 lg:pt-5">
                 <div className="mx-auto max-w-screen-2xl">
-                    <div className="rounded-lg border border-[var(--color-line)] bg-white p-4 lg:p-5">
-                        <h2 className="text-[14px] font-bold text-[var(--color-ink)]">
+                    <div className="rounded-xl border border-[var(--color-line)] bg-white p-4 shadow-sm lg:p-6">
+                        <h2 className="text-[18px] font-extrabold text-[var(--color-ink)]">
                             Nuevo envío
                         </h2>
-                        <p className="mb-4 mt-1 text-[12px] text-[var(--color-ink-faint)]">
+                        <p className="mb-5 mt-1 text-[14px] text-[var(--color-ink-soft)]">
                             Selecciona una plantilla y posteriormente los destinatarios.
                         </p>
 
                         <div>
-                            <label htmlFor="plantilla" className="block text-sm font-medium text-gray-700">
+                            <label htmlFor="plantilla" className="mb-1 block text-[13px] font-bold text-[var(--color-ink-soft)]">
                                 Plantilla
                             </label>
                             <select
                                 id="plantilla"
                                 value={selectedTemplateId}
                                 onChange={handleTemplateChange}
-                                className="mt-1 block w-full rounded-lg border-2 border-gray-400 bg-gray-100 px-3 py-2 text-gray-900 shadow-sm focus:border-indigo-600 focus:ring-indigo-500"
+                                className="block min-h-[44px] w-full rounded-lg border border-[var(--color-line-strong)] bg-white px-3 py-2.5 text-[15px] text-[var(--color-ink)] shadow-sm focus:border-[var(--color-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)]"
                             >
                                 <option value="">Selecciona una plantilla</option>
                                 {templates.map((template) => (
@@ -1471,8 +1471,8 @@ export default function WhatsApp({
                         </div>
 
                         {isBirthdayTemplate && (
-                            <div className="mb-6 mt-5">
-                                <p className="mb-3 text-[11px] font-bold uppercase tracking-wider text-[var(--color-ink-faint)]">
+                            <div className="mb-6 mt-6">
+                                <p className="mb-3 text-[13px] font-bold uppercase tracking-wider text-[var(--color-ink-soft)]">
                                     Modo de cumpleaños
                                 </p>
 
@@ -1483,8 +1483,8 @@ export default function WhatsApp({
                                         onClick={() => setBirthdayMode('manual')}
                                         className={`rounded-lg border p-4 text-left transition ${
                                             birthdayMode === 'manual'
-                                                ? 'border-[var(--color-primary)] bg-gray-50 ring-1 ring-[var(--color-primary)]'
-                                                : 'border-[var(--color-line)] bg-white hover:bg-gray-50'
+                                                ? 'border-[var(--color-primary)] bg-blue-50 ring-1 ring-[var(--color-primary)]'
+                                                    : 'border-[var(--color-line)] bg-white hover:border-[var(--color-primary)]/50 hover:bg-gray-50'
                                         }`}
                                     >
                                         <span className="block text-sm font-bold text-[var(--color-ink)]">
@@ -1520,8 +1520,8 @@ export default function WhatsApp({
                             </div>
                         )}
                         {isEventTemplate && (
-                            <div className="mb-6 mt-5">
-                                <p className="mb-3 text-[11px] font-bold uppercase tracking-wider text-[var(--color-ink-faint)]">
+                            <div className="mb-6 mt-6">
+                                <p className="mb-3 text-[13px] font-bold uppercase tracking-wider text-[var(--color-ink-soft)]">
                                     Modo de eventos
                                 </p>
 
@@ -1532,8 +1532,8 @@ export default function WhatsApp({
                                         onClick={() => setEventMode('manual')}
                                         className={`rounded-lg border p-4 text-left transition ${
                                             eventMode === 'manual'
-                                                ? 'border-[var(--color-primary)] bg-gray-50 ring-1 ring-[var(--color-primary)]'
-                                                : 'border-[var(--color-line)] bg-white hover:bg-gray-50'
+                                                ? 'border-[var(--color-primary)] bg-blue-50 ring-1 ring-[var(--color-primary)]'
+                                                    : 'border-[var(--color-line)] bg-white hover:border-[var(--color-primary)]/50 hover:bg-gray-50'
                                         }`}
                                     >
                                         <span className="block text-sm font-bold text-[var(--color-ink)]">
@@ -1554,8 +1554,8 @@ export default function WhatsApp({
                                         }}
                                         className={`rounded-lg border p-4 text-left transition ${
                                             eventMode === 'history'
-                                                ? 'border-[var(--color-primary)] bg-gray-50 ring-1 ring-[var(--color-primary)]'
-                                                : 'border-[var(--color-line)] bg-white hover:bg-gray-50'
+                                                ? 'border-[var(--color-primary)] bg-blue-50 ring-1 ring-[var(--color-primary)]'
+                                                    : 'border-[var(--color-line)] bg-white hover:border-[var(--color-primary)]/50 hover:bg-gray-50'
                                         }`}
                                     >
                                         <span className="block text-sm font-bold text-[var(--color-ink)]">
@@ -1578,11 +1578,11 @@ export default function WhatsApp({
                                 <>
                                     <div className="contents">
                                     {(isBirthdayTemplate || visibleConfiguredFilters.length > 0) && (
-                                    <div className={`min-w-0 space-y-4 rounded-lg border border-[var(--color-line)] bg-gray-50 p-4 ${
+                                    <div className={`min-w-0 space-y-4 ${
                                         isBirthdayTemplate ? 'order-1' : 'order-2'
                                     }`}>
                                         {isBirthdayTemplate && (
-                                            <div className="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center">
+                                            <div className="grid grid-cols-1 gap-3 rounded-xl border border-[var(--color-line)] bg-white p-4 shadow-sm lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center">
                                                 <div>
                                                     <label htmlFor="birthday-filter" className="block text-[11px] font-bold uppercase tracking-wider text-[var(--color-ink)]">
                                                         Filtrar por cumpleaños
@@ -1597,12 +1597,12 @@ export default function WhatsApp({
                                                         type="date"
                                                         value={birthdayDate}
                                                         onChange={handleBirthdayDateChange}
-                                                        className="w-full rounded-lg border border-[var(--color-line)] bg-white px-3 py-2.5 text-sm text-[var(--color-ink)] outline-none focus:border-[var(--color-primary)] focus:ring-1 focus:ring-[var(--color-primary)] sm:w-64"
+                                                        className="min-h-[44px] w-full rounded-lg border border-[var(--color-line-strong)] bg-white px-3 py-2.5 text-[15px] text-[var(--color-ink)] outline-none focus:border-[var(--color-primary)] focus:ring-1 focus:ring-[var(--color-primary)] sm:w-64"
                                                     />
                                                     <button
                                                         type="button"
                                                         onClick={selectTodayBirthdays}
-                                                        className="w-fit shrink-0 rounded-lg bg-[var(--color-primary)] px-4 py-2.5 text-[11px] font-semibold text-white hover:opacity-90"
+                                                        className="min-h-[44px] w-fit shrink-0 rounded-xl bg-[var(--color-accent)] px-4 py-2.5 text-[14px] font-extrabold text-[var(--color-primary-dark)] transition hover:brightness-95"
                                                     >
                                                         Cumplen hoy
                                                     </button>
@@ -1610,7 +1610,7 @@ export default function WhatsApp({
                                                         <button
                                                             type="button"
                                                             onClick={clearBirthdayFilter}
-                                                            className="w-fit shrink-0 rounded-lg border border-[var(--color-line)] bg-white px-4 py-2.5 text-[11px] font-semibold text-[var(--color-primary)] hover:bg-gray-50"
+                                                            className="min-h-[44px] w-fit shrink-0 rounded-xl border-2 border-[var(--color-line-strong)] bg-white px-4 py-2.5 text-[14px] font-bold text-[var(--color-ink-soft)] hover:bg-gray-50"
                                                         >
                                                             Quitar filtro
                                                         </button>
@@ -1620,20 +1620,23 @@ export default function WhatsApp({
                                         )}
 
                                         {visibleConfiguredFilters.length > 0 && (
-                                            <div className="space-y-2">
-                                                <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--color-ink)]">
-                                                    Filtrar destinatarios
-                                                </p>
-                                                <p className="mt-1 text-[10px] text-[var(--color-ink-faint)]">
-                                                    Los filtros visibles corresponden a la configuración de la plantilla.
-                                                </p>
+                                            <div className="overflow-hidden rounded-xl border border-[var(--color-line)] bg-white shadow-sm">
+                                                <div className="border-b-4 border-[var(--color-accent)] bg-[var(--color-primary)] px-4 py-3.5 text-white lg:px-5">
+                                                    <h3 className="text-[16px] font-extrabold tracking-wide">
+                                                        Filtrar destinatarios
+                                                    </h3>
+                                                    <p className="mt-1 text-[13px] leading-relaxed text-white/80">
+                                                        Los filtros visibles corresponden a la configuración de la plantilla.
+                                                    </p>
+                                                </div>
 
-                                                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                                                <div className="space-y-4 p-4 lg:p-5">
+                                                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
                                                     {visibleConfiguredFilters.map((key) => (
                                                         <div key={key}>
                                                             <label
                                                                 htmlFor={`filter-${key}`}
-                                                                className="mb-1 block text-[11px] font-semibold text-[var(--color-ink)]"
+                                                                className="mb-1.5 block text-[13px] font-bold text-[var(--color-ink-soft)]"
                                                             >
                                                                 {FILTER_LABELS[key]}
                                                             </label>
@@ -1646,7 +1649,7 @@ export default function WhatsApp({
                                                                     onChange={(event) =>
                                                                         handleFilterValueChange(key, event.target.value)
                                                                     }
-                                                                    className="w-full rounded-lg border border-[var(--color-line)] bg-white px-3 py-2.5 text-sm text-[var(--color-ink)] outline-none focus:border-[var(--color-primary)] focus:ring-1 focus:ring-[var(--color-primary)]"
+                                                                    className="min-h-[44px] w-full rounded-lg border border-[var(--color-line-strong)] bg-gray-50 px-3 py-2.5 text-[15px] text-[var(--color-ink)] outline-none transition focus:border-[var(--color-primary)] focus:bg-white focus:ring-1 focus:ring-[var(--color-primary)]"
                                                                 />
                                                             ) : (
                                                                 <FilterCombobox
@@ -1666,7 +1669,7 @@ export default function WhatsApp({
                                                     <button
                                                         type="button"
                                                         onClick={() => applyFilters()}
-                                                        className="rounded-lg bg-[var(--color-primary)] px-4 py-2.5 text-[11px] font-semibold text-white hover:opacity-90"
+                                                        className="min-h-[44px] rounded-xl bg-[var(--color-accent)] px-4 py-2.5 text-[14px] font-extrabold text-[var(--color-primary-dark)] transition hover:brightness-95"
                                                     >
                                                         Aplicar filtros
                                                     </button>
@@ -1686,20 +1689,21 @@ export default function WhatsApp({
                                                                 birthdayValue: '',
                                                             });
                                                         }}
-                                                        className="rounded-lg border border-[var(--color-line)] bg-white px-4 py-2.5 text-[11px] font-semibold text-[var(--color-primary)] hover:bg-gray-50"
+                                                        className="min-h-[44px] rounded-xl border-2 border-[var(--color-line-strong)] bg-white px-4 py-2.5 text-[14px] font-bold text-[var(--color-ink-soft)] hover:bg-gray-50"
                                                     >
                                                         Limpiar filtros
                                                     </button>
+                                                </div>
                                                 </div>
                                             </div>
                                         )}
                                     </div>
                                     )}
 
-                                    <div className={`min-w-0 rounded-lg border border-[var(--color-line)] bg-white p-4 ${
+                                    <div className={`min-w-0 overflow-hidden rounded-xl border border-[var(--color-line)] bg-white p-4 shadow-sm ${
                                         isBirthdayTemplate ? 'order-2' : 'order-3'
                                     }`}>
-                                        <h3 className="mb-2 text-[11px] font-bold uppercase tracking-wider text-[var(--color-ink)]">
+                                        <h3 className="-mx-4 -mt-4 mb-4 border-b-4 border-[var(--color-accent)] bg-[var(--color-primary)] px-4 py-3.5 text-[16px] font-extrabold tracking-wide text-white">
                                             Destinatarios
                                         </h3>
                                         <form onSubmit={submitSearch} className="flex flex-col gap-2 sm:flex-row">
@@ -1708,11 +1712,11 @@ export default function WhatsApp({
                                                 value={search}
                                                 onChange={(event) => setSearch(event.target.value)}
                                                 placeholder="Buscar por nombre o teléfono..."
-                                                className="flex-1 rounded-lg border border-[var(--color-line)] bg-white px-3 py-2.5 text-sm text-[var(--color-ink)] outline-none focus:border-[var(--color-primary)] focus:ring-1 focus:ring-[var(--color-primary)]"
+                                                className="min-h-[44px] min-w-0 flex-1 rounded-lg border border-[var(--color-line-strong)] bg-white px-3 py-2.5 text-[15px] text-[var(--color-ink)] outline-none focus:border-[var(--color-primary)] focus:ring-1 focus:ring-[var(--color-primary)]"
                                             />
                                             <button
                                                 type="submit"
-                                                className="w-fit rounded-lg bg-[var(--color-primary)] px-5 py-2.5 text-[11px] font-semibold text-white hover:opacity-90"
+                                                className="min-h-[44px] w-fit rounded-xl bg-[var(--color-accent)] px-5 py-2.5 text-[14px] font-extrabold text-[var(--color-primary-dark)] transition hover:brightness-95"
                                             >
                                                 Buscar
                                             </button>
@@ -1720,7 +1724,7 @@ export default function WhatsApp({
                                                 <button
                                                     type="button"
                                                     onClick={clearSearch}
-                                                    className="w-fit rounded-lg border border-[var(--color-line)] bg-white px-4 py-2.5 text-[11px] font-semibold text-[var(--color-primary)] hover:bg-gray-50"
+                                                    className="min-h-[44px] w-fit rounded-xl border-2 border-[var(--color-line-strong)] bg-white px-4 py-2.5 text-[14px] font-bold text-[var(--color-ink-soft)] hover:bg-gray-50"
                                                 >
                                                     Limpiar
                                                 </button>
@@ -1773,9 +1777,9 @@ export default function WhatsApp({
                                             </p>
                                         )}
 
-                                        <div className="mt-3 overflow-x-auto rounded-lg border border-[var(--color-line)]">
+                                        <div className="mt-3 overflow-x-auto rounded-xl border border-[var(--color-line)]">
                                             <table className="w-full min-w-[640px] border-collapse text-left">
-                                                <thead className="bg-gray-50 text-[10px] font-semibold uppercase tracking-wide text-[var(--color-ink-faint)]">
+                                                <thead className="bg-gray-50 text-[12px] font-bold uppercase tracking-wide text-[var(--color-ink-soft)]">
                                                     <tr>
                                                         <th scope="col" className="w-10 px-3 py-2">
                                                             <span className="sr-only">Seleccionar</span>
@@ -1785,10 +1789,10 @@ export default function WhatsApp({
                                                         <th scope="col" className="px-3 py-2">Fecha de nacimiento</th>
                                                     </tr>
                                                 </thead>
-                                                <tbody className="divide-y divide-[var(--color-line)] text-[12px] text-[var(--color-ink)]">
+                                                <tbody className="divide-y divide-[var(--color-line)] text-[14px] text-[var(--color-ink)]">
                                                     {contactData.length > 0 ? (
                                                         contactData.map((contact) => (
-                                                            <tr key={contact.id} className="transition-colors hover:bg-gray-50">
+                                                            <tr key={contact.id} className="transition-colors hover:bg-blue-50/60">
                                                                 <td className="px-3 py-2">
                                                                     <input
                                                                         type="checkbox"
@@ -1796,7 +1800,7 @@ export default function WhatsApp({
                                                                         checked={isContactSelected(contact)}
                                                                         disabled={!contact.phone || duplicatePhoneContactIds.has(String(contact.id))}
                                                                         onChange={() => toggleContact(contact)}
-                                                                        className="h-4 w-4 rounded border-gray-300 disabled:cursor-not-allowed disabled:opacity-40"
+                                                                        className="h-4 w-4 rounded border-gray-300 accent-[var(--color-primary)] disabled:cursor-not-allowed disabled:opacity-40"
                                                                     />
                                                                 </td>
                                                                 <td className="px-3 py-2 font-medium">
@@ -1864,22 +1868,23 @@ export default function WhatsApp({
                                     {!isBirthdayTemplate && (
                                     <div className="order-1 min-w-0 space-y-4">
                                     {sortedVariables.length > 0 && (
-                                        <div className="rounded-lg border border-[var(--color-line)] bg-gray-50 p-4">
-                                            <label className="mb-3 block text-[11px] font-bold uppercase tracking-wider text-[var(--color-ink)]">
+                                        <div className="overflow-hidden rounded-xl border border-[var(--color-line)] bg-white shadow-sm">
+                                            <label className="block border-b-4 border-[var(--color-accent)] bg-[var(--color-primary)] px-4 py-3.5 text-[16px] font-extrabold tracking-wide text-white lg:px-5">
                                                 Personalización
                                             </label>
 
-                                            <div className="space-y-3">
+                                            <div className="space-y-4 p-4 lg:p-5">
+                                            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                                                 {sortedVariables.map((variable) => {
                                                     const position = Number(variable.position);
 
                                                     if (position === 1) return null;
 
                                                     return (
-                                                        <div key={variable.position}>
+                                                        <div key={variable.position} className="md:first:col-span-2">
                                                             <label
                                                                 htmlFor={`variable-${variable.position}`}
-                                                                className="mb-1.5 block text-[11px] font-semibold text-[var(--color-ink)]"
+                                                                className="mb-1.5 block text-[13px] font-bold text-[var(--color-ink-soft)]"
                                                             >
                                                                 {variable.label}
                                                             </label>
@@ -1889,21 +1894,22 @@ export default function WhatsApp({
                                                                 value={variableValues?.[position] ?? ''}
                                                                 onChange={(event) => handleVariableChange(position, event.target.value)}
                                                                 placeholder={`Escribe el ${String(variable.label ?? '').toLowerCase()}`}
-                                                                className="w-full rounded-lg border border-[var(--color-line)] px-3 py-2.5 text-sm text-[var(--color-ink)] outline-none focus:border-[var(--color-primary)] focus:ring-1 focus:ring-[var(--color-primary)]"
+                                                                className="min-h-[44px] w-full rounded-lg border border-[var(--color-line-strong)] bg-white px-3 py-2.5 text-[15px] text-[var(--color-ink)] outline-none focus:border-[var(--color-primary)] focus:ring-1 focus:ring-[var(--color-primary)]"
                                                             />
                                                         </div>
                                                     );
                                                 })}
                                             </div>
 
-                                            <p className="mt-2 text-[10px] text-[var(--color-ink-faint)]">
-                                                <strong>El nombre del contacto se agregará automáticamente al momento del envío.</strong>
+                                            <p className="rounded-lg border-l-4 border-[var(--color-accent)] bg-amber-50/70 px-3 py-2.5 text-[13px] leading-relaxed text-[var(--color-ink-soft)]">
+                                                <strong className="font-semibold">El nombre del contacto se agregará automáticamente al momento del envío.</strong>
                                             </p>
+                                            </div>
                                         </div>
                                     )}
 
                                     {hasImageHeader && (
-                                        <div className="rounded-lg border border-[var(--color-line)] bg-gray-50 p-4">
+                                        <div className="rounded-xl border border-[var(--color-line)] bg-gray-50/70 p-4">
                                             <label className="mb-3 block text-[11px] font-bold uppercase tracking-wider text-[var(--color-ink)]">
                                                 Imagen del encabezado
                                             </label>
@@ -1920,7 +1926,7 @@ export default function WhatsApp({
                                                     <button
                                                         type="button"
                                                         onClick={() => document.getElementById('whatsapp-image-file')?.click()}
-                                                        className="rounded-lg bg-[var(--color-primary)] px-4 py-2.5 text-[11px] font-semibold text-white hover:opacity-90"
+                                                        className="min-h-[44px] rounded-xl bg-[var(--color-accent)] px-4 py-2.5 text-[14px] font-extrabold text-[var(--color-primary-dark)] transition hover:brightness-95"
                                                     >
                                                         Adjuntar imagen
                                                     </button>
@@ -1932,7 +1938,7 @@ export default function WhatsApp({
                                                         value={imageUrl}
                                                         onChange={handleImageUrlChange}
                                                         placeholder="https://ejemplo.com/imagen.jpg"
-                                                        className="min-w-0 flex-1 rounded-lg border border-[var(--color-line)] bg-white px-3 py-2.5 text-sm text-[var(--color-ink)] outline-none focus:border-[var(--color-primary)] focus:ring-1 focus:ring-[var(--color-primary)]"
+                                                        className="min-h-[44px] min-w-0 flex-1 rounded-lg border border-[var(--color-line-strong)] bg-white px-3 py-2.5 text-[15px] text-[var(--color-ink)] outline-none focus:border-[var(--color-primary)] focus:ring-1 focus:ring-[var(--color-primary)]"
                                                     />
                                                 </div>
 
@@ -1960,9 +1966,9 @@ export default function WhatsApp({
                                     )}
 
                                     {!isBirthdayTemplate && (
-                                        <div className="order-4 rounded-lg border border-[var(--color-line)] bg-white p-4">
-                                            <div className="mb-2 flex items-center justify-between">
-                                                <label className="block text-[11px] font-bold uppercase tracking-wider text-[var(--color-ink)]">
+                                        <div className="order-4 overflow-hidden rounded-xl border border-[var(--color-line)] bg-white shadow-sm">
+                                            <div className="mb-2 flex items-center justify-between border-b-4 border-[var(--color-accent)] bg-[var(--color-primary)] px-4 py-3.5">
+                                                <label className="block text-[15px] font-extrabold tracking-wide text-white">
                                                     Vista previa
                                                 </label>
 
@@ -1979,7 +1985,7 @@ export default function WhatsApp({
                                                 )}
                                             </div>
 
-                                            <div className="rounded-lg bg-gray-50 p-4">
+                                            <div className="rounded-xl bg-gray-50 p-4">
                                                 {hasImageHeader && imagePreview && (
                                                     <div className="mb-4 overflow-hidden rounded-lg bg-white">
                                                         <img
@@ -2012,23 +2018,29 @@ export default function WhatsApp({
                             )}
 
                             {selectedTemplate && (
-                            <div className="order-4 mt-2 rounded-lg border border-[var(--color-line)] bg-gray-50 p-3">
+                            <div className="order-4 mt-2 rounded-xl border border-[var(--color-line)] bg-gray-50 p-4">
                                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                                    <div aria-live="polite" className="text-[11px] font-semibold text-[var(--color-ink-soft)]">
-                                        <p>
+                                    <div
+                                        aria-live="polite"
+                                        className="flex flex-col gap-2 rounded-lg border border-[var(--color-line)] bg-slate-50 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+                                    >
+                                        <p className="text-sm font-bold text-[var(--color-primary)]">
                                             {selectedCount.toLocaleString('es-CO')}{' '}
                                             {selectedCount === 1 ? 'seleccionado' : 'seleccionados'}
                                         </p>
-                                        <p>Costo aproximado: {formatAnalyticsCurrency(estimatedSendCost)}</p>
+
+                                        <p className="text-sm font-semibold text-[var(--color-ink-soft)]">
+                                            Costo aproximado: {formatAnalyticsCurrency(estimatedSendCost)}
+                                        </p>
                                     </div>
                                     <button
                                         type="button"
                                         onClick={() => prepareSending()}
                                         disabled={!canSend}
-                                        className={`w-fit rounded-lg bg-[var(--color-primary)] px-5 py-2.5 text-sm font-semibold text-white ${
+                                        className={`min-h-[44px] w-fit rounded-xl bg-[var(--color-accent)] px-5 py-2.5 text-[15px] font-extrabold text-[var(--color-primary-dark)] transition ${
                                             !canSend
                                                 ? 'cursor-not-allowed opacity-50'
-                                                : 'hover:opacity-90'
+                                                : 'hover:brightness-95'
                                         }`}
                                     >
                                         {isSending
@@ -2056,21 +2068,22 @@ export default function WhatsApp({
 
                         {/* Se conserva el historial de cumpleaños. */}
                         {isBirthdayTemplate && birthdayMode === 'history' && (
-                            <div className="mt-6 space-y-5">
+                            <div className="mt-6 space-y-5 rounded-xl border border-[var(--color-line)] bg-gray-50/70 p-4 lg:p-5">
                                 <div>
-                                    <h3 className="text-sm font-bold text-[var(--color-ink)]">
+                                    <h3 className="text-[17px] font-extrabold text-[var(--color-ink)]">
                                         Historial de envíos de cumpleaños
                                     </h3>
-                                    <p className="mt-1 text-[11px] text-[var(--color-ink-faint)]">
+                                    <p className="mt-1 text-[14px] text-[var(--color-ink-soft)]">
                                         Consulta los envíos registrados para una fecha.
                                     </p>
                                 </div>
 
-                                <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-                                    <div className="flex-1">
+                                <div className="rounded-xl border border-[var(--color-line)] bg-white p-4">
+                                    <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+                                    <div className="w-full sm:max-w-sm">
                                         <label
                                             htmlFor="birthday-history-date"
-                                            className="mb-1 block text-[11px] font-semibold text-[var(--color-ink)]"
+                                            className="mb-1 block text-[13px] font-bold text-[var(--color-ink-soft)]"
                                         >
                                             Fecha de cumpleaños
                                         </label>
@@ -2083,7 +2096,7 @@ export default function WhatsApp({
                                                 setBirthdayHistory(null);
                                                 setBirthdayHistoryError('');
                                             }}
-                                            className="w-full rounded-lg border border-[var(--color-line)] bg-white px-3 py-2.5 text-sm text-[var(--color-ink)]"
+                                            className="min-h-[44px] w-full rounded-lg border border-[var(--color-line-strong)] bg-white px-3 py-2.5 text-[15px] text-[var(--color-ink)]"
                                         />
                                     </div>
 
@@ -2091,10 +2104,11 @@ export default function WhatsApp({
                                         type="button"
                                         onClick={loadBirthdayHistory}
                                         disabled={birthdayHistoryLoading || !birthdayHistoryDate}
-                                        className="rounded-lg bg-[var(--color-primary)] px-5 py-2.5 text-[11px] font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
+                                        className="min-h-[44px] rounded-xl bg-[var(--color-accent)] px-5 py-2.5 text-[14px] font-extrabold text-[var(--color-primary-dark)] transition hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-50"
                                     >
                                         {birthdayHistoryLoading ? 'Consultando...' : 'Consultar historial'}
                                     </button>
+                                    </div>
                                 </div>
 
                                 {birthdayHistoryError && (
@@ -2105,11 +2119,11 @@ export default function WhatsApp({
 
                                 {birthdayHistory && (
                                     <>
-                                    <div className="grid gap-3">
+                                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                                         <div>
                                             <label
                                                 htmlFor="birthday-status-filter"
-                                                className="mb-1 block text-[11px] font-semibold text-[var(--color-ink)]"
+                                                className="mb-1 block text-[13px] font-bold text-[var(--color-ink-soft)]"
                                             >
                                                 Filtrar por estado
                                             </label>
@@ -2117,7 +2131,7 @@ export default function WhatsApp({
                                                 id="birthday-status-filter"
                                                 value={birthdayStatusFilter}
                                                 onChange={(event) => setBirthdayStatusFilter(event.target.value)}
-                                                className="w-full rounded-lg border border-[var(--color-line)] bg-white px-3 py-2 text-sm text-[var(--color-ink)]"
+                                                className="min-h-[44px] w-full rounded-lg border border-[var(--color-line-strong)] bg-white px-3 py-2.5 text-[15px] text-[var(--color-ink)]"
                                             >
                                                 {STATUS_FILTERS.map((filter) => (
                                                     <option key={filter.value} value={filter.value}>
@@ -2130,18 +2144,18 @@ export default function WhatsApp({
                                         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
                                             {[
                                                 { label: 'Enviados', value: getFilteredSummary(filteredBirthdayRecipients).enviado, style: 'bg-green-50 text-green-700' },
-                                                { label: 'Leídos', value: getFilteredSummary(filteredBirthdayRecipients).leido, style: 'bg-purple-50 text-purple-700' },
+                                                { label: 'Leídos', value: getFilteredSummary(filteredBirthdayRecipients).leido, style: 'bg-blue-50 text-blue-700' },
                                                 { label: 'Con error', value: getFilteredSummary(filteredBirthdayRecipients).error, style: 'bg-red-50 text-red-700' },
                                                 { label: 'Pendientes', value: getFilteredSummary(filteredBirthdayRecipients).pendiente, style: 'bg-gray-100 text-gray-700' },
                                             ].map((item, index) => (
                                                 <div
                                                     key={item.label}
-                                                    className={`group relative min-w-0 rounded-lg p-3 ${item.style}`}
+                                                    className={`group relative min-w-0 rounded-xl border border-black/5 p-4 shadow-sm ${item.style}`}
                                                 >
                                                     <p className="pr-5 text-[10px] font-bold uppercase tracking-wider">
                                                         {item.label}
                                                     </p>
-                                                    <p className="mt-1 text-2xl font-extrabold">
+                                                    <p className="mt-1 text-3xl font-extrabold tabular-nums">
                                                         {item.value}
                                                     </p>
                                                     <button
@@ -2164,8 +2178,8 @@ export default function WhatsApp({
                                         </div>
 
                                         <div className="space-y-2">
-                                            <div className="flex flex-col gap-3 rounded-lg border border-[var(--color-line)] bg-gray-50 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-                                                <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-[var(--color-ink-faint)]">
+                                            <div className="flex flex-col gap-3 rounded-xl border border-[var(--color-line)] bg-white px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+                                                <div className="flex flex-wrap gap-x-4 gap-y-1 text-[13px] text-[var(--color-ink-soft)]">
                                                     <span>
                                                         Cumpleaños: <strong>{formatBirthDate(birthdayHistory.date)}</strong>
                                                     </span>
@@ -2192,26 +2206,26 @@ export default function WhatsApp({
                                             )}
                                         </div>
 
-                                        <div className="overflow-x-auto rounded-lg border border-[var(--color-line)]">
-                                            <table className="w-full text-left">
+                                        <div className="overflow-x-auto rounded-xl border border-[var(--color-line)]">
+                                            <table className="w-full min-w-[760px] text-left">
                                                 <thead>
                                                     <tr className="border-b border-[var(--color-line)] bg-gray-50">
-                                                        <th className="px-4 py-3 text-[10px] font-bold uppercase tracking-wider text-[var(--color-ink-faint)]">
+                                                        <th className="px-4 py-3 text-[12px] font-bold uppercase tracking-wider text-[var(--color-ink-soft)]">
                                                             Destinatario
                                                         </th>
-                                                        <th className="px-4 py-3 text-[10px] font-bold uppercase tracking-wider text-[var(--color-ink-faint)]">
+                                                        <th className="px-4 py-3 text-[12px] font-bold uppercase tracking-wider text-[var(--color-ink-soft)]">
                                                             Celular
                                                         </th>
-                                                        <th className="px-4 py-3 text-[10px] font-bold uppercase tracking-wider text-[var(--color-ink-faint)]">
+                                                        <th className="px-4 py-3 text-[12px] font-bold uppercase tracking-wider text-[var(--color-ink-soft)]">
                                                             Fecha de nacimiento
                                                         </th>
-                                                        <th className="px-4 py-3 text-[10px] font-bold uppercase tracking-wider text-[var(--color-ink-faint)]">
+                                                        <th className="px-4 py-3 text-[12px] font-bold uppercase tracking-wider text-[var(--color-ink-soft)]">
                                                             Fecha del envío
                                                         </th>
-                                                        <th className="px-4 py-3 text-[10px] font-bold uppercase tracking-wider text-[var(--color-ink-faint)]">
+                                                        <th className="px-4 py-3 text-[12px] font-bold uppercase tracking-wider text-[var(--color-ink-soft)]">
                                                             Estado
                                                             </th>
-                                                         <th className="px-4 py-3 text-[10px] font-bold uppercase tracking-wider text-[var(--color-ink-faint)]">
+                                                         <th className="px-4 py-3 text-[12px] font-bold uppercase tracking-wider text-[var(--color-ink-soft)]">
                                                             Acciones
                                                         </th>
                                                     </tr>
@@ -2221,10 +2235,10 @@ export default function WhatsApp({
                                                         filteredBirthdayRecipients.map((recipient) => (
                                                             <tr
                                                                 key={recipient.id}
-                                                                className="border-b border-[var(--color-line)] last:border-b-0"
+                                                                className="border-b border-[var(--color-line)] transition-colors last:border-b-0 hover:bg-blue-50/50"
                                                             >
                                                                 <td className="px-4 py-3">
-                                                                    <p className="text-[12px] font-semibold text-[var(--color-ink)]">
+                                                                    <p className="text-[14px] font-bold text-[var(--color-ink)]">
                                                                         {recipient.name}
                                                                     </p>
                                                                 </td>
@@ -2310,22 +2324,23 @@ export default function WhatsApp({
                         )}
                         {/* Historial de eventos */}
                         {isEventTemplate && eventMode === 'history' && (
-                            <div className="mt-6 space-y-5">
+                            <div className="mt-6 space-y-5 rounded-xl border border-[var(--color-line)] bg-gray-50/70 p-4 lg:p-5">
                                 <div>
-                                    <h3 className="text-sm font-bold text-[var(--color-ink)]">
+                                    <h3 className="text-[17px] font-extrabold text-[var(--color-ink)]">
                                         Historial de envíos de eventos
                                     </h3>
-                                    <p className="mt-1 text-[11px] text-[var(--color-ink-faint)]">
+                                    <p className="mt-1 text-[14px] text-[var(--color-ink-soft)]">
                                         Consulta los envíos registrados para una fecha.
                                     </p>
                                 </div>
 
                                 {/* Fecha de consulta */}
-                                <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-                                    <div className="flex-1">
+                                <div className="rounded-xl border border-[var(--color-line)] bg-white p-4">
+                                    <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+                                    <div className="w-full sm:max-w-sm">
                                         <label
                                             htmlFor="event-history-date"
-                                            className="mb-1 block text-[11px] font-semibold text-[var(--color-ink)]"
+                                            className="mb-1 block text-[13px] font-bold text-[var(--color-ink-soft)]"
                                         >
                                             Fecha del envío
                                         </label>
@@ -2338,7 +2353,7 @@ export default function WhatsApp({
                                                 setEventHistory(null);
                                                 setEventHistoryError('');
                                             }}
-                                            className="w-full rounded-lg border border-[var(--color-line)] bg-white px-3 py-2.5 text-sm text-[var(--color-ink)]"
+                                            className="min-h-[44px] w-full rounded-lg border border-[var(--color-line-strong)] bg-white px-3 py-2.5 text-[15px] text-[var(--color-ink)]"
                                         />
                                     </div>
 
@@ -2346,10 +2361,11 @@ export default function WhatsApp({
                                         type="button"
                                         onClick={loadEventHistory}
                                         disabled={eventHistoryLoading || !eventHistoryDate}
-                                        className="rounded-lg bg-[var(--color-primary)] px-5 py-2.5 text-[11px] font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
+                                        className="min-h-[44px] rounded-xl bg-[var(--color-accent)] px-5 py-2.5 text-[14px] font-extrabold text-[var(--color-primary-dark)] transition hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-50"
                                     >
                                         {eventHistoryLoading ? 'Consultando...' : 'Consultar historial'}
                                     </button>
+                                    </div>
                                 </div>
 
                                 {eventHistoryError && (
@@ -2360,11 +2376,11 @@ export default function WhatsApp({
 
                                 {eventHistory && (
                                     <>
-                                        <div className="grid gap-3">
+                                        <div className="grid grid-cols-1 gap-3 rounded-xl border border-[var(--color-line)] bg-white p-4 sm:grid-cols-2">
                                             <div>
                                                 <label
                                                     htmlFor="event-status-filter"
-                                                    className="mb-1 block text-[11px] font-semibold text-[var(--color-ink)]"
+                                                    className="mb-1 block text-[13px] font-bold text-[var(--color-ink-soft)]"
                                                 >
                                                     Filtrar por estado
                                                 </label>
@@ -2372,7 +2388,7 @@ export default function WhatsApp({
                                                     id="event-status-filter"
                                                     value={eventStatusFilter}
                                                     onChange={(event) => setEventStatusFilter(event.target.value)}
-                                                    className="w-full rounded-lg border border-[var(--color-line)] bg-white px-3 py-2 text-sm text-[var(--color-ink)]"
+                                                    className="min-h-[44px] w-full rounded-lg border border-[var(--color-line-strong)] bg-white px-3 py-2.5 text-[15px] text-[var(--color-ink)]"
                                                 >
                                                     {STATUS_FILTERS.map((filter) => (
                                                         <option key={filter.value} value={filter.value}>
@@ -2393,7 +2409,7 @@ export default function WhatsApp({
                                                 {
                                                     label: 'Leídos',
                                                     value: getFilteredSummary(filteredEventRecipients).leido,
-                                                    style: 'bg-purple-50 text-purple-700',
+                                                    style: 'bg-blue-50 text-blue-700',
                                                 },
                                                 {
                                                     label: 'Con error',
@@ -2408,12 +2424,12 @@ export default function WhatsApp({
                                             ].map((item, index) => (
                                                 <div
                                                     key={item.label}
-                                                    className={`group relative min-w-0 rounded-lg p-3 ${item.style}`}
+                                                    className={`group relative min-w-0 rounded-xl border border-black/5 p-4 shadow-sm ${item.style}`}
                                                 >
                                                     <p className="pr-5 text-[10px] font-bold uppercase tracking-wider">
                                                         {item.label}
                                                     </p>
-                                                    <p className="mt-1 text-2xl font-extrabold">
+                                                    <p className="mt-1 text-3xl font-extrabold tabular-nums">
                                                         {item.value}
                                                     </p>
                                                     <button
@@ -2437,8 +2453,8 @@ export default function WhatsApp({
 
                                         {/* Información de la consulta */}
                                         <div className="space-y-2">
-                                            <div className="flex flex-col gap-3 rounded-lg border border-[var(--color-line)] bg-gray-50 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-                                                <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-[var(--color-ink-faint)]">
+                                            <div className="flex flex-col gap-3 rounded-xl border border-[var(--color-line)] bg-white px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+                                                <div className="flex flex-wrap gap-x-4 gap-y-1 text-[13px] text-[var(--color-ink-soft)]">
                                                     <span>
                                                         Fecha: <strong>{formatBirthDate(eventHistory.date)}</strong>
                                                     </span>
@@ -2466,20 +2482,20 @@ export default function WhatsApp({
                                         </div>
 
                                         {/* Tabla */}
-                                        <div className="overflow-x-auto rounded-lg border border-[var(--color-line)]">
-                                            <table className="w-full text-left">
+                                        <div className="overflow-x-auto rounded-xl border border-[var(--color-line)]">
+                                            <table className="w-full min-w-[560px] text-left">
                                                 <thead>
                                                     <tr className="border-b border-[var(--color-line)] bg-gray-50">
-                                                        <th className="px-4 py-3 text-[10px] font-bold uppercase tracking-wider text-[var(--color-ink-faint)]">
+                                                        <th className="px-4 py-3 text-[12px] font-bold uppercase tracking-wider text-[var(--color-ink-soft)]">
                                                             Destinatario
                                                         </th>
-                                                        <th className="px-4 py-3 text-[10px] font-bold uppercase tracking-wider text-[var(--color-ink-faint)]">
+                                                        <th className="px-4 py-3 text-[12px] font-bold uppercase tracking-wider text-[var(--color-ink-soft)]">
                                                             Celular
                                                         </th>
-                                                        <th className="px-4 py-3 text-[10px] font-bold uppercase tracking-wider text-[var(--color-ink-faint)]">
+                                                        <th className="px-4 py-3 text-[12px] font-bold uppercase tracking-wider text-[var(--color-ink-soft)]">
                                                             Estado
                                                         </th>
-                                                        <th className="px-4 py-3 text-[10px] font-bold uppercase tracking-wider text-[var(--color-ink-faint)]">
+                                                        <th className="px-4 py-3 text-[12px] font-bold uppercase tracking-wider text-[var(--color-ink-soft)]">
                                                             Acciones
                                                         </th>
                                                     </tr>
@@ -2490,10 +2506,10 @@ export default function WhatsApp({
                                                         filteredEventRecipients.map((recipient) => (
                                                             <tr
                                                                 key={recipient.id}
-                                                                className="border-b border-[var(--color-line)] last:border-b-0"
+                                                                className="border-b border-[var(--color-line)] transition-colors last:border-b-0 hover:bg-blue-50/50"
                                                             >
                                                                 <td className="px-4 py-3">
-                                                                    <p className="text-[12px] font-semibold text-[var(--color-ink)]">
+                                                                    <p className="text-[14px] font-bold text-[var(--color-ink)]">
                                                                         {recipient.name}
                                                                     </p>
                                                                 </td>
@@ -2729,7 +2745,7 @@ export default function WhatsApp({
                                         </p>
                                     </div>
 
-                                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                                    <div className="grid grid-cols-1 gap-3 rounded-xl border border-[var(--color-line)] bg-white p-4 sm:grid-cols-2">
                                         <div className="rounded-lg border border-[var(--color-line)] p-4">
                                             <p className="text-[10px] font-bold uppercase tracking-wider text-[var(--color-ink-faint)]">
                                                 Importe gastado
