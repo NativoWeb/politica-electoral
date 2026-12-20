@@ -660,9 +660,9 @@ describe('exportación del historial de WhatsApp', () => {
         const previewSection = screen.getByText('Vista previa').parentElement.parentElement;
         const formLayout = recipientSearch.closest('div.contents').parentElement;
         expect(customization.className).toContain('order-1');
-        expect(customizationFields.className).toContain('space-y-3');
+        expect(customizationFields.className).toContain('space-y-4');
         expect(customizationFields.className).not.toContain('grid-cols');
-        expect(previewSection.className).toContain('rounded-lg border');
+        expect(previewSection.className).toContain('rounded-xl border');
         expect(formLayout.className).toContain('flex-col');
         expect(formLayout.className).not.toContain('grid-cols');
         expect(screen.getAllByRole('columnheader')).toHaveLength(4);
