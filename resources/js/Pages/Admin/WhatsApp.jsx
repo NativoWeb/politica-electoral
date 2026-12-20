@@ -81,7 +81,51 @@ export const filterHistoryRecipients = (
     recipients,
     statusFilter = 'todos'
 ) => {
-    return (recipients ?? []).filter((recipient) => {
+    const latestByPhone = new Map();
+
+    const statusPriority = {
+        leido: 5,
+        enviado: 4,
+        error: 3,
+        enviando: 2,
+        pendiente: 1,
+    };
+
+    (recipients ?? []).forEach((recipient, index) => {
+        const phoneKey = historyPhoneKey(recipient.phone);
+        const key = phoneKey
+            ? `phone:${phoneKey}`
+            : `empty:${recipient.id ?? index}`;
+
+        const current = latestByPhone.get(key);
+
+        const recipientPriority =
+            statusPriority[normalizeStatus(recipient.status)] ?? 0;
+        const currentPriority = current
+            ? statusPriority[normalizeStatus(current.status)] ?? 0
+            : -1;
+
+        const recipientDate =
+            Date.parse(recipient.updated_at || recipient.created_at || '') || 0;
+        const currentDate = current
+            ? Date.parse(current.updated_at || current.created_at || '') || 0
+            : -1;
+
+        const recipientId = Number(recipient.id) || 0;
+        const currentId = Number(current?.id) || 0;
+
+        if (
+            !current ||
+            recipientPriority > currentPriority ||
+            (recipientPriority === currentPriority &&
+                (recipientDate > currentDate ||
+                    (recipientDate === currentDate && recipientId > currentId)))
+        ) {
+            latestByPhone.set(key, recipient);
+        }
+    });
+
+    return [...latestByPhone.values()].filter((recipient) => {
         return statusFilter === 'todos' ||
             normalizeStatus(recipient.status) === statusFilter;
     });

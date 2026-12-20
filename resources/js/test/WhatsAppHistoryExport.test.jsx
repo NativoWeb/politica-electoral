@@ -100,6 +100,40 @@ afterEach(() => {
     }
 });
 
+describe('destinatarios duplicados en el historial', () => {
+    it('conserva una sola fila por teléfono y prioriza el estado correcto', () => {
+        const recipients = [
+            // Leído debe prevalecer sobre enviado.
+            { id: 1, phone: '3001234567', status: 'enviado' },
+            { id: 2, phone: '+57 300 123 4567', status: 'leido' },
+
+            // Enviado debe prevalecer sobre error.
+            { id: 3, phone: '3011234567', status: 'error' },
+            { id: 4, phone: '3011234567', status: 'enviado' },
+
+            // Error debe prevalecer sobre enviando y pendiente.
+            { id: 5, phone: '3021234567', status: 'pendiente' },
+            { id: 6, phone: '3021234567', status: 'enviando' },
+            { id: 7, phone: '3021234567', status: 'error' },
+        ];
+
+        const result = filterHistoryRecipients(recipients);
+
+        expect(result).toHaveLength(3);
+        expect(result.map((item) => item.status).sort()).toEqual([
+            'enviado',
+            'error',
+            'leido',
+        ]);
+
+        expect(filterHistoryRecipients(recipients, 'pendiente')).toHaveLength(0);
+        expect(filterHistoryRecipients(recipients, 'enviando')).toHaveLength(0);
+        expect(filterHistoryRecipients(recipients, 'error')).toHaveLength(1);
+        expect(filterHistoryRecipients(recipients, 'enviado')).toHaveLength(1);
+        expect(filterHistoryRecipients(recipients, 'leido')).toHaveLength(1);
+    });
+});
+
 describe('resumen del historial de WhatsApp', () => {
     it('incluye los mensajes leídos en el total enviado sin alterar los demás indicadores', () => {
         const recipients = [
