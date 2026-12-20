@@ -744,13 +744,14 @@ export function nombreSugerido(chips, fecha = new Date(), extension = 'xlsx', ba
 export const descargarExcel = (spec) => descargarArchivo(spec, 'excel');
 export const descargarPdf = (spec) => descargarArchivo(spec, 'pdf');
 
-export async function descargarArchivo(spec, formato) {
+// `parte` (Excel only, outside the spec): which file of a list split by the cap; without it the body is the usual one.
+export async function descargarArchivo(spec, formato, parte = null) {
     const f = FORMATOS[formato];
     let res;
     try {
         res = await apiFetch(`/reportes/${encodeURIComponent(spec.fuente)}/${f.ruta}`, {
             method: 'POST',
-            body: JSON.stringify({ spec }),
+            body: JSON.stringify(parte ? { spec, parte } : { spec }),
             headers: { Accept: `${f.mime}, application/json` },
         });
     } catch {

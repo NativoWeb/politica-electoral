@@ -1,0 +1,45 @@
+{
+  "_nota": "Contrato del Excel por partes (docs/reportes.md, «Excel por partes»). Datos INVENTADOS. Lista de 79.781 personas con tope 50.000. El nombre real del archivo lleva la fecha del día.",
+  "peticion": {
+    "url": "POST /reportes/personas/excel",
+    "cuerpo": { "spec": { "v": 1, "fuente": "personas", "filtros": {}, "columnas": ["nombre"], "orden": { "campo": "nombre", "dir": "asc" }, "busqueda": "" }, "parte": 2 }
+  },
+  "respuesta_parte_1": {
+    "status": 200,
+    "cabeceras": {
+      "Content-Disposition": "attachment; filename=\"Reporte_Personas_2026-12-20_parte_1_de_2.xlsx\"",
+      "X-Reporte-Filas": "50000",
+      "X-Reporte-Total": "79781",
+      "X-Reporte-Recortado": "1",
+      "X-Reporte-Parte": "1",
+      "X-Reporte-Partes": "2"
+    },
+    "aviso_en_el_excel": "Tu lista tiene 79.781 personas. Este archivo trae las primeras 50.000 (parte 1 de 2). Descarga también la parte 2 para tener el resto."
+  },
+  "respuesta_parte_2": {
+    "status": 200,
+    "cabeceras": {
+      "Content-Disposition": "attachment; filename=\"Reporte_Personas_2026-12-20_parte_2_de_2.xlsx\"",
+      "X-Reporte-Filas": "29781",
+      "X-Reporte-Total": "79781",
+      "X-Reporte-Recortado": "1",
+      "X-Reporte-Parte": "2",
+      "X-Reporte-Partes": "2"
+    },
+    "aviso_en_el_excel": "Tu lista tiene 79.781 personas. Este archivo trae las filas 50.001 a 79.781 (parte 2 de 2)."
+  },
+  "lista_que_cabe": {
+    "status": 200,
+    "cabeceras": { "X-Reporte-Filas": "1646", "X-Reporte-Total": "1646", "X-Reporte-Recortado": "0", "X-Reporte-Parte": "1", "X-Reporte-Partes": "1" },
+    "aviso_en_el_excel": null
+  },
+  "parte_inexistente": {
+    "status": 422,
+    "cuerpo": { "success": false, "message": "Esa parte no existe: la lista tiene 2 partes.", "errors": { "parte": ["Parte fuera de la lista."] } },
+    "nota": "También para parte 0, negativa, decimal, texto, true o lista. No gasta cupo ni audita."
+  },
+  "sin_cupo": {
+    "status": 429,
+    "cuerpo": { "success": false, "motivo": "seguidas", "message": "Pediste varias descargas seguidas. Espera un minuto y vuelve a intentarlo." }
+  }
+}

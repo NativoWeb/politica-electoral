@@ -273,11 +273,12 @@ class OrganizacionesFuente implements Fuente
             ])->all();
     }
 
-    public function filas(ReportSpec $spec, User $user, int $limite): iterable
+    public function filas(ReportSpec $spec, User $user, int $limite, int $desde = 0): iterable
     {
         $query = $this->filasQuery($spec);
-        for ($offset = 0; $offset < $limite; $offset += self::BLOQUE) {
-            $bloque = (clone $query)->offset($offset)->limit(min(self::BLOQUE, $limite - $offset))->get();
+        $hasta = $desde + $limite;
+        for ($offset = $desde; $offset < $hasta; $offset += self::BLOQUE) {
+            $bloque = (clone $query)->offset($offset)->limit(min(self::BLOQUE, $hasta - $offset))->get();
             foreach ($bloque as $row) {
                 yield $this->celdas($row, $spec->columnas);
             }

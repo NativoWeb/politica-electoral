@@ -72,27 +72,39 @@ class ReportesController extends Controller
         $user = $request->user();
         [$f, $spec] = $this->reportes->preparar($fuente, $request->input('spec'), $user, true);
 
-        return $this->guard->descargar($request, "EXPORT reportes.{$fuente}.excel", function () use ($f, $spec, $user) {
-            $total = $f->contar($spec, $user);
-            $tope = ReporteService::topes()['excel'];
-            $filas = min($total, $tope);
-            $recortado = $total > $tope;
+        // A part of the list (docs/reportes.md): checked before the quota, so a part that does not exist spends nothing.
+        $tope = ReporteService::topes()['excel'];
+        $parte = 1;
+        $totalPrevio = null;
+        if ($request->input('parte') !== null) {
+            $totalPrevio = $f->contar($spec, $user);
+            $partes = self::totalPartes($totalPrevio, $tope);
+            $parte = self::parteValida($request->input('parte'));
+            if ($parte === null || $parte > $partes) {
+                throw ReporteException::invalido('Esa parte no existe: la lista tiene '.$partes.($partes === 1 ? ' parte.' : ' partes.'),
+                    ['parte' => ['Parte fuera de la lista.']]);
+            }
+        }
+
+        return $this->guard->descargar($request, "EXPORT reportes.{$fuente}.excel", function () use ($f, $spec, $user, $tope, $parte, $totalPrevio) {
+            $total = $totalPrevio ?? $f->contar($spec, $user);
+            $totalPartes = self::totalPartes($total, $tope);
+            $recortado = $totalPartes > 1;
+            $desde = ($parte - 1) * $tope;
+            $filas = max(0, min($tope, $total - $desde));
             $partes = $f->describir($spec, $user);
             $ahora = CarbonImmutable::now('America/Bogota');
             $catalogo = $f->columnas($user);
             $unidad = $f->unidad($spec->filtros);
 
-            $nombre = self::nombreArchivo($f->etiqueta(), self::sinBusqueda($partes), $ahora);
+            $nombre = self::nombreArchivo($f->etiqueta(), self::sinBusqueda($partes), $ahora, 'xlsx', $recortado ? [$parte, $totalPartes] : null);
             $encabezado = [
                 self::titulo($f->etiqueta(), $partes),
                 'Filtros: '.($partes ? implode(' · ', $partes) : 'ninguno ('.$unidad['todos'].')'),
                 'Generado por '.$user->name.' el '.$ahora->format('d/m/Y').' a las '.$ahora->format('H:i').' (hora de Bogotá)',
                 ...self::atribuciones($f, $spec, $user),
             ];
-            $aviso = $recortado
-                ? 'Tu lista tiene '.self::numero($total).' '.$unidad['plural'].'. Este archivo trae '.self::primeras($unidad).' '.self::numero($tope)
-                    .'. Para tener el resto, divide la lista por municipio.'
-                : null;
+            $aviso = $recortado ? self::avisoParte($unidad, $total, $desde, $filas, $parte, $totalPartes) : null;
 
             return [
                 'metadata' => [
@@ -103,12 +115,14 @@ class ReportesController extends Controller
                     'filas' => $filas,
                     'total' => $total,
                     'recortado' => $recortado,
+                    'parte' => $parte,
+                    'partes' => $totalPartes,
                     'con_datos_personales' => $this->reportes->conDatosPersonales($f, $spec, $user),
                 ],
-                'generar' => function () use ($f, $spec, $user, $filas, $nombre, $encabezado, $aviso, $catalogo, $total, $recortado) {
-                    $rows = (function () use ($f, $spec, $user, $filas) {
+                'generar' => function () use ($f, $spec, $user, $filas, $desde, $nombre, $encabezado, $aviso, $catalogo, $total, $recortado, $parte, $totalPartes) {
+                    $rows = (function () use ($f, $spec, $user, $filas, $desde) {
                         set_time_limit(300);
-                        yield from $f->filas($spec, $user, $filas);
+                        yield from $f->filas($spec, $user, $filas, $desde);
                     })();
 
                     return StreamedXlsx::download($rows, $spec->columnas, 'Reporte', $nombre,
@@ -116,10 +130,44 @@ class ReportesController extends Controller
                             'X-Reporte-Filas' => (string) $filas,
                             'X-Reporte-Total' => (string) $total,
                             'X-Reporte-Recortado' => $recortado ? '1' : '0',
+                            'X-Reporte-Parte' => (string) $parte,
+                            'X-Reporte-Partes' => (string) $totalPartes,
                         ], self::anchos($spec->columnas, $catalogo), null);
                 },
             ];
         });
+    }
+
+    // How many files the list takes at $tope rows each (1 for an empty or short list).
+    private static function totalPartes(int $total, int $tope): int
+    {
+        return max(1, (int) ceil($total / max(1, $tope)));
+    }
+
+    // The part asked: an integer or a string of digits, 1 or more. null = not valid (0, -1, 1.5, "abc", true, []).
+    private static function parteValida(mixed $valor): ?int
+    {
+        if (is_string($valor) && ctype_digit($valor) && strlen($valor) <= 9) {
+            $valor = (int) $valor;
+        }
+
+        return is_int($valor) && $valor >= 1 ? $valor : null;
+    }
+
+    // The red line over the Excel of a list cut in parts.
+    private static function avisoParte(array $unidad, int $total, int $desde, int $filas, int $parte, int $partes): string
+    {
+        $inicio = 'Tu lista tiene '.self::numero($total).' '.$unidad['plural'].'. Este archivo trae ';
+        $de = ' (parte '.$parte.' de '.$partes.')';
+        if ($parte === 1) {
+            $resto = $partes === 2 ? 'la parte 2' : 'las partes 2 a '.$partes;
+
+            return $inicio.self::primeras($unidad).' '.self::numero($filas).$de.'. Descarga también '.$resto.' para tener el resto.';
+        }
+        $primera = $desde + 1;
+        $ultima = $desde + $filas;
+
+        return $inicio.($primera === $ultima ? 'la fila '.self::numero($primera) : 'las filas '.self::numero($primera).' a '.self::numero($ultima)).$de.'.';
     }
 
     // Up to PDF_MAX_COLUMNAS columns in the order chosen (a wider table does not fit a landscape page); the rest are
@@ -262,12 +310,14 @@ class ReportesController extends Controller
     }
 
     // "Reporte_Gran_elector_Bucaramanga_2026-11-20.xlsx": ASCII, no more than three filters.
-    public static function nombreArchivo(string $fuente, array $partes, CarbonImmutable $fecha, string $extension = 'xlsx'): string
+    // $parte [n, total] adds "_parte_2_de_3" (a list cut in parts).
+    public static function nombreArchivo(string $fuente, array $partes, CarbonImmutable $fecha, string $extension = 'xlsx', ?array $parte = null): string
     {
         $base = $partes ? implode(' ', array_slice($partes, 0, 3)) : $fuente;
         $slug = trim(preg_replace('/[^A-Za-z0-9]+/', '_', Str::ascii($base)), '_');
+        $sufijo = $parte ? '_'.trim(preg_replace('/[^A-Za-z0-9]+/', '_', Str::ascii("parte {$parte[0]} de {$parte[1]}")), '_') : '';
 
-        return 'Reporte_'.(mb_substr($slug, 0, 80) ?: 'Personas').'_'.$fecha->format('Y-m-d').'.'.$extension;
+        return 'Reporte_'.(mb_substr($slug, 0, 80) ?: 'Personas').'_'.$fecha->format('Y-m-d').$sufijo.'.'.$extension;
     }
 
     // The heading of the Excel and the cover of the PDF: "Reporte de personas — Gran elector · Bucaramanga".

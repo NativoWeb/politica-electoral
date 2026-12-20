@@ -385,6 +385,52 @@ class ReportesPostgresTest extends TestCase
         $this->assertSame(1646, $log->metadata['total']);
     }
 
+    // Parts of the Excel on the real database: 2.500 people that all tie on the name (the order key), cut in parts of 1.000.
+    public function test_the_parts_of_a_big_excel_are_the_list_with_nothing_repeated_or_missing(): void
+    {
+        $now = now()->toDateTimeString();
+        foreach (array_chunk(range(1, 2500), 500) as $chunk) {
+            DB::table('lideres')->insert(array_map(fn ($i) => [
+                'id' => (string) Str::uuid(), 'campaign_id' => $this->grupo, 'geographic_unit_id' => $this->giron,
+                'nombre' => 'Empate Sintético', 'cedula' => sprintf('9%07d', $i), 'municipio' => 'Girón Reportes', 'tipo' => 'votante',
+                'is_active' => true, 'created_at' => $now, 'updated_at' => $now,
+            ], $chunk));
+        }
+        DB::table('ajustes')->insert(['clave' => 'reportes.excel_max_filas', 'valor' => json_encode(1000), 'tipo' => 'int', 'created_at' => $now, 'updated_at' => $now]);
+        Ajuste::olvidar();
+        $spec = $this->spec([], ['nombre', 'cedula']);
+
+        $union = [];
+        foreach ([1 => 1000, 2 => 1000, 3 => 500] as $parte => $filas) {
+            $response = $this->actingAs($this->admin)->postJson('/reportes/personas/excel', ['spec' => $spec, 'parte' => $parte])->assertOk()
+                ->assertHeader('X-Reporte-Parte', (string) $parte)->assertHeader('X-Reporte-Partes', '3')
+                ->assertHeader('X-Reporte-Filas', (string) $filas)->assertHeader('X-Reporte-Total', '2500');
+            $path = tempnam(sys_get_temp_dir(), 'rep').'.xlsx';
+            file_put_contents($path, $response->streamedContent());
+            $reader = new Reader;
+            $reader->open($path);
+            foreach ($reader->getSheetIterator() as $sheet) {
+                $rows = [];
+                foreach ($sheet->getRowIterator() as $row) {
+                    $rows[] = $row->toArray();
+                }
+                break;
+            }
+            $reader->close();
+            @unlink($path);
+            $datos = array_column(array_slice($rows, 5), 1);
+            $this->assertCount($filas, $datos);
+            $union = [...$union, ...$datos];
+        }
+
+        $this->assertCount(2500, array_unique($union));
+        $this->assertSame(
+            DB::table('lideres')->where('campaign_id', $this->grupo)->orderBy('nombre')->orderBy('id')->pluck('cedula')->all(),
+            $union,
+            'the parts follow the list order (name, then id)'
+        );
+    }
+
     public function test_a_searched_cedula_reaches_the_audit_log_as_its_last_four_digits(): void
     {
         $this->ficha('Buscada', ['cedula' => '1098765432']);

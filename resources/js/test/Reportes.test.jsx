@@ -305,17 +305,17 @@ describe('BotonDescarga', () => {
         await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('No tienes permiso para descargar estos datos.'));
     });
 
-    it('above the cap asks first; Volver downloads nothing', () => {
+    it('above the cap asks first; Volver downloads nothing; each part is its own button', () => {
         render(<BotonDescarga spec={spec} total={62300} tope={50000} chips={chips} />);
         fireEvent.click(screen.getByRole('button', { name: /Descargar Excel/ }));
         const dialogo = screen.getByRole('dialog');
-        expect(dialogo).toHaveTextContent('Tu lista tiene 62.300 personas. El Excel trae las primeras 50.000. Para tener el resto, divide la lista por municipio.');
+        expect(dialogo).toHaveTextContent('Tu lista tiene 62.300 personas. El Excel admite hasta 50.000 por archivo, así que se descarga en 2 partes.');
         fireEvent.click(within(dialogo).getByRole('button', { name: 'Volver' }));
         expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
         expect(globalThis.fetch).not.toHaveBeenCalled();
 
         fireEvent.click(screen.getByRole('button', { name: /Descargar Excel/ }));
-        fireEvent.click(screen.getByRole('button', { name: 'Descargar las primeras 50.000' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Descargar parte 1 de 2 · filas 1 a 50.000' }));
         expect(globalThis.fetch).toHaveBeenCalledTimes(1);
     });
 
@@ -405,7 +405,7 @@ describe('BotonDescarga', () => {
         fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Descargar Excel' }));
         const dialogos = screen.getAllByRole('dialog');
         expect(dialogos).toHaveLength(1);
-        expect(dialogos[0]).toHaveTextContent('El Excel trae las primeras 50.000.');
+        expect(dialogos[0]).toHaveTextContent('se descarga en 2 partes');
         expect(globalThis.fetch).not.toHaveBeenCalled();
     });
 

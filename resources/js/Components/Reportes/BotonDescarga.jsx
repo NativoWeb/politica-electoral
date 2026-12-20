@@ -19,6 +19,8 @@ export default function BotonDescarga({ spec, total, tope, topePdf = 0, columnas
     const enCurso = useRef(false);
     const [estado, setEstado] = useState({ fase: 'listo', formato: null, mensaje: '' });
     const [preguntar, setPreguntar] = useState(null);
+    // Parts of a list above the cap: which are done, which is being prepared, and the last failure (kept in the dialog).
+    const [partes, setPartes] = useState({ hechas: [], enCurso: null, error: '', aviso: '' });
 
     async function descargar(formato) {
         if (enCurso.current) return;
@@ -37,9 +39,33 @@ export default function BotonDescarga({ spec, total, tope, topePdf = 0, columnas
         }
     }
 
+    const nPartes = tope && total > tope ? Math.ceil(total / tope) : 1;
+    const rango = (n) => `filas ${numero((n - 1) * tope + 1)} a ${numero(Math.min(n * tope, total))}`;
+
+    async function descargarParte(n) {
+        if (enCurso.current) return;
+        enCurso.current = true;
+        setPartes(p => ({ ...p, enCurso: n, error: '', aviso: '' }));
+        try {
+            const { blob, disposition } = await descargarArchivo(spec, 'excel', n);
+            const nombre = nombreArchivo(disposition, nombreSugerido(chips, new Date(), 'xlsx', base));
+            guardarBlob(blob, nombre);
+            setPartes(p => {
+                const hechas = p.hechas.includes(n) ? p.hechas : [...p.hechas, n];
+                const completo = hechas.length >= nPartes;
+                return { ...p, hechas, enCurso: null, aviso: completo ? `Listo. Descargaste las ${nPartes} partes` : `Parte ${n} de ${nPartes} descargada` };
+            });
+        } catch (e) {
+            const msg = e?.status === 422 && e?.data?.message ? e.data.message : mensajeError(e, 'descarga', 'excel');
+            setPartes(p => ({ ...p, enCurso: null, error: msg }));
+        } finally {
+            enCurso.current = false;
+        }
+    }
+
     function alTocar(formato) {
         if (enCurso.current) return;
-        if (formato === 'excel' && tope && total > tope) setPreguntar('excel');
+        if (formato === 'excel' && tope && total > tope) { setPartes({ hechas: [], enCurso: null, error: '', aviso: '' }); setPreguntar('excel'); }
         else if (formato === 'pdf' && avisosPdf(total, topePdf, columnas).alguno) setPreguntar('pdf');
         else descargar(formato);
     }
@@ -91,12 +117,36 @@ export default function BotonDescarga({ spec, total, tope, topePdf = 0, columnas
                 <Dialogo
                     titulo="Tu lista es muy grande"
                     onVolver={volver}
-                    acciones={<>
-                        <Boton onClick={() => descargar('excel')}>Descargar {primeras} {numero(tope)}</Boton>
-                        <Boton variante="secundario" onClick={volver}>Volver</Boton>
-                    </>}
+                    acciones={<Boton variante="secundario" onClick={volver}>{partes.hechas.length >= nPartes ? 'Cerrar' : 'Volver'}</Boton>}
                 >
-                    <p>Tu lista tiene {cantidad(total, unidad)}. El Excel trae {primeras} {numero(tope)}. Para tener el resto, divide la lista por municipio.</p>
+                    <p>Tu lista tiene {cantidad(total, unidad)}. El Excel admite hasta {numero(tope)} por archivo, así que se descarga en {nPartes} partes.</p>
+                    <ul className={`space-y-2 ${nPartes > 10 ? 'max-h-64 overflow-y-auto' : ''}`}>
+                        {Array.from({ length: nPartes }, (_, i) => i + 1).map(n => {
+                            const hecha = partes.hechas.includes(n);
+                            const este = partes.enCurso === n;
+                            const primeraPendiente = n === Array.from({ length: nPartes }, (_, i) => i + 1).find(k => !partes.hechas.includes(k));
+                            return (
+                                <li key={n}>
+                                    <Boton
+                                        variante={hecha ? 'secundario' : 'primario'}
+                                        className="w-full min-h-12 !justify-start text-left"
+                                        disabled={partes.enCurso !== null}
+                                        aria-busy={este}
+                                        autoFocus={primeraPendiente}
+                                        onClick={() => descargarParte(n)}
+                                    >
+                                        {este ? <Girando /> : hecha ? <IconoCheck className="w-5 h-5" /> : <IconoDescarga />}
+                                        <span>
+                                            {este ? `Preparando parte ${n} de ${nPartes}…` : `${hecha ? '✓ Descargada · ' : ''}Descargar parte ${n} de ${nPartes} · ${rango(n)}`}
+                                        </span>
+                                    </Boton>
+                                </li>
+                            );
+                        })}
+                    </ul>
+                    <div aria-live="polite" className="text-sm font-semibold">{partes.aviso}</div>
+                    {partes.error && <p role="alert" className="flex items-start gap-2 text-sm font-semibold"><IconoAlerta className="w-5 h-5 text-danger flex-shrink-0" />{partes.error}</p>}
+                    <p className="text-xs text-ink/70">Descarga las partes seguidas: si alguien edita datos entre una y otra, pueden desfasarse.</p>
                 </Dialogo>
             )}
 

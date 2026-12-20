@@ -56,8 +56,9 @@ interface Fuente
     // [{id, editable, accion, celdas}] of one page, in the spec's order. accion: what tapping the row opens, or null.
     public function pagina(ReportSpec $spec, User $user, int $pagina, int $porPagina): array;
 
-    // Rows to download (celdas only), read in blocks; at most $limite.
-    public function filas(ReportSpec $spec, User $user, int $limite): iterable;
+    // Rows to download (celdas only), read in blocks: at most $limite of them, starting after the first $desde of the list
+    // (a part of a big Excel). The order always ends in the row's id, so the parts never overlap nor skip a row.
+    public function filas(ReportSpec $spec, User $user, int $limite, int $desde = 0): iterable;
 
     // The filters in words, for the file's heading and its name: ["Gran elector", "Bucaramanga"].
     public function describir(ReportSpec $spec, User $user): array;
