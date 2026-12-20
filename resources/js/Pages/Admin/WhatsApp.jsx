@@ -77,58 +77,43 @@ export const getFilteredSummary = (recipients) => ({
     error: recipients.filter((item) => normalizeStatus(item.status) === 'error').length,
 });
 
+// Only real duplicates are removed: rows of the same person in the same send (a retry). The key is send_id + person_source +
+// person_id; a row missing any of them is never grouped. The phone is never a key (relatives share a number) and a row of
+// another send or person never hides, nor is hidden by, an error.
+const historyStatusPriority = { leido: 5, enviado: 4, enviando: 3, pendiente: 2, error: 1 };
+
 export const filterHistoryRecipients = (
     recipients,
     statusFilter = 'todos'
 ) => {
-    const latestByPhone = new Map();
-
-    const statusPriority = {
-        leido: 5,
-        enviado: 4,
-        error: 3,
-        enviando: 2,
-        pendiente: 1,
-    };
+    const groups = new Map();
 
     (recipients ?? []).forEach((recipient, index) => {
-        const phoneKey = historyPhoneKey(recipient.phone);
-        const key = phoneKey
-            ? `phone:${phoneKey}`
-            : `empty:${recipient.id ?? index}`;
-
-        const current = latestByPhone.get(key);
-
-        const recipientPriority =
-            statusPriority[normalizeStatus(recipient.status)] ?? 0;
-        const currentPriority = current
-            ? statusPriority[normalizeStatus(current.status)] ?? 0
-            : -1;
-
-        const recipientDate =
-            Date.parse(recipient.updated_at || recipient.created_at || '') || 0;
-        const currentDate = current
-            ? Date.parse(current.updated_at || current.created_at || '') || 0
-            : -1;
-
-        const recipientId = Number(recipient.id) || 0;
-        const currentId = Number(current?.id) || 0;
-
-        if (
-            !current ||
-            recipientPriority > currentPriority ||
-            (recipientPriority === currentPriority &&
-                (recipientDate > currentDate ||
-                    (recipientDate === currentDate && recipientId > currentId)))
-        ) {
-            latestByPhone.set(key, recipient);
+        const hasKey = recipient.send_id != null && recipient.person_id != null && recipient.person_source;
+        const key = hasKey
+            ? `${recipient.send_id}|${recipient.person_source}|${recipient.person_id}`
+            : `row:${recipient.id ?? `i${index}`}:${index}`;
+        const current = groups.get(key);
+        if (!current) {
+            groups.set(key, recipient);
+            return;
         }
+
+        const priority = (item) => historyStatusPriority[normalizeStatus(item.status)] ?? 0;
+        const time = (item) => Date.parse(item.updated_at || item.created_at || '') || 0;
+        const wins = priority(recipient) !== priority(current)
+            ? priority(recipient) > priority(current)
+            : time(recipient) !== time(current)
+                ? time(recipient) > time(current)
+                : (Number(recipient.id) || 0) > (Number(current.id) || 0);
+
+        // The winner takes the place of the group, so an edited row does not jump around.
+        if (wins) groups.set(key, recipient);
     });
 
-    return [...latestByPhone.values()].filter((recipient) => {
-        return statusFilter === 'todos' ||
-            normalizeStatus(recipient.status) === statusFilter;
-    });
+    return [...groups.values()].filter((recipient) => (
+        statusFilter === 'todos' || normalizeStatus(recipient.status) === statusFilter
+    ));
 };
 
 const getISOWeekInfo = (date = new Date()) => {

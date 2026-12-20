@@ -101,36 +101,68 @@ afterEach(() => {
 });
 
 describe('destinatarios duplicados en el historial', () => {
-    it('conserva una sola fila por teléfono y prioriza el estado correcto', () => {
-        const recipients = [
-            // Leído debe prevalecer sobre enviado.
-            { id: 1, phone: '3001234567', status: 'enviado' },
-            { id: 2, phone: '+57 300 123 4567', status: 'leido' },
+    const r = (id, status, extra = {}) => ({ id, send_id: 1, person_id: 10, person_source: 'lider', phone: '3001234567', status, ...extra });
+    const ids = (list) => list.map((x) => x.id);
 
-            // Enviado debe prevalecer sobre error.
-            { id: 3, phone: '3011234567', status: 'error' },
-            { id: 4, phone: '3011234567', status: 'enviado' },
+    it('dos personas con el mismo celular en el mismo envío siguen visibles y contadas', () => {
+        const list = [r(1, 'enviado'), r(2, 'enviado', { person_id: 11 })];
+        const out = filterHistoryRecipients(list);
+        expect(ids(out)).toEqual([1, 2]);
+        expect(getFilteredSummary(out).enviado).toBe(2);
+    });
 
-            // Error debe prevalecer sobre enviando y pendiente.
-            { id: 5, phone: '3021234567', status: 'pendiente' },
-            { id: 6, phone: '3021234567', status: 'enviando' },
-            { id: 7, phone: '3021234567', status: 'error' },
+    it('mismo envío y persona con filas repetidas (reintento): una sola, y enviado gana al error viejo', () => {
+        const out = filterHistoryRecipients([r(1, 'error'), r(2, 'enviado'), r(3, 'error')]);
+        expect(ids(out)).toEqual([2]);
+        expect(filterHistoryRecipients([r(1, 'pendiente'), r(2, 'leido'), r(3, 'enviado')]).map((x) => x.status)).toEqual(['leido']);
+    });
+
+    it('un error en un envío y un enviado en OTRO envío al mismo número se ven los dos y el error cuenta', () => {
+        const list = [r(1, 'error'), r(2, 'enviado', { send_id: 2 })];
+        const out = filterHistoryRecipients(list);
+        expect(ids(out)).toEqual([1, 2]);
+        expect(getFilteredSummary(out).error).toBe(1);
+        expect(ids(filterHistoryRecipients(list, 'error'))).toEqual([1]);
+    });
+
+    it('enviando o pendiente gana a un error viejo del mismo envío y persona', () => {
+        expect(filterHistoryRecipients([r(1, 'error'), r(2, 'enviando')]).map((x) => x.status)).toEqual(['enviando']);
+        expect(filterHistoryRecipients([r(1, 'error'), r(2, 'pendiente')]).map((x) => x.status)).toEqual(['pendiente']);
+    });
+
+    it('filas sin teléfono, sin send_id, sin person_id o sin person_source no se agrupan', () => {
+        const list = [
+            r(1, 'enviado', { phone: null, person_id: 20 }), r(2, 'error', { phone: null, person_id: 21 }),
+            r(3, 'enviado', { send_id: undefined }), r(4, 'error', { send_id: undefined }),
+            r(5, 'enviado', { person_id: null }), r(6, 'error', { person_id: null }),
+            r(7, 'enviado', { person_source: null }), r(8, 'error', { person_source: null }),
         ];
+        expect(ids(filterHistoryRecipients(list))).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    });
 
-        const result = filterHistoryRecipients(recipients);
+    it('desempata por fecha y luego por id mayor', () => {
+        const porFecha = [r(1, 'enviado', { updated_at: '2026-01-02T00:00:00Z' }), r(2, 'enviado', { updated_at: '2026-01-01T00:00:00Z' })];
+        expect(ids(filterHistoryRecipients(porFecha))).toEqual([1]);
+        expect(ids(filterHistoryRecipients([r(1, 'enviado'), r(9, 'enviado'), r(5, 'enviado')]))).toEqual([9]);
+    });
 
-        expect(result).toHaveLength(3);
-        expect(result.map((item) => item.status).sort()).toEqual([
-            'enviado',
-            'error',
-            'leido',
-        ]);
+    it('filtra por estado sobre la lista y los contadores coinciden con ella', () => {
+        const list = [r(1, 'error'), r(2, 'enviado'), r(3, 'leido', { person_id: 11 }), r(4, 'error', { person_id: 12 })];
+        expect(ids(filterHistoryRecipients(list, 'error'))).toEqual([4]);
+        expect(ids(filterHistoryRecipients(list, 'leido'))).toEqual([3]);
+        const out = filterHistoryRecipients(list);
+        expect(out).toHaveLength(3);
+        expect(getFilteredSummary(out)).toMatchObject({ error: 1, leido: 1, enviado: 2 });
+        const rows = createHistoryReportRows({ history: { date: '2026-01-01' }, recipients: out, type: 'birthday' });
+        expect(rows).toHaveLength(out.length);
+    });
 
-        expect(filterHistoryRecipients(recipients, 'pendiente')).toHaveLength(0);
-        expect(filterHistoryRecipients(recipients, 'enviando')).toHaveLength(0);
-        expect(filterHistoryRecipients(recipients, 'error')).toHaveLength(1);
-        expect(filterHistoryRecipients(recipients, 'enviado')).toHaveLength(1);
-        expect(filterHistoryRecipients(recipients, 'leido')).toHaveLength(1);
+    it('cambiar el teléfono de una fila no la hace desaparecer ni la une con otra', () => {
+        const antes = [r(1, 'enviado'), r(2, 'enviado', { person_id: 11 })];
+        const despues = antes.map((x) => (x.id === 1 ? { ...x, phone: '3012223344' } : x));
+        expect(ids(filterHistoryRecipients(despues))).toEqual([1, 2]);
+        const mismo = antes.map((x) => ({ ...x, phone: '3012223344' }));
+        expect(ids(filterHistoryRecipients(mismo))).toEqual([1, 2]);
     });
 });
 
