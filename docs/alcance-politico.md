@@ -367,30 +367,40 @@ los que cargó. Lo demás se conserva y se cuenta (`tocadas_despues_conservadas`
 
 ## Cupos 2027: cómo reemplazar la fuente
 
-La tarjeta «cupos 2027» del Mapa Político (prop `resumen2027`, vista con filtro `cargo` solo de cargos «Candidato … 2027») compara cupos contra fichas activas del grupo. Los cupos son **PROVISIONALES**: salen de `contests.seats` del evento territorial más reciente que tenga contests de Alcaldía, Concejo o Asamblea (hoy «Elecciones territoriales 2023»). La prop `fuente` dice «Cupos provisionales según <evento>».
+La tarjeta «cupos 2027» del Mapa Político (prop `resumen2027`, vista con filtro `cargo` solo de cargos «Candidato … 2027») compara cupos contra fichas activas del grupo. De dónde salen los cupos:
+
+- **Concejo: OFICIALES** cuando la tabla `cupos_oficiales` tiene filas de `corporacion = 'concejo'`: se usa el periodo más reciente (`max(periodo)`), por municipio. Mientras la tabla tenga datos de concejo, el concejo sale **solo de ella**: un municipio sin fila no tiene dato (no se mezcla con `contests`).
+- **Concejo PROVISIONAL** (la tabla no existe o no tiene filas de concejo): `contests.seats` del evento territorial más reciente con contests de Alcaldía, Concejo o Asamblea (hoy «Elecciones territoriales 2023»). Es el comportamiento anterior, intacto.
+- **Alcaldía y Asamblea**: siempre de `contests` del evento 2023 (no hay documento nuevo). Decisión: **no cuentan como provisionales** (la alcaldía es 1 por municipio y la Asamblea 16 por mandato constitucional); por eso `provisional` depende solo del concejo. La nota de la tarjeta dice de dónde salen.
+
+Contrato de `CuposElectorales::cupos()`: `['fuente' => texto sin punto final (la tarjeta lo agrega), 'provisional' => bool, 'periodo' => '2024-2027'|null, 'concejo' => [municipio_id => cupos], 'alcaldia' => [...], 'asamblea' => cupos|null]`. `resumen2027` expone `fuente` y `provisional`: la tarjeta (`resources/js/Components/Cupos2027.jsx`) muestra «Provisional» solo si `provisional` es `true` y «Oficial» si es `false` (sin la bandera, por compatibilidad, lee la palabra «provisional» de `fuente`). Con concejo oficial `fuente` = «Cupos de concejo: oficiales (periodo 2024-2027). Alcaldías y Asamblea: según Elecciones territoriales 2023». La nota «N municipios sin dato de cupos» solo sale si `incompletos > 0` (con los 87 municipios cargados no sale). No hay caché de cupos (ni Redis ni `CachedQueries`): un cambio en la tabla se ve en la lectura siguiente, no hay nada que invalidar.
 
 Piezas:
 - `app/Support/Cargos2027.php`: los 5 cargos (un test lo compara con `CargoCategorySeeder` y con `resources/js/lib/vista2027.js`).
-- `app/Services/Cupos/CuposElectorales.php`: **la única clase que conoce la fuente**. `cupos()` devuelve `['fuente' => texto, 'concejo' => [municipio_id => cupos], 'alcaldia' => [municipio_id => cupos], 'asamblea' => cupos|null]`.
+- `app/Services/Cupos/CuposElectorales.php`: **la única clase que conoce la fuente**.
 - `app/Services/Cupos/Resumen2027.php`: aritmética pura (tenemos, faltan, excedido); no sabe de dónde vienen los cupos.
+- `app/Services/Cupos/ImportadorCuposOficiales.php` + `php artisan cupos:importar-excel`: carga el documento oficial.
 - `MapaPoliticoController::resumen2027()`: cuenta fichas activas del grupo en el territorio visible (no depende de search, partido ni estado).
 
-Para usar el documento oficial basta cambiar `CuposElectorales::cupos()` (mismo formato de salida). Esquema propuesto:
+### Cupos oficiales: la tabla y el comando
+
+Tabla `cupos_oficiales` (migración `2026_12_21_000001_create_cupos_oficiales_table`, idempotente con `Schema::hasTable`): `id` uuid, `corporacion` (`'concejo'`; abierto a `'asamblea'`/`'alcaldia'`), `geographic_unit_id` (FK a `geographic_units`, `restrict`), `cupos` entero sin signo, `periodo` (`'2024-2027'`), `fuente` (texto), timestamps; único `(corporacion, geographic_unit_id, periodo)`. No toca `contests.seats` ni los datos históricos de 2023 (otras pantallas los usan).
 
 ```
-cupos_electorales
-  id                  uuid pk
-  corporation         varchar(30)   -- 'Concejo' | 'Asamblea' | 'Alcaldía' ...
-  geographic_unit_id  uuid null     -- municipio; null = departamental (Asamblea)
-  anio                smallint      -- 2027
-  cupos               smallint      -- >= 0
-  fuente              varchar(200)  -- p. ej. 'Resolución X de 2026' (se muestra en la tarjeta)
-  unique (corporation, geographic_unit_id, anio)
+php artisan cupos:importar-excel "<ruta>/concejos municipales Santander.xlsx"            # ENSAYO: no escribe nada
+php artisan cupos:importar-excel "<ruta>/concejos municipales Santander.xlsx" --aplicar  # escribe en una transacción
+   [--periodo=2024-2027] [--fuente="texto"] [--hoja="Concejales Santander 2023"]
 ```
 
-`cupos()` leería `WHERE anio = (SELECT max(anio) ...)`, y `fuente` sería el texto de esa tabla. Municipio sin fila = cupo 0 y cuenta en `incompletos`. Edil y Directorio siguen sin cupos hasta que el documento los traiga. No se construyó la carga del documento ni la tabla.
+- Formato esperado: hoja «Concejales Santander 2023»; encabezados `Departamento | Municipio | Curules` (en las primeras 15 filas); una fila por municipio (departamento Santander, curules entero 1–99, aunque venga como texto) y, opcional, una fila `TOTAL DE CURULES` (en la columna Municipio) que debe ser igual a la suma.
+- El ensayo muestra: municipios resueltos, suma, total declarado, y las diferencias contra `contests.seats` (coinciden / difieren / sin dato) y contra `cupos_oficiales` del mismo periodo (nuevas / sin cambio / se actualizarían).
+- **Aborta sin escribir nada** si: la hoja o los encabezados no están; un municipio está vacío, repetido, no existe entre los municipios de Santander (`geographic_units` tipo `municipality`, comparado sin tildes ni mayúsculas) o es ambiguo (dos coincidencias); las curules no son un entero 1–99; el total no cuadra; el periodo no es `AAAA-AAAA`.
+- Idempotente: reaplicar el mismo archivo = 0 cambios y no audita; un archivo con cifras distintas actualiza solo esas filas y las lista. Audita `CUPOS_OFICIALES_IMPORTADOS` (corporación, periodo, nombre base del archivo, conteos; sin rutas ni datos personales). Las filas del periodo que no están en el archivo no se borran.
+- **Cómo deshacer**: `delete from cupos_oficiales where corporacion = 'concejo' and periodo = '2024-2027';` (la tarjeta vuelve a la fuente provisional) o `php artisan migrate:rollback --path=database/migrations/2026_12_21_000001_create_cupos_oficiales_table.php`.
 
-### Cupos 2027: contrato de línea y límites de la fuente provisional
+**Cargar otro periodo** (p. ej. 2028-2031): mismo comando con `--periodo=2028-2031`; la tarjeta usa el periodo más reciente. **Otra corporación** (Asamblea, Alcaldía): la tabla ya la admite, pero hay que (1) generalizar `ImportadorCuposOficiales::CORPORACION` (hoy fija en `concejo`) y (2) leerla en `CuposElectorales::cupos()` para esa corporación; `Edil` y `Directorio` siguen sin cupos hasta que haya documento.
+
+### Cupos 2027: contrato de línea y límites de la fuente provisional (concejo sin `cupos_oficiales`)
 
 Cada línea de `resumen2027.lineas`: `{clave, etiqueta, unidad, cupos:int|null, tenemos:int, faltan:int|null, excedido:int|null, sin_dato:bool, parcial:bool, candidatos?, ambito?}`.
 - `sin_dato:true` (no hay contest del que sacar el cupo): `cupos`, `faltan` y `excedido` son `null`; nunca un 0 que parezca dato. Concejo: ningún municipio del alcance con contest. Alcaldías: ninguno con contest de Alcaldía (cupos = nº de contests de Alcaldía de los municipios del alcance, de `CuposElectorales`). Asamblea: sin contest departamental.

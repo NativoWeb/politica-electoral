@@ -91,13 +91,17 @@ export default function Cupos2027({ resumen, onElegirCargo = null, cargosActivos
     const sinTope = lineas.filter(l => estadoCupos(l).tipo === 'sinTope');
     const conCupos = lineas.filter(l => estadoCupos(l).tipo !== 'sinTope');
     const vacio = lineas.length > 0 && lineas.every(l => !l.tenemos);
+    // The server says it (`provisional`); without the flag (an older payload) it is read from the text of `fuente`.
+    const provisional = resumen.provisional ?? esProvisional(resumen.fuente);
+    const insignia = 'px-2 py-0.5 rounded-full border border-[var(--color-line-strong)] bg-white text-[11px] font-bold uppercase tracking-wide text-[var(--color-ink-soft)]';
 
     return (
         <section aria-label="Cupos 2027" className="bg-[var(--color-bg)] rounded-2xl border border-[var(--color-line)] p-3 md:p-4">
             <header>
                 <div className="flex flex-wrap items-center gap-2">
                     <h2 className="text-[17px] md:text-[18px] font-extrabold text-[var(--color-primary)]" style={{ fontFamily: 'var(--font-heading)' }}>Cupos 2027 · {resumen.alcance?.nombre}</h2>
-                    {esProvisional(resumen.fuente) && <span className="px-2 py-0.5 rounded-full border border-[var(--color-line-strong)] bg-white text-[11px] font-bold uppercase tracking-wide text-[var(--color-ink-soft)]">Provisional</span>}
+                    {provisional && <span className={insignia}>Provisional</span>}
+                    {resumen.provisional === false && <span className={insignia}>Oficial</span>}
                 </div>
                 <p className="hidden sm:block text-[13px] text-[var(--color-ink-soft)]">Cuántos de los cupos tenemos cubiertos con candidatos</p>
             </header>

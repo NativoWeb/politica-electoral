@@ -544,9 +544,10 @@ class MapaPoliticoCuposTest extends TestCase
         $this->assertSame([$this->a => 1, $this->b => 1, $this->c => 1], $cupos['alcaldia']);
         $this->assertSame(16, $cupos['asamblea']);
         $this->assertSame('Cupos provisionales según Zzcu Elecciones territoriales 2023', $cupos['fuente']);
+        $this->assertTrue($cupos['provisional']);
         DB::table('electoral_events')->delete();
         DB::table('contests')->delete();
-        $this->assertSame(['fuente' => 'Cupos provisionales según el último evento electoral territorial con datos', 'concejo' => [], 'alcaldia' => [], 'asamblea' => null], app(CuposElectorales::class)->cupos());
+        $this->assertSame(['fuente' => 'Cupos provisionales según el último evento electoral territorial con datos', 'concejo' => [], 'alcaldia' => [], 'asamblea' => null, 'provisional' => true, 'periodo' => null], app(CuposElectorales::class)->cupos());
     }
 
     public function test_the_five_cargos_are_the_ones_of_the_catalog_and_of_the_frontend(): void

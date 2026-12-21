@@ -61,6 +61,7 @@ class Resumen2027
         return [
             'alcance' => $alcance,
             'fuente' => $cupos['fuente'],
+            'provisional' => $cupos['provisional'],
             'incompletos' => count(array_diff($municipios, array_keys($cupos['concejo']))),
             'lineas' => $lineas,
         ];

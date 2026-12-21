@@ -68,6 +68,25 @@ describe('Cupos 2027', () => {
         expect(screen.queryByText('Provisional')).not.toBeInTheDocument();
     });
 
+    it('`provisional` del servidor manda: true -> «Provisional»; false -> «Oficial» y sin aviso de municipios sin dato', () => {
+        const fuente = 'Cupos de concejo: oficiales (periodo 2024-2027). Alcaldías y Asamblea: según Elecciones territoriales 2023';
+        const { unmount } = render(<Cupos2027 resumen={resumen([linea()], { fuente, provisional: false, incompletos: 0 })} />);
+        expect(screen.getByText('Oficial')).toBeInTheDocument();
+        expect(screen.queryByText('Provisional')).not.toBeInTheDocument();
+        expect(screen.getByText(/Cupos de concejo: oficiales \(periodo 2024-2027\)\. Alcaldías y Asamblea: según Elecciones territoriales 2023\. Se actualiza/)).toBeInTheDocument();
+        expect(screen.queryByText(/sin dato de cupos/)).not.toBeInTheDocument();
+        unmount();
+
+        // The flag wins over the text: a «provisional» word in `fuente` does not matter when the server says it is official.
+        const u = render(<Cupos2027 resumen={resumen([linea()], { provisional: false })} />);
+        expect(screen.queryByText('Provisional')).not.toBeInTheDocument();
+        u.unmount();
+
+        render(<Cupos2027 resumen={resumen([linea()], { fuente: 'Cupos oficiales', provisional: true })} />);
+        expect(screen.getByText('Provisional')).toBeInTheDocument();
+        expect(screen.queryByText('Oficial')).not.toBeInTheDocument();
+    });
+
     it('incompletos: avisa cuántos municipios no tienen dato de cupos', () => {
         render(<Cupos2027 resumen={resumen([linea()], { incompletos: 3 })} />);
         expect(screen.getByText(/3 municipios sin dato de cupos/)).toBeInTheDocument();
