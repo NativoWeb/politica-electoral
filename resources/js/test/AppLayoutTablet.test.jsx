@@ -34,19 +34,19 @@ describe('AppLayout: menú lateral desde 768 px (tablet) y barra inferior solo e
     });
     afterEach(() => { cleanup(); globalThis.fetch = original; conAncho(anchoOriginal); window.localStorage.clear(); });
 
-    it('el menú lateral se muestra desde md (display none por debajo)', () => {
+    it('el menú lateral se muestra desde tablet (600 px) (display none por debajo)', () => {
         render(<AppLayout title="t">x</AppLayout>);
         const cls = aside().className.split(/\s+/);
         expect(cls).toContain('hidden');
-        expect(cls).toContain('md:flex');
+        expect(cls).toContain('tablet:flex');
         expect(cls).not.toContain('lg:flex');
         expect(cls).toContain('sticky');
     });
 
-    it('la barra inferior se oculta desde md con display none (no entra en el Tab) y sigue siendo la del celular', () => {
+    it('la barra inferior se oculta desde tablet (600 px) con display none (no entra en el Tab) y sigue siendo la del celular', () => {
         render(<AppLayout title="t">x</AppLayout>);
         const cls = barra().className.split(/\s+/);
-        expect(cls).toContain('md:hidden');
+        expect(cls).toContain('tablet:hidden');
         expect(cls).not.toContain('lg:hidden');
         expect(cls).toContain('fixed');
         const hrefs = [...barra().querySelectorAll('a')].map(a => a.getAttribute('href'));
@@ -65,21 +65,21 @@ describe('AppLayout: menú lateral desde 768 px (tablet) y barra inferior solo e
         render(<AppLayout title="t">x</AppLayout>);
         const main = document.querySelector('main');
         expect(main.className).toContain('pb-24');
-        expect(main.className).toContain('md:pb-0');
+        expect(main.className).toContain('tablet:pb-0');
         expect(main.className).not.toContain('lg:pb-0');
     });
 
-    it('el encabezado: acciones de escritorio desde md, versión de celular hasta md, migas con el ancho del menú', () => {
+    it('el encabezado: acciones de escritorio desde tablet (600 px), versión de celular hasta tablet, migas con el ancho del menú', () => {
         render(<AppLayout title="t" breadcrumb={[{ label: 'Inicio', href: '/' }, { label: 'Mapa' }]} />);
         const header = document.querySelector('header');
-        expect(header.querySelector('.hidden.md\\:flex')).toBeTruthy();
-        expect(header.querySelector('.md\\:hidden')).toBeTruthy();
+        expect(header.querySelector('.hidden.tablet\\:flex')).toBeTruthy();
+        expect(header.querySelector('.tablet\\:hidden')).toBeTruthy();
         expect(header.querySelector('.lg\\:hidden')).toBeNull();
-        const migas = [...header.querySelectorAll('div')].find(d => d.className.includes('md:pl-[calc(200px+1.5rem)]'));
+        const migas = [...header.querySelectorAll('div')].find(d => d.className.includes('tablet:pl-[calc(200px+1.5rem)]'));
         expect(migas).toBeTruthy();
     });
 
-    it('en tablet (768-1023 px) el menú arranca plegado, con aria-label y title en cada ítem', () => {
+    it('en tablet (600-1023 px) el menú arranca plegado, con aria-label y title en cada ítem', () => {
         conAncho(820);
         render(<AppLayout title="t">x</AppLayout>);
         expect(aside().className).toContain('w-[64px]');
@@ -203,5 +203,14 @@ describe('AppLayout: menú lateral desde 768 px (tablet) y barra inferior solo e
             girar(700);
             expect(aside().className).toContain('w-[200px]');
         });
+    });
+});
+
+describe('umbral de 600 px CSS', () => {
+    it('el breakpoint tablet está definido en 600 px y las reglas de barras fijas arrancan ahí', async () => {
+        const fs = await import('node:fs');
+        const css = fs.readFileSync('resources/css/app.css', 'utf8');
+        expect(css).toMatch(/--breakpoint-tablet:\s*600px/);
+        expect(css).toMatch(/min-width:\s*600px\)\s*and\s*\(max-width:\s*1023\.98px\)/);
     });
 });

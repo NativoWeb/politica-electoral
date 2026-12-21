@@ -360,7 +360,7 @@ const ICONS_EXTRA = {
 const SIDEBAR_KEY = 'sidebar-plegado';
 
 // The desktop side menu folded to its icons, remembered in this browser (storage may be blocked: then it opens).
-// Without a saved choice the menu starts folded on a tablet (768-1023 px: the content needs the room) and open from 1024 px.
+// Without a saved choice the menu starts folded on a tablet (600-1023 px: the content needs the room) and open from 1024 px.
 export const SIDEBAR_ANCHO_ABIERTO = 1024;
 
 function guardado() {
@@ -643,31 +643,31 @@ export default function AppLayout({ children, title, breadcrumb }) {
         <div className="min-h-screen bg-[var(--color-bg)]" style={{ '--menu-ancho': sidebarCollapsed ? '64px' : '200px' }}>
             {/* Header */}
             <header className="bg-[var(--color-primary)] text-white relative z-40 safe-top">
-                <div className="flex items-center justify-between px-3 md:px-6 h-11 md:h-14">
+                <div className="flex items-center justify-between px-3 tablet:px-6 h-11 tablet:h-14">
                     <div className="flex items-center gap-3 min-w-0">
-                        <Link href="/" className="flex items-center gap-2 md:gap-3 flex-shrink-0">
-                            <div className="w-6 h-4 md:w-7 md:h-5 rounded-[3px] overflow-hidden flex flex-col flex-shrink-0 shadow-sm">
+                        <Link href="/" className="flex items-center gap-2 tablet:gap-3 flex-shrink-0">
+                            <div className="w-6 h-4 tablet:w-7 tablet:h-5 rounded-[3px] overflow-hidden flex flex-col flex-shrink-0 shadow-sm">
                                 <span className="flex-[2] bg-[#FCD116]" />
                                 <span className="flex-1 bg-[#003893]" />
                                 <span className="flex-1 bg-[#CE1126]" />
                             </div>
                             <div>
-                                <p className="text-[11px] md:text-[13px] font-bold tracking-wide leading-tight">ELECTORAL</p>
-                                <p className="text-[8px] md:text-[9px] text-white/50 tracking-[0.2em] hidden md:block">SANTANDER</p>
+                                <p className="text-[11px] tablet:text-[13px] font-bold tracking-wide leading-tight">ELECTORAL</p>
+                                <p className="text-[8px] tablet:text-[9px] text-white/50 tracking-[0.2em] hidden tablet:block">SANTANDER</p>
                             </div>
                         </Link>
                         {grupoVista?.options?.length > 1
-                            ? <GrupoPoliticoSelector vista={grupoVista} className="max-w-[52vw] md:max-w-[170px] lg:max-w-[320px]" />
-                            : <CampaignBadge campaign={auth?.campaign} className="max-w-[46vw] md:max-w-[150px] lg:max-w-[260px]" />}
+                            ? <GrupoPoliticoSelector vista={grupoVista} className="max-w-[52vw] tablet:max-w-[170px] lg:max-w-[320px]" />
+                            : <CampaignBadge campaign={auth?.campaign} className="max-w-[46vw] tablet:max-w-[150px] lg:max-w-[260px]" />}
                     </div>
 
                     {/* Every search result is an electoral page: no search for a group without the results. */}
-                    <div className="hidden md:block flex-1 min-w-0 max-w-lg mx-3 lg:mx-8">
+                    <div className="hidden tablet:block flex-1 min-w-0 max-w-lg mx-3 lg:mx-8">
                         {auth?.seesElectoralResults !== false && <GlobalSearch />}
                     </div>
 
-                    {/* Header actions from 768 px (tablet and desktop) */}
-                    <div className="hidden md:flex items-center gap-2 flex-shrink-0">
+                    {/* Header actions from 600 px (tablet and desktop) */}
+                    <div className="hidden tablet:flex items-center gap-2 flex-shrink-0">
                         <OfflineIndicator />
                         {canSeeCompromisos && <CompromisosCampana />}
                         {canExport && <ExportButtons url={url} />}
@@ -700,7 +700,7 @@ export default function AppLayout({ children, title, breadcrumb }) {
                     </div>
 
                     {/* Phone: offline + user menu */}
-                    <div className="md:hidden flex items-center gap-1.5">
+                    <div className="tablet:hidden flex items-center gap-1.5">
                         <OfflineIndicator />
                         {canSeeCompromisos && <CompromisosCampana />}
                         <button
@@ -712,9 +712,9 @@ export default function AppLayout({ children, title, breadcrumb }) {
                     </div>
                 </div>
 
-                {/* Breadcrumb — from 768 px */}
+                {/* Breadcrumb — from 600 px */}
                 {breadcrumb && (
-                    <div className={`hidden md:flex bg-black/15 px-4 ${sidebarCollapsed ? 'md:pl-[calc(64px+1.5rem)]' : 'md:pl-[calc(200px+1.5rem)]'} py-1.5 text-[11px] items-center gap-1.5 text-white/60`}>
+                    <div className={`hidden tablet:flex bg-black/15 px-4 ${sidebarCollapsed ? 'tablet:pl-[calc(64px+1.5rem)]' : 'tablet:pl-[calc(200px+1.5rem)]'} py-1.5 text-[11px] items-center gap-1.5 text-white/60`}>
                         {breadcrumb.map((item, i) => (
                             <span key={i} className="flex items-center gap-1.5">
                                 {i > 0 && <span className="text-white/25">/</span>}
@@ -729,14 +729,14 @@ export default function AppLayout({ children, title, breadcrumb }) {
                 )}
                 {/* Mobile search bar */}
                 {auth?.seesElectoralResults !== false && (
-                    <div className="md:hidden bg-[var(--color-primary-dark)] px-3 py-2">
+                    <div className="tablet:hidden bg-[var(--color-primary-dark)] px-3 py-2">
                         <GlobalSearch />
                     </div>
                 )}
             </header>
 
             {grupoVista?.createBlocked && (
-                <div role="status" className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 md:px-6 py-2.5 text-[15px] font-semibold">
+                <div role="status" className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 tablet:px-6 py-2.5 text-[15px] font-semibold">
                     {grupoVista.createBlocked}
                 </div>
             )}
@@ -776,10 +776,10 @@ export default function AppLayout({ children, title, breadcrumb }) {
             <PasswordModal open={showPasswordModal} onClose={() => setShowPasswordModal(false)} />
 
             <div className="flex">
-                {/* Sidebar — from 768 px (tablet and desktop) */}
+                {/* Sidebar — from 600 px (tablet and desktop) */}
                 <aside
                     aria-label="Menú principal"
-                    className={`hidden md:flex sticky top-0 left-0 z-0 ${sidebarCollapsed ? 'w-[64px]' : 'w-[200px]'} bg-[#002244] h-screen overflow-y-auto overflow-x-hidden flex-col transition-[width] duration-200`}
+                    className={`hidden tablet:flex sticky top-0 left-0 z-0 ${sidebarCollapsed ? 'w-[64px]' : 'w-[200px]'} bg-[#002244] h-screen overflow-y-auto overflow-x-hidden flex-col transition-[width] duration-200`}
                 >
                     <div className={`h-14 flex-shrink-0 flex items-end px-2 ${sidebarCollapsed ? 'justify-center' : 'justify-end'}`}>
                         <button
@@ -828,13 +828,13 @@ export default function AppLayout({ children, title, breadcrumb }) {
                 </aside>
 
                 {/* Main content — pb-24 on a phone for the tab bar */}
-                <main className="flex-1 min-w-0 pb-24 md:pb-0">
+                <main className="flex-1 min-w-0 pb-24 tablet:pb-0">
                     {children}
                 </main>
             </div>
 
-            {/* ══ Bottom Tab Bar — phone only (< 768 px), BIG for elderly users ══ */}
-            <nav data-barra-inferior className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#002244] safe-bottom shadow-[0_-4px_20px_rgba(0,0,0,0.3)]">
+            {/* ══ Bottom Tab Bar — phone only (< 600 px), BIG for elderly users ══ */}
+            <nav data-barra-inferior className="tablet:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#002244] safe-bottom shadow-[0_-4px_20px_rgba(0,0,0,0.3)]">
                 <div className="flex items-stretch h-[72px]">
                     {tabItems.map((item) => {
                         // No «2027» tab on a phone: the Mapa tab stays lit in that view too.

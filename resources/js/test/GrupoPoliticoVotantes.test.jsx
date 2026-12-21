@@ -226,7 +226,7 @@ describe('Side menu folds on desktop', () => {
     it('leaves the mobile tab bar as it was', () => {
         render(<AppLayout title="t">x</AppLayout>);
         fireEvent.click(screen.getByRole('button', { name: 'Ocultar el menú' }));
-        const tabBar = document.querySelector('nav.md\\:hidden.fixed.bottom-0');
+        const tabBar = document.querySelector('nav.tablet\\:hidden.fixed.bottom-0');
         expect(tabBar).toBeTruthy();
         expect(tabBar.textContent).toContain('Mapa');
     });

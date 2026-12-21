@@ -185,6 +185,49 @@ function StarToggle({ id, initial, campaignId, porAlcance = false }) {
 }
 
 /* ── Flat person row — used on mobile for all types ── */
+// 2027 view on a tablet or phone: one compact two-line row per person instead of the 8-column table (no sideways scroll).
+function tiposCortos(tipo) {
+    const lista = String(tipo ?? '').split(',').map(t => t.trim()).filter(Boolean);
+    return { lista, visibles: lista.slice(0, 2), mas: Math.max(lista.length - 2, 0) };
+}
+
+function ListaCompacta2027({ data, onSelectPerson }) {
+    return (
+        <ul aria-label="Candidatos 2027" className="divide-y divide-[var(--color-line)] bg-white">
+            {data.map((row, i) => {
+                const t = tiposCortos(row.tipo_registro);
+                const lugar = [row.municipio, row.barrio].filter(Boolean).join(' · ') || '—';
+                const tel = row.telefono ? String(row.telefono).replace(/\D/g, '').replace(/^57/, '') : '';
+                return (
+                    <li key={`${row.id}-${i}`} className="flex items-center min-h-[52px] hover:bg-blue-50/50">
+                        <div className="pl-2 flex-shrink-0"><StarToggle id={row.id} initial={!!row.destacado} campaignId={row.campaign_id} porAlcance={!!row.por_alcance} /></div>
+                        <button type="button" onClick={() => onSelectPerson(row.id)} className="flex-1 min-w-0 text-left px-3 py-1.5 min-h-[52px]">
+                            <span className="flex items-center gap-2 min-w-0">
+                                <span className="font-bold text-[14px] text-[var(--color-primary)] uppercase truncate">{row.nombre}</span>
+                                <CampaignChip campaignId={row.campaign_id} />
+                            </span>
+                            <span className="block text-[12px] text-[var(--color-ink-soft)] truncate">{lugar}</span>
+                            <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5 text-[12px] leading-tight text-[var(--color-ink-soft)]">
+                                {row.cargo && <span className="px-1.5 py-0.5 rounded bg-blue-50 text-[var(--color-primary)] font-semibold">{row.cargo}</span>}
+                                {row.partido && <span className="truncate max-w-[180px]">{row.partido}</span>}
+                                {t.visibles.map(x => <span key={x} className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${TIPO_COLORS[x] ?? 'bg-gray-100 text-gray-500'}`}>{x}</span>)}
+                                {t.mas > 0 && <span title={t.lista.join(', ')} className="px-1.5 py-0.5 rounded bg-gray-100 text-gray-600 text-[10px] font-bold">+{t.mas}</span>}
+                                {row.votos > 0 && <span className="font-bold">{fmt(row.votos)} votos</span>}
+                            </span>
+                        </button>
+                        {tel && (
+                            <a href={`https://wa.me/57${tel}`} target="_blank" rel="noopener" aria-label={`WhatsApp ${row.telefono}`} className="flex-shrink-0 min-w-[44px] min-h-[44px] mr-1 px-1 flex flex-col items-center justify-center text-[11px] font-semibold text-[var(--color-primary)]">
+                                <span className="w-5 h-5 bg-[#25D366] rounded-full" aria-hidden="true" />
+                                <span>{row.telefono}</span>
+                            </a>
+                        )}
+                    </li>
+                );
+            })}
+        </ul>
+    );
+}
+
 function PersonRow({ row, onSelectPerson, color }) {
     const isElecto = row.outcome === 'elected' || (row.cargo && row.cargo.includes('Electo'));
     const initials = (row.nombre || '?').split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
@@ -1038,7 +1081,8 @@ export default function MapaPolitico({ data: serverData = [], municipios = [], p
             ) : (
                 /* ── Tabla plana (cuando hay filtros específicos) ── */
                 <div className="overflow-x-auto">
-                    <table className="w-full text-[13px]">
+                    {vista2027 && <div className="min-[1280px]:hidden"><ListaCompacta2027 data={data} onSelectPerson={setSelectedPerson} /></div>}
+                    <table className={`w-full text-[13px] ${vista2027 ? 'hidden min-[1280px]:table' : ''}`}>
                         <thead className="sticky top-0 bg-[var(--color-primary)] text-white z-10">
                             <tr>
                                 <th className="text-left px-4 py-3 text-[10px] font-bold uppercase tracking-wider">Nombre</th>
