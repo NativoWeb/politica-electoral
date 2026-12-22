@@ -53,7 +53,7 @@ describe('Pastillas 2027', () => {
         expect(grupo.className).toContain('gap-px');
         expect(grupo.className).toContain('rounded-lg');
         expect(grupo.className).toContain('grid-cols-3');
-        expect(grupo.className).toContain('sm:flex');
+        expect(grupo.className).toContain('sm:inline-flex');
         expect(grupo.className).not.toContain('flex-wrap');
         expect(botones.every(b => b.parentElement === grupo)).toBe(true);
     });

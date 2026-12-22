@@ -13,7 +13,7 @@ export default function Pastillas2027({ cargos, onElegir, className = '' }) {
             <div
                 role="group"
                 aria-label="Ver"
-                className="grid grid-cols-3 sm:flex gap-px rounded-lg overflow-hidden border border-[var(--color-line-strong)] bg-[var(--color-line-strong)] w-full sm:w-auto"
+                className="grid grid-cols-3 sm:inline-flex gap-px rounded-lg overflow-hidden border border-[var(--color-line-strong)] bg-[var(--color-line-strong)] w-full sm:w-fit max-w-full"
             >
                 {opciones.map(o => {
                     const marcada = activa === o.clave;

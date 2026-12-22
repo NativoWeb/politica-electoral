@@ -16,7 +16,7 @@ import CampaignChip from '@/Components/CampaignChip';
 import AlcanceBadge from '@/Components/AlcanceBadge';
 import { MODOS_ALCANCE, conteoPorOrigen, esModoAlcance, etiquetaModoAlcance, textoPorAlcance } from '@/lib/alcancePolitico';
 import { useCampaign, useCreateBlocked } from '@/lib/campaign';
-import { esVista2027, RUTA_MAPA } from '@/lib/vista2027';
+import { esVista2027, RUTA_MAPA, URL_VISTA_2027 } from '@/lib/vista2027';
 import Cupos2027 from '@/Components/Cupos2027';
 import Pastillas2027 from '@/Components/Pastillas2027';
 import MunicipioBuscador from '@/Components/MunicipioBuscador';
@@ -185,6 +185,41 @@ function StarToggle({ id, initial, campaignId, porAlcance = false }) {
 }
 
 /* ── Flat person row — used on mobile for all types ── */
+// Phones (< 600 px) have no side menu, so the 2027 view is reached from here: «Todo | 2027», a joined bar like «Ver».
+function InterruptorVista({ es2027 }) {
+    const opciones = [{ clave: 'todo', texto: 'Todo', url: RUTA_MAPA, activa: !es2027 }, { clave: '2027', texto: '2027', url: URL_VISTA_2027, activa: es2027 }];
+    return (
+        <div className="tablet:hidden bg-white px-4 py-2 border-b border-[var(--color-line)] flex items-center gap-3">
+            <span aria-hidden="true" className="text-[12px] font-extrabold uppercase tracking-wider text-[var(--color-ink)]">Vista</span>
+            <div role="group" aria-label="Vista" className="grid grid-cols-2 gap-px rounded-lg overflow-hidden border border-[var(--color-line-strong)] bg-[var(--color-line-strong)] flex-1 max-w-[240px]">
+                {opciones.map(o => (
+                    <button key={o.clave} type="button" aria-pressed={o.activa} onClick={() => { if (!o.activa) router.visit(o.url); }}
+                        className={`inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3 text-[15px] font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-primary)] ${o.activa ? 'bg-[var(--color-primary)] text-white' : 'bg-white text-[var(--color-ink)] hover:bg-blue-50'}`}>
+                        {o.activa && <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3} aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg>}
+                        {o.texto}
+                    </button>
+                ))}
+            </div>
+        </div>
+    );
+}
+
+// «Ver más» of the 2027 view: one clear button under the list or table (the server pages each section by name, id).
+function VerMas2027({ aprox = false, mostrados, faltan, cargando, fallo, onCargar }) {
+    if (!faltan || faltan <= 0) return null;
+    return (
+        <div className="px-4 py-4 flex flex-col items-center gap-2 bg-white border-t border-[var(--color-line)]">
+            <p role="status" className="text-[14px] font-semibold text-[var(--color-ink)]">
+                {cargando ? 'Cargando más candidatos…' : `Mostrando ${fmt(mostrados)} de ${aprox ? 'hasta ' : ''}${fmt(mostrados + faltan)}`}
+            </p>
+            {fallo && <p role="alert" className="text-[14px] font-semibold text-red-700">No se pudieron cargar. Revise su conexión e intente otra vez.</p>}
+            <button type="button" onClick={onCargar} disabled={cargando} className="w-full sm:w-auto min-h-[48px] px-6 rounded-lg bg-[var(--color-primary)] text-white text-[15px] font-bold disabled:opacity-60">
+                {cargando ? 'Cargando…' : fallo ? 'Reintentar' : `Ver más (faltan ${fmt(faltan)})`}
+            </button>
+        </div>
+    );
+}
+
 // 2027 view on a tablet or phone: one compact two-line row per person instead of the 8-column table (no sideways scroll).
 function tiposCortos(tipo) {
     const lista = String(tipo ?? '').split(',').map(t => t.trim()).filter(Boolean);
@@ -412,11 +447,19 @@ export default function MapaPolitico({ data: serverData = [], municipios = [], p
     const [pageState, setPageState] = useState({});
     const [loadingSection, setLoadingSection] = useState(null);
     const [failedSection, setFailedSection] = useState(null);
+    // Bumped whenever the server sends new data or filters: an answer of «Ver más» asked before that belongs to the old
+    // listing and is dropped (it would mix rows of another filter and a wrong offset).
+    const filtrosClave = JSON.stringify(serverFilters);
+    const generacion = useRef(0);
+    const enVuelo = useRef(false);
     useEffect(() => {
+        generacion.current += 1;
+        enVuelo.current = false;
         setExtraRows(prev => (Object.keys(prev).length ? {} : prev));
         setPageState(prev => (Object.keys(prev).length ? {} : prev));
         setFailedSection(null);
-    }, [serverData]);
+        setLoadingSection(null);
+    }, [serverData, filtrosClave]);
     const onlineData = useMemo(() => mergeSectionRows(serverData, extraRows), [serverData, extraRows]);
 
     // Load IndexedDB data when offline (replaces stale SW cache data)
@@ -504,23 +547,30 @@ export default function MapaPolitico({ data: serverData = [], municipios = [], p
 
     const remainingOf = (label) => (isOnline ? remainingInSection(sectionPaging[label], pageState[label]) : 0);
     const cutSections = Object.keys(sectionPaging).filter(label => remainingOf(label) > 0);
+    const restantes2027 = cutSections.reduce((n, label) => n + remainingOf(label), 0);
+    // A person in two sections counts in each: while a section is cut the total may be a little above the real one.
+    const totalAprox2027 = restantes2027 > 0 && data.some(r => String(r.tipo_registro ?? '').includes(','));
 
     const loadMoreSection = useCallback(async (label) => {
         const paging = sectionPaging[label];
-        if (!paging || loadingSection) return;
+        if (!paging || loadingSection || enVuelo.current) return;
+        const miGeneracion = generacion.current;
+        const vigente = () => miGeneracion === generacion.current;
+        enVuelo.current = true;
         setLoadingSection(label);
         setFailedSection(null);
         try {
             const offset = nextOffset(paging, pageState[label]);
             const res = await apiFetch(`/mapa-politico/seccion?${sectionQuery(serverFilters, paging.key, offset)}`);
             const json = await res.json();
+            if (!vigente()) return;
             if (!res.ok || !json.success) throw new Error(json.message || 'error');
             setExtraRows(prev => ({ ...prev, [label]: appendNew(prev[label], json.data) }));
             setPageState(prev => ({ ...prev, [label]: { offset: json.next_offset ?? offset + json.data.length, hasMore: json.has_more !== false } }));
         } catch {
-            setFailedSection(label);
+            if (vigente()) setFailedSection(label);
         } finally {
-            setLoadingSection(null);
+            if (vigente()) { enVuelo.current = false; setLoadingSection(null); }
         }
     }, [sectionPaging, serverFilters, pageState, loadingSection]);
 
@@ -719,7 +769,7 @@ export default function MapaPolitico({ data: serverData = [], municipios = [], p
     // «N registros», Destacados and the offline downloads: in the filters block, or (2027 view) right above the table.
     const filaConteo = (
                 <div className="flex items-center gap-3 text-[11px] text-[var(--color-ink-faint)] flex-wrap">
-                    <span className="font-bold text-[var(--color-ink)]">{data.length} {data.length === 1 ? 'registro' : 'registros'}{cutSections.length > 0 ? ' cargados' : ''}</span>
+                    <span className="font-bold text-[var(--color-ink)]">{vista2027 && restantes2027 > 0 ? `Mostrando ${fmt(data.length)} de ${totalAprox2027 ? 'hasta ' : ''}${fmt(data.length + restantes2027)} registros` : `${data.length} ${data.length === 1 ? 'registro' : 'registros'}${cutSections.length > 0 ? ' cargados' : ''}`}</span>
                     {porAlcanceVisibles > 0 && <span className="font-semibold text-violet-800">· {textoPorAlcance(porAlcanceVisibles)}</span>}
                     {municipioInfo && <span>· {municipioInfo.name} ({municipioInfo.provincia})</span>}
 
@@ -803,6 +853,8 @@ export default function MapaPolitico({ data: serverData = [], municipios = [], p
                     <span className="hidden sm:inline">Crear Líder</span>
                 </button>}
             </div>
+
+            <InterruptorVista es2027={vista2027} />
 
             {/* Banner sin conexión */}
             {!isOnline && (
@@ -1138,12 +1190,14 @@ export default function MapaPolitico({ data: serverData = [], municipios = [], p
                             })}
                         </tbody>
                     </table>
-                    {cutSections.map(label => (
-                        <div key={label}>
-                            <p className="px-4 pt-3 text-[12px] font-bold uppercase text-[var(--color-ink-faint)]">{label}</p>
-                            <SectionLoadMore remaining={remainingOf(label)} shown={0} loading={loadingSection === label} error={failedSection === label} onLoad={() => loadMoreSection(label)} />
-                        </div>
-                    ))}
+                    {vista2027
+                        ? <VerMas2027 aprox={totalAprox2027} mostrados={data.length} faltan={restantes2027} cargando={!!loadingSection} fallo={!!failedSection} onCargar={() => loadMoreSection(cutSections[0])} />
+                        : cutSections.map(label => (
+                            <div key={label}>
+                                <p className="px-4 pt-3 text-[12px] font-bold uppercase text-[var(--color-ink-faint)]">{label}</p>
+                                <SectionLoadMore remaining={remainingOf(label)} shown={0} loading={loadingSection === label} error={failedSection === label} onLoad={() => loadMoreSection(label)} />
+                            </div>
+                        ))}
                 </div>
             )}
 
