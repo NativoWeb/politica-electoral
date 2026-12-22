@@ -43,6 +43,9 @@ return [
         'whatsapp_waba_id' => env('N8N_WHATSAPP_WABA_ID') ?: '1774484810096337',
         // Recipients of one manual send ("select all that match" over a city is refused above it).
         'whatsapp_max_recipients' => (int) env('N8N_WHATSAPP_MAX_RECIPIENTS', 5000),
+        // Birthday range query (admin/whatsapp/birthdays/range): longest range in days and rows returned (above it: truncated).
+        'birthday_range_max_days' => (int) env('WHATSAPP_BIRTHDAY_RANGE_MAX_DAYS', 92),
+        'birthday_range_limit' => (int) env('WHATSAPP_BIRTHDAY_RANGE_LIMIT', 5000),
     ],
 
 ];

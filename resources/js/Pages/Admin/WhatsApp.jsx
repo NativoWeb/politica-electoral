@@ -11,6 +11,11 @@ import {
 } from '@heroicons/react/24/outline';
 import { useMemo, useState, useEffect } from 'react';
 import { getHistoryReportFilename } from './whatsappHistoryReportData';
+import {
+    birthdayRangeErrorMessage,
+    birthdayRangeMaxTo,
+    validateBirthdayRange,
+} from './whatsappBirthdayRangeRules';
 
 const emptyPagination = {
     data: [],
@@ -1026,14 +1031,10 @@ export default function WhatsApp({
     };
 
     const loadBirthdayRange = async () => {
-        if (!birthdayRangeFrom || !birthdayRangeTo) {
-            setBirthdayRangeError('Selecciona las fechas de inicio y fin.');
-            setBirthdayRangeResults(null);
-            return;
-        }
+        const rangeError = validateBirthdayRange(birthdayRangeFrom, birthdayRangeTo);
 
-        if (birthdayRangeTo < birthdayRangeFrom) {
-            setBirthdayRangeError('La fecha Hasta no puede ser anterior a Desde.');
+        if (rangeError) {
+            setBirthdayRangeError(rangeError);
             setBirthdayRangeResults(null);
             return;
         }
@@ -1060,23 +1061,25 @@ export default function WhatsApp({
                 }
             );
 
-            const data = await response.json();
+            const data = await response.json().catch(() => null);
 
-            if (!response.ok) {
-                throw new Error(
-                    data?.message ?? 'No fue posible consultar los cumpleaños.'
+            if (!response.ok || !data) {
+                setBirthdayRangeError(
+                    birthdayRangeErrorMessage(response.status, data)
                 );
+                return;
             }
 
             setBirthdayRangeResults(data);
-        } catch (error) {
+        } catch {
             setBirthdayRangeError(
-                error?.message ?? 'Ocurrió un error consultando los cumpleaños.'
+                'No hay conexión con el servidor. Revisa tu internet e intenta nuevamente.'
             );
         } finally {
             setBirthdayRangeLoading(false);
         }
     };
+
     const loadEventHistory = async () => {
         if (!eventHistoryDate) {
             setEventHistoryError('Selecciona una fecha para consultar.');
@@ -2464,7 +2467,7 @@ export default function WhatsApp({
                                         Consulta de cumpleaños por rango
                                     </h3>
                                     <p className="mt-1 text-[12px] text-[var(--color-ink-soft)]">
-                                        Consulta los cumpleaños de personas y líderes entre dos fechas.
+                                        Consulta los cumpleaños de los líderes entre dos fechas (máximo 92 días).
                                     </p>
                                 </div>
 
@@ -2510,6 +2513,7 @@ export default function WhatsApp({
                                                 setBirthdayRangeExportError('');
                                             }}
                                             min={birthdayRangeFrom || undefined}
+                                            max={birthdayRangeMaxTo(birthdayRangeFrom)}
                                             className="min-h-[44px] w-full rounded-lg border border-[var(--color-line-strong)] bg-white px-3 py-2.5 text-[15px] text-[var(--color-ink)]"
                                         />
                                     </div>
@@ -2521,7 +2525,7 @@ export default function WhatsApp({
                                             birthdayRangeLoading ||
                                             !birthdayRangeFrom ||
                                             !birthdayRangeTo ||
-                                            birthdayRangeTo < birthdayRangeFrom
+                                            Boolean(validateBirthdayRange(birthdayRangeFrom, birthdayRangeTo))
                                         }
                                         className="min-h-[44px] rounded-lg bg-[var(--color-primary)] px-5 py-2.5 text-[13px] font-bold text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
                                     >
@@ -2529,9 +2533,13 @@ export default function WhatsApp({
                                     </button>
                                 </div>
 
-                                {birthdayRangeError && (
+                                {(birthdayRangeError
+                                    || (birthdayRangeFrom && birthdayRangeTo
+                                        ? validateBirthdayRange(birthdayRangeFrom, birthdayRangeTo)
+                                        : '')) && (
                                     <p role="alert" className="text-[12px] font-medium text-red-600">
-                                        {birthdayRangeError}
+                                        {birthdayRangeError
+                                            || validateBirthdayRange(birthdayRangeFrom, birthdayRangeTo)}
                                     </p>
                                 )}
 
@@ -2566,6 +2574,18 @@ export default function WhatsApp({
                                             ))}
                                         </div>
 
+                                        {birthdayRangeResults.truncated && (
+                                            <p
+                                                role="status"
+                                                className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-[12px] font-semibold text-amber-800"
+                                            >
+                                                Hay {birthdayRangeResults.total} cumpleaños en el rango y solo se muestran
+                                                los primeros {birthdayRangeResults.shown ?? birthdayRangeResults.recipients?.length ?? 0}.
+                                                Acorta el rango para ver el resto. Los conteos de registro de envío
+                                                corresponden a los que se muestran.
+                                            </p>
+                                        )}
+
                                         <div className="space-y-2">
                                             <div className="flex flex-col gap-3 rounded-xl border border-[var(--color-line)] bg-white px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
                                                 <p className="text-[12px] text-[var(--color-ink-soft)]">
@@ -2579,7 +2599,10 @@ export default function WhatsApp({
                                                     type="cumpleanos-rango"
                                                     exporting={birthdayRangeExporting}
                                                     onExport={handleBirthdayRangeExport}
-                                                    disabled={birthdayRangeLoading}
+                                                    disabled={
+                                                        birthdayRangeLoading ||
+                                                        !(birthdayRangeResults.recipients?.length > 0)
+                                                    }
                                                 />
                                             </div>
 

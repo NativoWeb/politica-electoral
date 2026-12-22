@@ -24,6 +24,7 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
 
@@ -1571,205 +1572,176 @@ class WhatsAppController extends Controller
     }
 
     /**
-     * Consulta independiente de cumpleaños por rango de fechas.
+     * Consulta de cumpleaños de las fichas (líderes) de la campaña propia entre dos fechas.
+     *
+     * Mismos filtros de seguridad que el envío masivo (lideresContacts): campaña propia (nunca subcampañas),
+     * territorio del usuario, activas, no fallecidas y mayores de edad el día del cumpleaños. La autorización de
+     * datos (autoriza_datos) no se exige porque ni el envío de cumpleaños ni lideresContacts la exigen: esta lista
+     * muestra a quién se le saluda, y es la misma que recibiría el mensaje. Las personas electorales (persons)
+     * quedan fuera: son datos de la plataforma y no se piden aquí.
+     * Todo el filtrado ocurre en SQL (mes-día) y la respuesta tiene un tope de filas.
      */
     public function birthdayRange(Request $request)
     {
-        $validated = $request->validate([
+        $maxDays = max(1, (int) config('services.n8n.birthday_range_max_days', 92));
+        $limit = max(1, (int) config('services.n8n.birthday_range_limit', 5000));
+
+        $validator = Validator::make($request->query(), [
             'from' => ['required', 'date_format:Y-m-d'],
             'to' => ['required', 'date_format:Y-m-d', 'after_or_equal:from'],
         ]);
+        $validator->after(function ($validator) use ($maxDays) {
+            if ($validator->errors()->isNotEmpty()) {
+                return;
+            }
+
+            $data = $validator->getData();
+            $days = (int) Carbon::createFromFormat('!Y-m-d', $data['from'])
+                ->diffInDays(Carbon::createFromFormat('!Y-m-d', $data['to'])) + 1;
+
+            if ($days > $maxDays) {
+                $validator->errors()->add('to', "El rango no puede pasar de {$maxDays} días.");
+            }
+        });
+        $validated = $validator->validate();
 
         $from = Carbon::createFromFormat('!Y-m-d', $validated['from']);
         $to = Carbon::createFromFormat('!Y-m-d', $validated['to']);
 
-        $recipients = collect();
+        // Mes-día => fecha del cumpleaños dentro del rango (como mucho 92). Quien nació un 29 de febrero cumple
+        // el 28 en los años no bisiestos.
+        $dateOfMonthDay = [];
+        $monthDaysByYear = [];
+        $feb29AsFeb28 = false;
+        for ($day = $from->copy(); $day->lte($to); $day->addDay()) {
+            $keys = [$day->format('m-d')];
+            if ($keys[0] === '02-28' && ! $day->isLeapYear()) {
+                $keys[] = '02-29';
+                $feb29AsFeb28 = true;
+            }
 
-        // Personas: solo cuando el usuario tiene acceso a los datos electorales.
-        if ($this->includesPersons()) {
-            $persons = Person::query()
-                ->whereNull('persons.merged_into_id')
-                ->whereNotNull('persons.birth_date')
-                ->with([
-                    'contactPoints' => function ($query) {
-                        $query->where('type', 'mobile')
-                            ->where('is_current', true)
-                            ->orderBy('id');
-                    },
-                ])
-                ->get(['id', 'full_name', 'birth_date']);
-
-            foreach ($persons as $person) {
-                $birthDate = Carbon::parse($person->birth_date);
-                $phone = $person->contactPoints->first();
-
-                $recipients->push([
-                    'id' => 'persona:' . $person->id,
-                    'source_id' => (string) $person->id,
-                    'source' => 'persona',
-                    'name' => $person->full_name,
-                    'birth_date' => $birthDate->toDateString(),
-                    'phone' => $phone
-                        ? ($phone->value_normalized ?: $phone->value_raw ?: '')
-                        : '',
-                ]);
+            foreach ($keys as $key) {
+                $dateOfMonthDay[$key] = $day->toDateString();
+                $monthDaysByYear[$day->year][] = $key;
             }
         }
 
-        // Líderes: respetar el alcance de campaña del modelo.
-        $leaders = Lider::query()
-            ->whereNotNull('fecha_nacimiento')
-            ->where(function ($query) {
-                $query->whereNull('fallecido')
-                    ->orWhere('fallecido', false);
-            })
-            ->with([
-                'contactos' => function ($query) {
-                    $query->where(function ($contactQuery) {
-                        $contactQuery->whereNull('estado')
-                            ->orWhere('estado', '<>', 'inactivo');
-                    })
-                    ->orderByDesc('principal')
-                    ->orderBy('id');
-                },
-            ])
-            ->get([
-                'id',
-                'nombre',
-                'fecha_nacimiento',
-                'telefono',
-            ]);
+        $monthDay = $this->monthDayExpression('l.fecha_nacimiento');
 
-        foreach ($leaders as $leader) {
-            $birthDate = Carbon::parse($leader->fecha_nacimiento);
+        $query = DB::table('lideres as l')
+            ->where('l.campaign_id', $this->ownCampaignId())
+            ->where('l.is_active', true)
+            ->where(fn ($q) => $q->where('l.fallecido', false)->orWhereNull('l.fallecido'))
+            ->whereNotNull('l.fecha_nacimiento')
+            // Mayores de edad el día del cumpleaños: nacidos en el año Y-18 o antes, por cada año del rango.
+            ->where(function ($q) use ($monthDay, $monthDaysByYear) {
+                foreach ($monthDaysByYear as $year => $keys) {
+                    $q->orWhere(function ($group) use ($monthDay, $year, $keys) {
+                        $group->whereRaw(
+                            "{$monthDay} IN (".implode(',', array_fill(0, count($keys), '?')).')',
+                            $keys
+                        )->where('l.fecha_nacimiento', '<', sprintf('%04d-01-01', $year - 17));
+                    });
+                }
+            });
+        $this->restrictToUserTerritory($query, $request->user(), 'l.geographic_unit_id');
 
-            $phone = $leader->telefono;
+        // Orden por fecha de cumpleaños (el rango puede cruzar fin de año) y nombre.
+        $orderDay = $feb29AsFeb28
+            ? "CASE WHEN {$monthDay} = '02-29' THEN '02-28' ELSE {$monthDay} END"
+            : $monthDay;
 
-            if ($phone === null || $phone === '' || $phone === '0') {
-                $phone = $leader->contactos->first()?->valor ?? '';
-            }
+        $rows = (clone $query)
+            ->select(['l.id', 'l.nombre', 'l.fecha_nacimiento'])
+            ->selectRaw("{$monthDay} AS month_day")
+            ->selectRaw($this->leaderPhoneExpression().' AS phone')
+            ->orderByRaw("CASE WHEN {$orderDay} < ? THEN 1 ELSE 0 END", [$from->format('m-d')])
+            ->orderByRaw($orderDay)
+            ->orderByRaw($this->contactNameOrderExpression('l.nombre'))
+            ->orderBy('l.id')
+            ->limit($limit + 1)
+            ->get();
 
-            $recipients->push([
-                'id' => 'lider:' . $leader->id,
-                'source_id' => (string) $leader->id,
-                'source' => 'lider',
-                'name' => $leader->nombre,
-                'birth_date' => $birthDate->toDateString(),
-                'phone' => $phone,
-            ]);
-        }
+        $truncated = $rows->count() > $limit;
+        $total = $truncated ? (clone $query)->count() : $rows->count();
+        $rows = $rows->take($limit);
 
-        // Identificar los UUID que aparecen en ambos orígenes.
-        $personIds = $recipients
-            ->where('source', 'persona')
-            ->pluck('source_id')
-            ->unique()
-            ->values();
+        $ids = $rows->pluck('id')->all();
+        $withRecord = [];
 
-        $leaderIds = $recipients
-            ->where('source', 'lider')
-            ->pluck('source_id')
-            ->unique()
-            ->values();
-
-        $ambiguousIds = collect();
-
-        if ($personIds->isNotEmpty()) {
-            $ambiguousIds = $ambiguousIds->merge(
-                DB::table('lideres')
-                    ->whereIn('id', $personIds)
-                    ->pluck('id')
+        if ($ids !== []) {
+            // Como birthdayHistory: envíos de cumpleaños de la campaña propia con person_id = id de la ficha, salvo
+            // que el mismo id exista también en persons (no se puede saber a quién pertenece el envío).
+            $ambiguous = array_flip(DB::table('persons')->whereIn('id', $ids)->pluck('id')->all());
+            $withRecord = array_diff_key(
+                array_flip(
+                    DB::table('whatsapp_send_recipients as r')
+                        ->join('whatsapp_sends as s', 's.id', '=', 'r.whatsapp_send_id')
+                        ->where('s.campaign_id', $this->ownCampaignId())
+                        ->where('s.campaign_type', 'birthday')
+                        ->whereIn('r.person_id', $ids)
+                        ->distinct()
+                        ->pluck('r.person_id')
+                        ->all()
+                ),
+                $ambiguous
             );
         }
 
-        if (!$this->includesPersons()) {
-            $ambiguousIds = $ambiguousIds->merge($leaderIds);
-        } elseif ($leaderIds->isNotEmpty()) {
-            $ambiguousIds = $ambiguousIds->merge(
-                DB::table('persons')
-                    ->whereIn('id', $leaderIds)
-                    ->pluck('id')
-            );
-        }
+        $recipients = [];
+        foreach ($rows as $row) {
+            $birthDate = substr((string) $row->fecha_nacimiento, 0, 10);
+            $birthdayDate = $dateOfMonthDay[$row->month_day] ?? null;
 
-        $ambiguousIds = $ambiguousIds->unique()->flip();
-
-        // Consultar los antecedentes de cumpleaños de la campaña actual.
-        $candidateIds = $recipients
-            ->reject(fn ($recipient) => $ambiguousIds->has($recipient['source_id']))
-            ->pluck('source_id')
-            ->unique()
-            ->values();
-
-        $idsWithWhatsAppRecord = collect();
-
-        if ($candidateIds->isNotEmpty()) {
-            $idsWithWhatsAppRecord = DB::table('whatsapp_send_recipients as recipients')
-                ->join(
-                    'whatsapp_sends as sends',
-                    'sends.id',
-                    '=',
-                    'recipients.whatsapp_send_id'
-                )
-                ->where('sends.campaign_id', $this->ownCampaignId())
-                ->where('sends.campaign_type', 'birthday')
-                ->whereIn('recipients.person_id', $candidateIds)
-                ->distinct()
-                ->pluck('recipients.person_id')
-                ->flip();
-        }
-
-        // Generar las fechas de cumpleaños que caen dentro del rango.
-        $results = collect();
-
-        for ($date = $from->copy(); $date->lte($to); $date->addDay()) {
-            foreach ($recipients as $recipient) {
-                $birthDate = Carbon::parse($recipient['birth_date']);
-
-                $matches = $birthDate->format('m-d') === $date->format('m-d');
-
-                // Quienes nacieron el 29 de febrero cumplen el 28
-                // cuando el año consultado no es bisiesto.
-                if (
-                    $birthDate->format('m-d') === '02-29'
-                    && !$date->isLeapYear()
-                    && $date->format('m-d') === '02-28'
-                ) {
-                    $matches = true;
-                }
-
-                if (!$matches) {
-                    continue;
-                }
-
-                $results->push([
-                    'id' => $recipient['id'],
-                    'name' => $recipient['name'],
-                    'birth_date' => $recipient['birth_date'],
-                    'birthday_date' => $date->toDateString(),
-                    'phone' => $recipient['phone'],
-                    'whatsapp_record' => !$ambiguousIds->has($recipient['source_id'])
-                        && $idsWithWhatsAppRecord->has($recipient['source_id']),
-                ]);
+            if ($birthdayDate === null || ! preg_match('/^\d{4}-\d{2}-\d{2}$/', $birthDate)) {
+                continue;
             }
+
+            $recipients[] = [
+                'id' => 'lider:'.$row->id,
+                'name' => $row->nombre,
+                'birth_date' => $birthDate,
+                'birthday_date' => $birthdayDate,
+                'phone' => (string) ($row->phone ?? ''),
+                'whatsapp_record' => isset($withRecord[$row->id]),
+            ];
         }
 
-        $results = $results
-            ->sortBy([
-                ['birthday_date', 'asc'],
-                ['name', 'asc'],
-            ])
-            ->values();
+        $withCount = count(array_filter($recipients, fn ($r) => $r['whatsapp_record']));
 
         return response()->json([
             'from' => $from->toDateString(),
             'to' => $to->toDateString(),
-            'total' => $results->count(),
-            'with_whatsapp_record' => $results->where('whatsapp_record', true)->count(),
-            'without_whatsapp_record' => $results->where('whatsapp_record', false)->count(),
-            'recipients' => $results,
+            'total' => $total,
+            'shown' => count($recipients),
+            'truncated' => $truncated,
+            'limit' => $limit,
+            'with_whatsapp_record' => $withCount,
+            'without_whatsapp_record' => count($recipients) - $withCount,
+            'recipients' => $recipients,
         ]);
     }
+
+    // «MM-DD» of a date column, in SQL (PostgreSQL in production, SQLite in the tests).
+    private function monthDayExpression(string $column): string
+    {
+        return DB::connection()->getDriverName() === 'sqlite'
+            ? "strftime('%m-%d', {$column})"
+            : "to_char({$column}, 'MM-DD')";
+    }
+
+    // A user restricted to a territory only sees the fichas of it (the same rule as the screen's lideres).
+    private function restrictToUserTerritory(QueryBuilder $query, $user, string $column): void
+    {
+        if ($user?->hasTerritoryScopeRestriction()) {
+            $allowedGeoIds = $user->allowedGeoIds();
+
+            if (! empty($allowedGeoIds)) {
+                $query->whereIn($column, $allowedGeoIds);
+            }
+        }
+    }
+
     /**
      * Historial de eventos para una fecha concreta.
      * Ruta web: /admin/whatsapp/events/history?date=YYYY-MM-DD
@@ -2094,13 +2066,7 @@ class WhatsAppController extends Controller
             ])
             ->selectSub($firstContact, 'contacto');
 
-        if ($user?->hasTerritoryScopeRestriction()) {
-            $allowedGeoIds = $user->allowedGeoIds();
-
-            if (!empty($allowedGeoIds)) {
-                $query->whereIn('l.geographic_unit_id', $allowedGeoIds);
-            }
-        }
+        $this->restrictToUserTerritory($query, $user, 'l.geographic_unit_id');
 
         if ($search = trim((string) ($input['search'] ?? ''))) {
             $query->where(function ($q) use ($search) {

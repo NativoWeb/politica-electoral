@@ -1,5 +1,6 @@
 
 import ExcelJS from 'exceljs';
+import { neutralizeSpreadsheetText } from './whatsappBirthdayRangeRules';
 
 const XLSX_MIME_TYPE =
     'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -56,6 +57,18 @@ export const createBirthdayRangeExcelBlob = async ({
         color: { argb: 'FF56697A' },
     };
 
+    if (results?.truncated) {
+        worksheet.mergeCells('A3:E3');
+        worksheet.getCell('A3').value =
+            `Lista incompleta: se muestran ${recipients.length} de ${results.total} cumpleaños. Acorta el rango para ver el resto.`;
+        worksheet.getCell('A3').font = {
+            name: 'Arial',
+            size: 10,
+            bold: true,
+            color: { argb: 'FFB45309' },
+        };
+    }
+
     worksheet.getCell('A4').value = 'Total';
     worksheet.getCell('B4').value = results?.total ?? recipients.length;
     worksheet.getCell('C4').value = 'Con registro de envío';
@@ -100,8 +113,8 @@ export const createBirthdayRangeExcelBlob = async ({
             filterButton: true,
         })),
         rows: recipients.map((recipient) => [
-            String(recipient.name ?? ''),
-            recipient.phone ? String(recipient.phone) : 'Sin celular registrado',
+            neutralizeSpreadsheetText(recipient.name),
+            recipient.phone ? neutralizeSpreadsheetText(recipient.phone) : 'Sin celular registrado',
             formatDate(recipient.birth_date),
             formatDate(recipient.birthday_date),
             recipient.whatsapp_record

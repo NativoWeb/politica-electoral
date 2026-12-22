@@ -84,6 +84,17 @@ export const createBirthdayRangePdfBlob = ({
         doc.text(String(item.value), x + 3, summaryY + 14);
     });
 
+    if (results?.truncated) {
+        doc.setTextColor(180, 83, 9);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(8);
+        doc.text(
+            `Lista incompleta: se muestran ${recipients.length} de ${results.total} cumpleaños. Acorta el rango para ver el resto.`,
+            margin,
+            60
+        );
+    }
+
     const columns = [
         'Nombre',
         'Celular',
