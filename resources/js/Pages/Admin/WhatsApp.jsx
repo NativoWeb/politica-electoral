@@ -170,29 +170,33 @@ function FilterCombobox({
     onChange,
 }) {
     const [isOpen, setIsOpen] = useState(false);
+    const [searchValue, setSearchValue] = useState('');
 
-    const normalizedValue = String(value ?? '').trim().toLocaleLowerCase('es');
+    const selectedValues = Array.isArray(value)
+        ? value
+        : value
+            ? [value]
+            : [];
+
+    const normalizedSearch = searchValue.trim().toLocaleLowerCase('es');
 
     const filteredOptions = options.filter((option) =>
-        option.toLocaleLowerCase('es').includes(normalizedValue)
+        option.toLocaleLowerCase('es').includes(normalizedSearch)
     );
 
     return (
         <div className="relative">
-
             <div className="relative">
                 <input
                     id={id}
                     type="text"
-                    value={value}
+                    value={searchValue}
                     onChange={(event) => {
-                        onChange(event.target.value);
+                        setSearchValue(event.target.value);
                         setIsOpen(true);
                     }}
                     onFocus={() => setIsOpen(true)}
                     onBlur={() => {
-                        // Permite que el clic en una opción se procese antes
-                        // de cerrar la lista.
                         window.setTimeout(() => setIsOpen(false), 150);
                     }}
                     placeholder={placeholder}
@@ -223,27 +227,65 @@ function FilterCombobox({
                 </button>
             </div>
 
-            {isOpen && filteredOptions.length > 0 && (
-                <ul className="absolute z-30 mt-1 max-h-56 w-full overflow-y-auto rounded-lg border border-[var(--color-line)] bg-white py-1 shadow-lg">
-                    {filteredOptions.map((option) => (
-                        <li key={option}>
+            {selectedValues.length > 0 && (
+                <div className="mt-2 flex flex-wrap gap-2">
+                    {selectedValues.map((selected) => (
+                        <span
+                            key={selected}
+                            className="inline-flex items-center gap-1.5 rounded-full border border-[var(--color-line)] bg-gray-50 px-3 py-1.5 text-xs font-semibold text-[var(--color-primary)]"
+                        >
+                            {selected}
+
                             <button
                                 type="button"
-                                onMouseDown={(event) => event.preventDefault()}
-                                onClick={() => {
-                                    onChange(option);
-                                    setIsOpen(false);
-                                }}
-                                className={`w-full px-3 py-2 text-left text-sm hover:bg-gray-100 ${
-                                    String(value) === option
-                                        ? 'bg-gray-50 font-semibold text-[var(--color-primary)]'
-                                        : 'text-[var(--color-ink)]'
-                                }`}
+                                aria-label={`Quitar ${selected} de ${label}`}
+                                onClick={() => onChange(selected)}
+                                className="font-bold text-[var(--color-ink-faint)] hover:text-red-600"
                             >
-                                {option}
+                                ×
                             </button>
-                        </li>
+                        </span>
                     ))}
+                </div>
+            )}
+
+            {isOpen && (
+                <ul className="absolute z-30 mt-1 max-h-56 w-full overflow-y-auto rounded-lg border border-[var(--color-line)] bg-white py-1 shadow-lg">
+                    {filteredOptions.length > 0 ? (
+                        filteredOptions.map((option) => {
+                            const isSelected = selectedValues.includes(option);
+
+                            return (
+                                <li key={option}>
+                                    <button
+                                        type="button"
+                                        onMouseDown={(event) => event.preventDefault()}
+                                        onClick={() => {
+                                            onChange(option);
+                                            setSearchValue('');
+                                        }}
+                                        className={`flex w-full items-center justify-between px-3 py-2 text-left text-sm hover:bg-gray-100 ${
+                                            isSelected
+                                                ? 'bg-gray-50 font-semibold text-[var(--color-primary)]'
+                                                : 'text-[var(--color-ink)]'
+                                        }`}
+                                    >
+                                        <span>{option}</span>
+
+                                        {isSelected && (
+                                            <span className="font-bold text-[var(--color-primary)]">
+                                                ✓
+                                            </span>
+                                        )}
+                                    </button>
+                                </li>
+                            );
+                        })
+                    ) : (
+                        <li className="px-3 py-3 text-sm text-[var(--color-ink-faint)]">
+                            No se encontraron opciones.
+                        </li>
+                    )}
                 </ul>
             )}
         </div>
@@ -338,7 +380,15 @@ export default function WhatsApp({
         const initial = {};
 
         FILTER_ORDER.forEach((key) => {
-            initial[key] = filters[`filter_${key}`] ?? '';
+            const value = filters[`filter_${key}`] ?? '';
+
+            initial[key] = key === 'cumpleanos'
+                ? value
+                : Array.isArray(value)
+                    ? value
+                    : value
+                        ? [value]
+                        : [];
         });
 
         return initial;
@@ -587,7 +637,12 @@ export default function WhatsApp({
         clearSelection();
         setBirthdayDate('');
         setFilterValues(
-            Object.fromEntries(FILTER_ORDER.map((key) => [key, '']))
+            Object.fromEntries(
+                FILTER_ORDER.map((key) => [
+                    key,
+                    key === 'cumpleanos' ? '' : [],
+                ])
+            )
         );
 
         setSendMessage('');
@@ -635,17 +690,30 @@ export default function WhatsApp({
         }
 
         visibleConfiguredFilters.forEach((key) => {
-            const value =
-                key === 'cumpleanos' && isBirthdayTemplate
-                    ? ''
-                    : values[key];
+            const value = key === 'cumpleanos' && isBirthdayTemplate
+                ? ''
+                : values[key];
 
-            if (
-                value !== undefined &&
-                value !== null &&
-                String(value).trim()
-            ) {
-                params[`filter_${key}`] = String(value).trim();
+            if (key === 'cumpleanos') {
+                if (value !== undefined && value !== null && String(value).trim()) {
+                    params[`filter_${key}`] = String(value).trim();
+                }
+
+                return;
+            }
+
+            const selectedValues = Array.isArray(value)
+                ? value
+                : value
+                    ? [value]
+                    : [];
+
+            const cleanedValues = selectedValues
+                .map((item) => String(item).trim())
+                .filter(Boolean);
+
+            if (cleanedValues.length > 0) {
+                params[`filter_${key}`] = cleanedValues;
             }
         });
 
@@ -678,10 +746,29 @@ export default function WhatsApp({
     };
 
     const handleFilterValueChange = (key, value) => {
-        setFilterValues((current) => ({
-            ...current,
-            [key]: value,
-        }));
+        setFilterValues((current) => {
+            if (key === 'cumpleanos') {
+                return {
+                    ...current,
+                    [key]: value,
+                };
+            }
+
+            const selected = Array.isArray(current[key])
+                ? current[key]
+                : current[key]
+                    ? [current[key]]
+                    : [];
+
+            const exists = selected.includes(value);
+
+            return {
+                ...current,
+                [key]: exists
+                    ? selected.filter((item) => item !== value)
+                    : [...selected, value],
+            };
+        });
     };
 
     const handleVariableChange = (position, value) => {
@@ -877,6 +964,14 @@ export default function WhatsApp({
         const filterParams = buildFilterParams();
 
         Object.entries(filterParams).forEach(([key, value]) => {
+            if (Array.isArray(value)) {
+                value.forEach((item) => {
+                    formData.append(`${key}[]`, String(item));
+                });
+
+                return;
+            }
+
             formData.append(key, String(value));
         });
 
@@ -1814,7 +1909,10 @@ export default function WhatsApp({
                                                         type="button"
                                                         onClick={() => {
                                                             const cleared = Object.fromEntries(
-                                                                FILTER_ORDER.map((key) => [key, ''])
+                                                                FILTER_ORDER.map((key) => [
+                                                                    key,
+                                                                    key === 'cumpleanos' ? '' : [],
+                                                                ])
                                                             );
 
                                                             setFilterValues(cleared);

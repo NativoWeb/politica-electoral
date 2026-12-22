@@ -415,14 +415,22 @@ class WhatsAppController extends Controller
             'search' => ['nullable', 'string', 'max:255'],
             'birth_month' => ['nullable', 'integer', 'between:1,12'],
             'birth_day' => ['nullable', 'integer', 'between:1,31'],
-            'filter_provincia' => ['nullable', 'string', 'max:255'],
-            'filter_municipio' => ['nullable', 'string', 'max:255'],
-            'filter_tipo' => ['nullable', 'string', 'max:255'],
-            'filter_cargo' => ['nullable', 'string', 'max:255'],
-            'filter_partido' => ['nullable', 'string', 'max:255'],
-            'filter_profesion' => ['nullable', 'string', 'max:255'],
-            'filter_barrio' => ['nullable', 'string', 'max:255'],
-            'filter_estado' => ['nullable', 'string', 'max:255'],
+            'filter_provincia' => ['nullable', 'array', 'max:500'],
+            'filter_provincia.*' => ['string', 'max:255'],
+            'filter_municipio' => ['nullable', 'array', 'max:500'],
+            'filter_municipio.*' => ['string', 'max:255'],
+            'filter_tipo' => ['nullable', 'array', 'max:500'],
+            'filter_tipo.*' => ['string', 'max:255'],
+            'filter_cargo' => ['nullable', 'array', 'max:500'],
+            'filter_cargo.*' => ['string', 'max:255'],
+            'filter_partido' => ['nullable', 'array', 'max:500'],
+            'filter_partido.*' => ['string', 'max:255'],
+            'filter_profesion' => ['nullable', 'array', 'max:500'],
+            'filter_profesion.*' => ['string', 'max:255'],
+            'filter_barrio' => ['nullable', 'array', 'max:500'],
+            'filter_barrio.*' => ['string', 'max:255'],
+            'filter_estado' => ['nullable', 'array', 'max:500'],
+            'filter_estado.*' => ['string', 'max:255'],
             'filter_cumpleanos' => ['nullable', 'date_format:Y-m-d'],
 
             'excluded_contact_ids' => [
@@ -627,24 +635,50 @@ class WhatsAppController extends Controller
                 'barrio',
                 'estado',
             ] as $field) {
-                $value = trim((string) ($validated["filter_{$field}"] ?? ''));
+                $rawValue = $validated["filter_{$field}"] ?? [];
+
+                $values = is_array($rawValue)
+                    ? $rawValue
+                    : [$rawValue];
+
+                $values = array_values(array_filter(
+                    array_map(
+                        static fn ($value) => trim((string) $value),
+                        $values
+                    ),
+                    static fn ($value) => $value !== ''
+                ));
 
                 if (
-                    $value !== ''
+                    count($values) > 0
                     && in_array($field, $configuredFilters, true)
                 ) {
-                    $recipients = $recipients->filter(function ($recipient) use ($field, $value) {
-                        $contactValue = (string) ($recipient[$field] ?? '');
-
-                        return $contactValue !== ''
-                            && str_contains(
-                                mb_strtolower($contactValue),
-                                mb_strtolower($value)
+                    $recipients = $recipients->filter(
+                        function ($recipient) use ($field, $values) {
+                            $contactValue = mb_strtolower(
+                                (string) ($recipient[$field] ?? '')
                             );
-                    });
+
+                            if ($contactValue === '') {
+                                return false;
+                            }
+
+                            foreach ($values as $value) {
+                                if (
+                                    str_contains(
+                                        $contactValue,
+                                        mb_strtolower($value)
+                                    )
+                                ) {
+                                    return true;
+                                }
+                            }
+
+                            return false;
+                        }
+                    );
                 }
             }
-
         }
 
         $dedupeRecipientIds = $recipients
@@ -2158,19 +2192,49 @@ class WhatsAppController extends Controller
         $configuredFilters = $template?->filters ?? [];
 
         foreach (self::CONTACT_FILTER_SQL as $field => $expression) {
-            $value = trim((string) ($input["filter_{$field}"] ?? ''));
+            $rawValue = $input["filter_{$field}"] ?? [];
 
-            if ($value !== '' && in_array($field, $configuredFilters, true)) {
-                $query->where(DB::raw($expression), 'ilike', '%'.str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $value).'%');
+            $values = is_array($rawValue)
+                ? $rawValue
+                : [$rawValue];
+
+            $values = array_values(array_filter(
+                array_map(
+                    static fn ($value) => trim((string) $value),
+                    $values
+                ),
+                static fn ($value) => $value !== ''
+            ));
+
+            if (
+                count($values) > 0
+                && in_array($field, $configuredFilters, true)
+            ) {
+                $query->where(function ($subQuery) use ($expression, $values) {
+                    foreach ($values as $value) {
+                        $escapedValue = str_replace(
+                            ['\\', '%', '_'],
+                            ['\\\\', '\\%', '\\_'],
+                            $value
+                        );
+
+                        $subQuery->orWhere(
+                            DB::raw($expression),
+                            'ilike',
+                            '%'.$escapedValue.'%'
+                        );
+                    }
+                });
             }
         }
 
-        $birthday = $this->templateBirthday($template, $input);
-        if ($birthday) {
-            $query->whereMonth('l.fecha_nacimiento', $birthday->month)
-                ->whereDay('l.fecha_nacimiento', $birthday->day);
-        }
+    $birthday = $this->templateBirthday($template, $input);
+
+    if ($birthday) {
+        $query->whereMonth('l.fecha_nacimiento', $birthday->month)
+            ->whereDay('l.fecha_nacimiento', $birthday->day);
     }
+}
 
     // The same template filters over contacts already in memory (the electoral persons).
     private function filterContacts(Collection $contacts, ?WhatsAppTemplate $template, array $input): Collection
@@ -2178,20 +2242,38 @@ class WhatsAppController extends Controller
         $configuredFilters = $template?->filters ?? [];
 
         foreach (array_keys(self::CONTACT_FILTER_SQL) as $field) {
-            $value = trim((string) ($input["filter_{$field}"] ?? ''));
+            $rawValue = $input["filter_{$field}"] ?? [];
+
+            $values = is_array($rawValue)
+                ? $rawValue
+                : [$rawValue];
+
+            $values = array_values(array_filter(
+                array_map(
+                    static fn ($value) => trim((string) $value),
+                    $values
+                ),
+                static fn ($value) => $value !== ''
+            ));
 
             if (
-                $value !== ''
+                count($values) > 0
                 && in_array($field, $configuredFilters, true)
             ) {
-                $contacts = $contacts->filter(function ($contact) use ($field, $value) {
-                    $contactValue = (string) ($contact[$field] ?? '');
+                $contacts = $contacts->filter(function ($contact) use ($field, $values) {
+                    $contactValue = mb_strtolower((string) ($contact[$field] ?? ''));
 
-                    return $contactValue !== ''
-                        && str_contains(
-                            mb_strtolower($contactValue),
-                            mb_strtolower($value)
-                        );
+                    if ($contactValue === '') {
+                        return false;
+                    }
+
+                    foreach ($values as $value) {
+                        if (str_contains($contactValue, mb_strtolower($value))) {
+                            return true;
+                        }
+                    }
+
+                    return false;
                 });
             }
         }
