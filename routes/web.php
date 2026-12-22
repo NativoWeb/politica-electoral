@@ -575,6 +575,9 @@ Route::middleware(['auth', 'password.changed', 'audit'])->group(function () {
             Route::get('/whatsapp/birthdays/history', [WhatsAppController::class, 'birthdayHistory'])
                 ->name('whatsapp.birthdays.history');
 
+            Route::get('/whatsapp/birthdays/range', [WhatsAppController::class, 'birthdayRange'])
+                ->name('whatsapp.birthdays.range');
+
             Route::get('/whatsapp/events/history', [WhatsAppController::class, 'eventHistory'])
                 ->name('whatsapp.events.history');
 

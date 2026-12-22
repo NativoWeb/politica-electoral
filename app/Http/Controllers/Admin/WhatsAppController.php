@@ -1571,6 +1571,206 @@ class WhatsAppController extends Controller
     }
 
     /**
+     * Consulta independiente de cumpleaños por rango de fechas.
+     */
+    public function birthdayRange(Request $request)
+    {
+        $validated = $request->validate([
+            'from' => ['required', 'date_format:Y-m-d'],
+            'to' => ['required', 'date_format:Y-m-d', 'after_or_equal:from'],
+        ]);
+
+        $from = Carbon::createFromFormat('!Y-m-d', $validated['from']);
+        $to = Carbon::createFromFormat('!Y-m-d', $validated['to']);
+
+        $recipients = collect();
+
+        // Personas: solo cuando el usuario tiene acceso a los datos electorales.
+        if ($this->includesPersons()) {
+            $persons = Person::query()
+                ->whereNull('persons.merged_into_id')
+                ->whereNotNull('persons.birth_date')
+                ->with([
+                    'contactPoints' => function ($query) {
+                        $query->where('type', 'mobile')
+                            ->where('is_current', true)
+                            ->orderBy('id');
+                    },
+                ])
+                ->get(['id', 'full_name', 'birth_date']);
+
+            foreach ($persons as $person) {
+                $birthDate = Carbon::parse($person->birth_date);
+                $phone = $person->contactPoints->first();
+
+                $recipients->push([
+                    'id' => 'persona:' . $person->id,
+                    'source_id' => (string) $person->id,
+                    'source' => 'persona',
+                    'name' => $person->full_name,
+                    'birth_date' => $birthDate->toDateString(),
+                    'phone' => $phone
+                        ? ($phone->value_normalized ?: $phone->value_raw ?: '')
+                        : '',
+                ]);
+            }
+        }
+
+        // Líderes: respetar el alcance de campaña del modelo.
+        $leaders = Lider::query()
+            ->whereNotNull('fecha_nacimiento')
+            ->where(function ($query) {
+                $query->whereNull('fallecido')
+                    ->orWhere('fallecido', false);
+            })
+            ->with([
+                'contactos' => function ($query) {
+                    $query->where(function ($contactQuery) {
+                        $contactQuery->whereNull('estado')
+                            ->orWhere('estado', '<>', 'inactivo');
+                    })
+                    ->orderByDesc('principal')
+                    ->orderBy('id');
+                },
+            ])
+            ->get([
+                'id',
+                'nombre',
+                'fecha_nacimiento',
+                'telefono',
+            ]);
+
+        foreach ($leaders as $leader) {
+            $birthDate = Carbon::parse($leader->fecha_nacimiento);
+
+            $phone = $leader->telefono;
+
+            if ($phone === null || $phone === '' || $phone === '0') {
+                $phone = $leader->contactos->first()?->valor ?? '';
+            }
+
+            $recipients->push([
+                'id' => 'lider:' . $leader->id,
+                'source_id' => (string) $leader->id,
+                'source' => 'lider',
+                'name' => $leader->nombre,
+                'birth_date' => $birthDate->toDateString(),
+                'phone' => $phone,
+            ]);
+        }
+
+        // Identificar los UUID que aparecen en ambos orígenes.
+        $personIds = $recipients
+            ->where('source', 'persona')
+            ->pluck('source_id')
+            ->unique()
+            ->values();
+
+        $leaderIds = $recipients
+            ->where('source', 'lider')
+            ->pluck('source_id')
+            ->unique()
+            ->values();
+
+        $ambiguousIds = collect();
+
+        if ($personIds->isNotEmpty()) {
+            $ambiguousIds = $ambiguousIds->merge(
+                DB::table('lideres')
+                    ->whereIn('id', $personIds)
+                    ->pluck('id')
+            );
+        }
+
+        if (!$this->includesPersons()) {
+            $ambiguousIds = $ambiguousIds->merge($leaderIds);
+        } elseif ($leaderIds->isNotEmpty()) {
+            $ambiguousIds = $ambiguousIds->merge(
+                DB::table('persons')
+                    ->whereIn('id', $leaderIds)
+                    ->pluck('id')
+            );
+        }
+
+        $ambiguousIds = $ambiguousIds->unique()->flip();
+
+        // Consultar los antecedentes de cumpleaños de la campaña actual.
+        $candidateIds = $recipients
+            ->reject(fn ($recipient) => $ambiguousIds->has($recipient['source_id']))
+            ->pluck('source_id')
+            ->unique()
+            ->values();
+
+        $idsWithWhatsAppRecord = collect();
+
+        if ($candidateIds->isNotEmpty()) {
+            $idsWithWhatsAppRecord = DB::table('whatsapp_send_recipients as recipients')
+                ->join(
+                    'whatsapp_sends as sends',
+                    'sends.id',
+                    '=',
+                    'recipients.whatsapp_send_id'
+                )
+                ->where('sends.campaign_id', $this->ownCampaignId())
+                ->where('sends.campaign_type', 'birthday')
+                ->whereIn('recipients.person_id', $candidateIds)
+                ->distinct()
+                ->pluck('recipients.person_id')
+                ->flip();
+        }
+
+        // Generar las fechas de cumpleaños que caen dentro del rango.
+        $results = collect();
+
+        for ($date = $from->copy(); $date->lte($to); $date->addDay()) {
+            foreach ($recipients as $recipient) {
+                $birthDate = Carbon::parse($recipient['birth_date']);
+
+                $matches = $birthDate->format('m-d') === $date->format('m-d');
+
+                // Quienes nacieron el 29 de febrero cumplen el 28
+                // cuando el año consultado no es bisiesto.
+                if (
+                    $birthDate->format('m-d') === '02-29'
+                    && !$date->isLeapYear()
+                    && $date->format('m-d') === '02-28'
+                ) {
+                    $matches = true;
+                }
+
+                if (!$matches) {
+                    continue;
+                }
+
+                $results->push([
+                    'id' => $recipient['id'],
+                    'name' => $recipient['name'],
+                    'birth_date' => $recipient['birth_date'],
+                    'birthday_date' => $date->toDateString(),
+                    'phone' => $recipient['phone'],
+                    'whatsapp_record' => !$ambiguousIds->has($recipient['source_id'])
+                        && $idsWithWhatsAppRecord->has($recipient['source_id']),
+                ]);
+            }
+        }
+
+        $results = $results
+            ->sortBy([
+                ['birthday_date', 'asc'],
+                ['name', 'asc'],
+            ])
+            ->values();
+
+        return response()->json([
+            'from' => $from->toDateString(),
+            'to' => $to->toDateString(),
+            'total' => $results->count(),
+            'with_whatsapp_record' => $results->where('whatsapp_record', true)->count(),
+            'without_whatsapp_record' => $results->where('whatsapp_record', false)->count(),
+            'recipients' => $results,
+        ]);
+    }
+    /**
      * Historial de eventos para una fecha concreta.
      * Ruta web: /admin/whatsapp/events/history?date=YYYY-MM-DD
      */

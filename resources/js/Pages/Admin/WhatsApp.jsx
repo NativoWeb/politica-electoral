@@ -252,8 +252,9 @@ function HistoryExportActions({
     type,
     exporting,
     onExport,
+    disabled: externallyDisabled = false,
 }) {
-    const disabled = Boolean(exporting);
+    const disabled = Boolean(exporting) || externallyDisabled;
 
     return (
         <div className="flex items-center gap-2">
@@ -377,6 +378,16 @@ export default function WhatsApp({
     const [birthdayHistory, setBirthdayHistory] = useState(null);
     const [birthdayHistoryLoading, setBirthdayHistoryLoading] = useState(false);
     const [birthdayHistoryError, setBirthdayHistoryError] = useState('');
+
+    // Consulta independiente de cumpleaños por rango.
+    const [birthdayRangeFrom, setBirthdayRangeFrom] = useState('');
+    const [birthdayRangeTo, setBirthdayRangeTo] = useState('');
+    const [birthdayRangeResults, setBirthdayRangeResults] = useState(null);
+    const [birthdayRangeLoading, setBirthdayRangeLoading] = useState(false);
+    const [birthdayRangeError, setBirthdayRangeError] = useState('');
+    const [birthdayRangeExporting, setBirthdayRangeExporting] = useState('');
+    const [birthdayRangeExportError, setBirthdayRangeExportError] = useState('');
+
     const [historyFicha, setHistoryFicha] = useState(null);
     const [historyFichaFeedback, setHistoryFichaFeedback] = useState(null);
 
@@ -1014,6 +1025,58 @@ export default function WhatsApp({
         }
     };
 
+    const loadBirthdayRange = async () => {
+        if (!birthdayRangeFrom || !birthdayRangeTo) {
+            setBirthdayRangeError('Selecciona las fechas de inicio y fin.');
+            setBirthdayRangeResults(null);
+            return;
+        }
+
+        if (birthdayRangeTo < birthdayRangeFrom) {
+            setBirthdayRangeError('La fecha Hasta no puede ser anterior a Desde.');
+            setBirthdayRangeResults(null);
+            return;
+        }
+
+        setBirthdayRangeLoading(true);
+        setBirthdayRangeError('');
+        setBirthdayRangeResults(null);
+        setBirthdayRangeExportError('');
+
+        try {
+            const params = new URLSearchParams({
+                from: birthdayRangeFrom,
+                to: birthdayRangeTo,
+            });
+
+            const response = await fetch(
+                `/admin/whatsapp/birthdays/range?${params.toString()}`,
+                {
+                    method: 'GET',
+                    headers: {
+                        Accept: 'application/json',
+                        'X-Requested-With': 'XMLHttpRequest',
+                    },
+                }
+            );
+
+            const data = await response.json();
+
+            if (!response.ok) {
+                throw new Error(
+                    data?.message ?? 'No fue posible consultar los cumpleaños.'
+                );
+            }
+
+            setBirthdayRangeResults(data);
+        } catch (error) {
+            setBirthdayRangeError(
+                error?.message ?? 'Ocurrió un error consultando los cumpleaños.'
+            );
+        } finally {
+            setBirthdayRangeLoading(false);
+        }
+    };
     const loadEventHistory = async () => {
         if (!eventHistoryDate) {
             setEventHistoryError('Selecciona una fecha para consultar.');
@@ -1420,6 +1483,47 @@ export default function WhatsApp({
         }
     };
 
+    const handleBirthdayRangeExport = async ({ format }) => {
+        if (!birthdayRangeResults) return;
+
+        setBirthdayRangeExportError('');
+        setBirthdayRangeExporting(format);
+
+        try {
+            const reportModule = format === 'pdf'
+                ? await import('./whatsappBirthdayRangePdf')
+                : await import('./whatsappBirthdayRangeExcel');
+
+            const reportOptions = {
+                results: birthdayRangeResults,
+                from: birthdayRangeFrom,
+                to: birthdayRangeTo,
+            };
+
+            const blob = format === 'pdf'
+                ? reportModule.createBirthdayRangePdfBlob(reportOptions)
+                : await reportModule.createBirthdayRangeExcelBlob(reportOptions);
+
+            const filename = `cumpleanos_rango_${birthdayRangeFrom}_${birthdayRangeTo}.${format}`;
+
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement('a');
+
+            link.href = url;
+            link.download = filename;
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+            URL.revokeObjectURL(url);
+        } catch (error) {
+            console.error('No fue posible generar el reporte de cumpleaños.', error);
+            setBirthdayRangeExportError(
+                'No fue posible generar el archivo. Intenta nuevamente.'
+            );
+        } finally {
+            setBirthdayRangeExporting('');
+        }
+    };
     const canSend =
         Boolean(selectedTemplate) &&
         selectedCount > 0 &&
@@ -2348,6 +2452,204 @@ export default function WhatsApp({
                                             </table>
                                         </div>
                                     </>
+                                )}
+                            </div>
+                        )}
+
+                                                {/* Consulta de cumpleaños por rango */}
+                        {isBirthdayTemplate && birthdayMode === 'history' && (
+                            <div className="mt-6 space-y-5 rounded-xl border border-[var(--color-line)] bg-gray-50/70 p-4 lg:p-5">
+                                <div>
+                                    <h3 className="text-[17px] font-extrabold text-[var(--color-ink)]">
+                                        Consulta de cumpleaños por rango
+                                    </h3>
+                                    <p className="mt-1 text-[12px] text-[var(--color-ink-soft)]">
+                                        Consulta los cumpleaños de personas y líderes entre dos fechas.
+                                    </p>
+                                </div>
+
+                                <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
+                                    <div>
+                                        <label
+                                            htmlFor="birthday-range-from"
+                                            className="mb-1 block text-[13px] font-bold text-[var(--color-ink-soft)]"
+                                        >
+                                            Desde
+                                        </label>
+                                        <input
+                                            id="birthday-range-from"
+                                            type="date"
+                                            value={birthdayRangeFrom}
+                                            disabled={birthdayRangeLoading}
+                                            onChange={(event) => {
+                                                setBirthdayRangeFrom(event.target.value);
+                                                setBirthdayRangeResults(null);
+                                                setBirthdayRangeError('');
+                                                setBirthdayRangeExportError('');
+                                            }}
+                                            className="min-h-[44px] w-full rounded-lg border border-[var(--color-line-strong)] bg-white px-3 py-2.5 text-[15px] text-[var(--color-ink)]"
+                                        />
+                                    </div>
+
+                                    <div>
+                                        <label
+                                            htmlFor="birthday-range-to"
+                                            className="mb-1 block text-[13px] font-bold text-[var(--color-ink-soft)]"
+                                        >
+                                            Hasta
+                                        </label>
+                                        <input
+                                            id="birthday-range-to"
+                                            type="date"
+                                            value={birthdayRangeTo}
+                                            disabled={birthdayRangeLoading}
+                                            onChange={(event) => {
+                                                setBirthdayRangeTo(event.target.value);
+                                                setBirthdayRangeResults(null);
+                                                setBirthdayRangeError('');
+                                                setBirthdayRangeExportError('');
+                                            }}
+                                            min={birthdayRangeFrom || undefined}
+                                            className="min-h-[44px] w-full rounded-lg border border-[var(--color-line-strong)] bg-white px-3 py-2.5 text-[15px] text-[var(--color-ink)]"
+                                        />
+                                    </div>
+
+                                    <button
+                                        type="button"
+                                        onClick={loadBirthdayRange}
+                                        disabled={
+                                            birthdayRangeLoading ||
+                                            !birthdayRangeFrom ||
+                                            !birthdayRangeTo ||
+                                            birthdayRangeTo < birthdayRangeFrom
+                                        }
+                                        className="min-h-[44px] rounded-lg bg-[var(--color-primary)] px-5 py-2.5 text-[13px] font-bold text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+                                    >
+                                        {birthdayRangeLoading ? 'Consultando...' : 'Consultar'}
+                                    </button>
+                                </div>
+
+                                {birthdayRangeError && (
+                                    <p role="alert" className="text-[12px] font-medium text-red-600">
+                                        {birthdayRangeError}
+                                    </p>
+                                )}
+
+                                {birthdayRangeResults && (
+                                    <div className="space-y-4">
+                                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                                            {[
+                                                {
+                                                    label: 'Total de cumpleaños',
+                                                    value: birthdayRangeResults.total,
+                                                },
+                                                {
+                                                    label: 'Con registro de envío',
+                                                    value: birthdayRangeResults.with_whatsapp_record,
+                                                },
+                                                {
+                                                    label: 'Sin registro de envío',
+                                                    value: birthdayRangeResults.without_whatsapp_record,
+                                                },
+                                            ].map((item) => (
+                                                <div
+                                                    key={item.label}
+                                                    className="rounded-xl border border-[var(--color-line)] bg-white p-4"
+                                                >
+                                                    <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--color-ink-soft)]">
+                                                        {item.label}
+                                                    </p>
+                                                    <p className="mt-1 text-2xl font-extrabold tabular-nums text-[var(--color-ink)]">
+                                                        {item.value ?? 0}
+                                                    </p>
+                                                </div>
+                                            ))}
+                                        </div>
+
+                                        <div className="space-y-2">
+                                            <div className="flex flex-col gap-3 rounded-xl border border-[var(--color-line)] bg-white px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+                                                <p className="text-[12px] text-[var(--color-ink-soft)]">
+                                                    Resultados: <strong>{birthdayRangeResults.total ?? 0}</strong>
+                                                </p>
+
+                                                <HistoryExportActions
+                                                    history={birthdayRangeResults}
+                                                    recipients={birthdayRangeResults.recipients ?? []}
+                                                    statusFilter="todos"
+                                                    type="cumpleanos-rango"
+                                                    exporting={birthdayRangeExporting}
+                                                    onExport={handleBirthdayRangeExport}
+                                                    disabled={birthdayRangeLoading}
+                                                />
+                                            </div>
+
+                                            {birthdayRangeExportError && (
+                                                <p role="alert" className="text-[11px] font-medium text-red-600">
+                                                    {birthdayRangeExportError}
+                                                </p>
+                                            )}
+                                        </div>
+
+                                        <div className="overflow-x-auto rounded-xl border border-[var(--color-line)] bg-white">
+                                            <table className="w-full min-w-[850px] text-left">
+                                                <thead>
+                                                    <tr className="border-b border-[var(--color-line)] bg-gray-50">
+                                                        {[
+                                                            'Nombre',
+                                                            'Celular',
+                                                            'Fecha de nacimiento',
+                                                            'Fecha de cumpleaños',
+                                                            'Registro de WhatsApp',
+                                                        ].map((heading) => (
+                                                            <th
+                                                                key={heading}
+                                                                className="px-4 py-3 text-[12px] font-bold uppercase tracking-wider text-[var(--color-ink-soft)]"
+                                                            >
+                                                                {heading}
+                                                            </th>
+                                                        ))}
+                                                    </tr>
+                                                </thead>
+                                                <tbody>
+                                                    {birthdayRangeResults.recipients?.length > 0 ? (
+                                                        birthdayRangeResults.recipients.map((recipient) => (
+                                                            <tr
+                                                                key={recipient.id}
+                                                                className="border-b border-[var(--color-line)] last:border-b-0"
+                                                            >
+                                                                <td className="px-4 py-3 text-[13px] font-semibold text-[var(--color-ink)]">
+                                                                    {recipient.name}
+                                                                </td>
+                                                                <td className="px-4 py-3 text-[13px] text-[var(--color-ink)]">
+                                                                    {recipient.phone || 'Sin celular registrado'}
+                                                                </td>
+                                                                <td className="px-4 py-3 text-[13px] text-[var(--color-ink)]">
+                                                                    {formatBirthDate(recipient.birth_date)}
+                                                                </td>
+                                                                <td className="px-4 py-3 text-[13px] text-[var(--color-ink)]">
+                                                                    {formatBirthDate(recipient.birthday_date)}
+                                                                </td>
+                                                                <td className="px-4 py-3 text-[13px] text-[var(--color-ink)]">
+                                                                    {recipient.whatsapp_record
+                                                                        ? 'Con registro de envío'
+                                                                        : 'Sin registro de envío'}
+                                                                </td>
+                                                            </tr>
+                                                        ))
+                                                    ) : (
+                                                        <tr>
+                                                            <td
+                                                                colSpan={5}
+                                                                className="px-4 py-8 text-center text-[12px] text-[var(--color-ink-faint)]"
+                                                            >
+                                                                No se encontraron cumpleaños en el rango consultado.
+                                                            </td>
+                                                        </tr>
+                                                    )}
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                    </div>
                                 )}
                             </div>
                         )}
