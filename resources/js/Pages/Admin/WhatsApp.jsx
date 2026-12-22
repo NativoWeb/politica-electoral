@@ -1967,8 +1967,8 @@ export default function WhatsApp({
                                         )}
 
                                         {visibleConfiguredFilters.length > 0 && (
-                                            <div className="overflow-hidden rounded-xl border border-[var(--color-line)] bg-white shadow-sm">
-                                                <div className="border-b-4 border-[var(--color-accent)] bg-[var(--color-primary)] px-4 py-3.5 text-white lg:px-5">
+                                            <div className="overflow-visible rounded-xl border border-[var(--color-line)] bg-white shadow-sm">
+                                                <div className="rounded-t-xl border-b-4 border-[var(--color-accent)] bg-[var(--color-primary)] px-4 py-3.5 text-white lg:px-5">
                                                     <h3 className="text-[16px] font-extrabold tracking-wide">
                                                         Filtrar destinatarios
                                                     </h3>
