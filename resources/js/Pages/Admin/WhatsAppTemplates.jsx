@@ -17,6 +17,7 @@ const availableFilters = [
     { value: 'barrio', label: 'Barrio' },
     { value: 'estado', label: 'Estado' },
     { value: 'cumpleanos', label: 'Cumpleaños' },
+    { value: 'referidos', label: 'Tienen personas referidas' },
 ];
 
 const emptyForm = {

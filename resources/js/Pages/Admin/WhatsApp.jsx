@@ -35,6 +35,7 @@ const FILTER_LABELS = {
     barrio: 'Barrio',
     estado: 'Estado',
     cumpleanos: 'CumpleaÃ±os',
+    referidos: 'Tienen personas referidas',
 };
 
 const FILTER_ORDER = Object.keys(FILTER_LABELS);
@@ -382,7 +383,7 @@ export default function WhatsApp({
         FILTER_ORDER.forEach((key) => {
             const value = filters[`filter_${key}`] ?? '';
 
-            initial[key] = key === 'cumpleanos'
+            initial[key] = ['cumpleanos', 'referidos'].includes(key)
                 ? value
                 : Array.isArray(value)
                     ? value
@@ -658,7 +659,7 @@ export default function WhatsApp({
             Object.fromEntries(
                 FILTER_ORDER.map((key) => [
                     key,
-                    key === 'cumpleanos' ? '' : [],
+                    ['cumpleanos', 'referidos'].includes(key) ? '' : [],
                 ])
             )
         );
@@ -712,7 +713,7 @@ export default function WhatsApp({
                 ? ''
                 : values[key];
 
-            if (key === 'cumpleanos') {
+            if (['cumpleanos', 'referidos'].includes(key)) {
                 if (value !== undefined && value !== null && String(value).trim()) {
                     params[`filter_${key}`] = String(value).trim();
                 }
@@ -765,7 +766,7 @@ export default function WhatsApp({
 
     const handleFilterValueChange = (key, value) => {
         setFilterValues((current) => {
-            if (key === 'cumpleanos') {
+            if (['cumpleanos', 'referidos'].includes(key)) {
                 return {
                     ...current,
                     [key]: value,
@@ -1987,7 +1988,21 @@ export default function WhatsApp({
                                                                 {FILTER_LABELS[key]}
                                                             </label>
 
-                                                            {key === 'cumpleanos' ? (
+                                                            {key === 'referidos' ? (
+                                                                <input
+                                                                    id={`filter-${key}`}
+                                                                    type="number"
+                                                                    min="0"
+                                                                    step="1"
+                                                                    inputMode="numeric"
+                                                                    value={filterValues[key] ?? ''}
+                                                                    placeholder="Mínimo de referidos"
+                                                                    onChange={(event) =>
+                                                                        handleFilterValueChange(key, event.target.value)
+                                                                    }
+                                                                    className="min-h-[44px] w-full rounded-lg border border-[var(--color-line-strong)] bg-gray-50 px-3 py-2.5 text-[15px] text-[var(--color-ink)] outline-none transition focus:border-[var(--color-primary)] focus:bg-white focus:ring-1 focus:ring-[var(--color-primary)]"
+                                                                />
+                                                            ) : key === 'cumpleanos' ? (
                                                                 <input
                                                                     id={`filter-${key}`}
                                                                     type="date"
@@ -2026,7 +2041,7 @@ export default function WhatsApp({
                                                             const cleared = Object.fromEntries(
                                                                 FILTER_ORDER.map((key) => [
                                                                     key,
-                                                                    key === 'cumpleanos' ? '' : [],
+                                                                    ['cumpleanos', 'referidos'].includes(key) ? '' : [],
                                                                 ])
                                                             );
 

@@ -208,7 +208,7 @@ class WhatsAppController extends Controller
         */
         $persons = $this->filterContacts($persons, $selectedTemplate, $request->all());
         if ($lideres) {
-            $this->applyContactFilters($lideres, $selectedTemplate, $request->all());
+            $this->applyContactFilters($lideres, $selectedTemplate, $request->all(), $user);
         }
 
         // The page comes from SQL: a campaign has tens of thousands of lideres. The electoral persons (only for the
@@ -371,6 +371,7 @@ class WhatsAppController extends Controller
                 'filter_barrio' => $request->input('filter_barrio', ''),
                 'filter_estado' => $request->input('filter_estado', ''),
                 'filter_cumpleanos' => $request->input('filter_cumpleanos', ''),
+                'filter_referidos' => $request->input('filter_referidos', ''),
             ],
         ]);
     }
@@ -432,6 +433,7 @@ class WhatsAppController extends Controller
             'filter_estado' => ['nullable', 'array', 'max:500'],
             'filter_estado.*' => ['string', 'max:255'],
             'filter_cumpleanos' => ['nullable', 'date_format:Y-m-d'],
+            'filter_referidos' => ['nullable', 'integer', 'min:0', 'max:50000'],
 
             'excluded_contact_ids' => [
                 'nullable',
@@ -595,8 +597,17 @@ class WhatsAppController extends Controller
 
             if (!$selectAllMatching) {
                 $query->whereIn('l.id', $validated['contact_ids'] ?? []);
+
+                if (
+                    in_array('referidos', $template->filters ?? [], true)
+                    && isset($validated['filter_referidos'])
+                ) {
+                    $this->applyContactFilters($query, $template, [
+                        'filter_referidos' => $validated['filter_referidos'],
+                    ], $user);
+                }
             } else {
-                $this->applyContactFilters($query, $template, $validated);
+                $this->applyContactFilters($query, $template, $validated, $user);
 
                 // Counted BEFORE reading: «select all» over a whole city must not load tens of thousands of fichas. It counts
                 // phones (a number shared by two fichas is one recipient, as the dedupe below keeps one), and the ones
@@ -2272,7 +2283,7 @@ class WhatsAppController extends Controller
 
     // The template's filters (filter_provincia...: the value contains the text, ignoring case) and its birthday,
     // over the lideres query.
-    private function applyContactFilters(QueryBuilder $query, ?WhatsAppTemplate $template, array $input): void
+    private function applyContactFilters(QueryBuilder $query, ?WhatsAppTemplate $template, array $input, $user): void
     {
         $configuredFilters = $template?->filters ?? [];
 
@@ -2313,7 +2324,42 @@ class WhatsAppController extends Controller
             }
         }
 
-    $birthday = $this->templateBirthday($template, $input);
+        $rawMinReferidos = $input['filter_referidos'] ?? null;
+        $minReferidos = is_scalar($rawMinReferidos)
+            ? filter_var($rawMinReferidos, FILTER_VALIDATE_INT)
+            : false;
+
+        if (
+            in_array('referidos', $configuredFilters, true)
+            && $minReferidos !== false
+            && $minReferidos >= 0
+        ) {
+            $referidosQuery = DB::table('lideres as r')
+                ->where('r.is_active', true)
+                ->whereNotNull('r.referente_documento')
+                ->where('r.referente_documento', '!=', '')
+                ->groupBy('r.campaign_id', 'r.referente_documento')
+                ->select('r.campaign_id', 'r.referente_documento')
+                ->selectRaw('COUNT(*) as total_referidos');
+
+            $this->restrictToUserTerritory(
+                $referidosQuery,
+                $user,
+                'r.geographic_unit_id'
+            );
+
+            $query->leftJoinSub($referidosQuery, 'rc', function ($join) {
+                $join->on('rc.campaign_id', '=', 'l.campaign_id')
+                    ->on('rc.referente_documento', '=', 'l.cedula');
+            });
+
+            $query->whereRaw(
+                'COALESCE(rc.total_referidos, 0) >= ?',
+                [$minReferidos]
+            );
+        }
+
+        $birthday = $this->templateBirthday($template, $input);
 
     if ($birthday) {
         $query->whereMonth('l.fecha_nacimiento', $birthday->month)
