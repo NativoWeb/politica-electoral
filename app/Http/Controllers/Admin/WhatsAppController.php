@@ -737,6 +737,7 @@ class WhatsAppController extends Controller
         $campaignType = match ($template->meta_name) {
             'oscarfc' => 'birthday',
             'invitacion_evento' => 'event',
+            'navidad_jojo' => 'christmas',
             default => null,
         };
 
@@ -1154,12 +1155,12 @@ class WhatsAppController extends Controller
      * Actualización de estado protegida para n8n.
      */
 
-    
+
     /**
      * Actualiza el estado de un destinatario usando el teléfono recibido desde Meta.
      */
 
-    
+
     public function updateRecipientStatusByPhone(Request $request)
     {
         if (!$this->hasValidBirthdayToken($request)) {
@@ -1167,7 +1168,7 @@ class WhatsAppController extends Controller
                 'message' => 'No autorizado.',
             ], 401);
         }
-    
+
         $validated = $request->validate([
             'phone' => ['required', 'string', 'max:30'],
             'status' => ['required', 'in:sent,delivered,read,failed'],
@@ -1178,21 +1179,21 @@ class WhatsAppController extends Controller
             'title' => ['nullable', 'string', 'max:1000'],
             'message' => ['nullable', 'string', 'max:10000'],
         ]);
-    
+
         $phoneDigits = preg_replace('/\D+/', '', $validated['phone']);
-        
+
         // Quitar el indicativo colombiano únicamente si tiene 12 dígitos.
         if (strlen($phoneDigits) === 12 && str_starts_with($phoneDigits, '57')) {
             $phoneDigits = substr($phoneDigits, 2);
         }
-    
+
         if ($phoneDigits === '') {
             return response()->json([
                 'success' => false,
                 'message' => 'No se recibió un número de teléfono válido.',
             ], 422);
         }
-    
+
         // Buscar coincidencia exacta del teléfono,
         // quitando el indicativo colombiano 57 cuando corresponda.
         $recipient = WhatsAppSendRecipient::query()
@@ -1222,17 +1223,17 @@ class WhatsAppController extends Controller
             ->orderByDesc('created_at')
             ->orderByDesc('id')
             ->first();
-        
+
         if (!$recipient) {
             return response()->json([
                 'success' => false,
                 'message' => 'No se encontró un destinatario pendiente para ese teléfono.',
             ], 404);
         }
-    
+
         // Detectar automáticamente teléfonos incompletos.
         $phoneIsInvalid = strlen($phoneDigits) !== 10;
-    
+
         if ($phoneIsInvalid) {
             $newStatus = 'error';
             $errorReason = 'Número de teléfono mal escrito o incompleto.';
@@ -1243,31 +1244,31 @@ class WhatsAppController extends Controller
                 'read' => 'leido',
                 'failed' => 'error',
             };
-    
+
             $errorReason = null;
-    
+
             if ($validated['status'] === 'failed') {
                 $errorReason = $validated['error_reason']
                     ?? data_get($validated, 'error_data.details')
                     ?? $validated['title']
                     ?? $validated['message']
                     ?? null;
-    
+
                 $errorReason = is_string($errorReason)
                     ? trim($errorReason)
                     : null;
-    
+
                 if ($errorReason === '') {
                     $errorReason = null;
                 }
             }
         }
-    
+
         $recipient->update([
             'status' => $newStatus,
             'error_reason' => $errorReason,
         ]);
-    
+
         return response()->json([
             'success' => true,
             'recipient_id' => $recipient->id,
@@ -1278,7 +1279,7 @@ class WhatsAppController extends Controller
             'error_reason' => $recipient->error_reason,
         ]);
     }
-    
+
     /**
      * Guarda el mensaje final y la imagen generados por n8n.
      *
@@ -1361,6 +1362,11 @@ class WhatsAppController extends Controller
             !(
                 $send->campaign_type === 'event'
                 && $metaName === 'invitacion_evento'
+            )
+            &&
+            !(
+                $send->campaign_type === 'christmas'
+                && $metaName === 'navidad_jojo'
             )
         ) {
             return response()->json([
@@ -1850,6 +1856,80 @@ class WhatsAppController extends Controller
         ]);
     }
 
+    /**
+     * Ruta web: /admin/whatsapp/christmas/history?date=YYYY-MM-DD
+     */
+    public function christmasHistory(Request $request)
+    {
+        $validated = $request->validate([
+            'date' => ['nullable', 'date_format:Y-m-d'],
+        ]);
+
+        $date = $validated['date']
+            ?? Carbon::now('America/Bogota')->toDateString();
+
+        $sends = WhatsAppSend::query()
+            ->with([
+                'template:id,name,meta_name',
+                'recipients:id,whatsapp_send_id,person_id,name,phone,status,error_reason,message_text,created_at,updated_at',
+            ])
+            ->where('campaign_id', $this->ownCampaignId())
+            ->where('campaign_type', 'christmas')
+            ->whereDate('campaign_date', $date)
+            ->whereHas('template', function ($query) {
+                $query->where('meta_name', 'navidad_jojo');
+            })
+            ->orderBy('id')
+            ->get();
+
+        $historySources = $this->historyRecipientSources(
+            $sends->flatMap(fn (WhatsAppSend $send) => $send->recipients)
+        );
+
+        $recipients = $sends
+            ->flatMap(function (WhatsAppSend $send) use ($historySources) {
+                return $send->recipients->map(function (
+                    WhatsAppSendRecipient $recipient
+                ) use ($send, $historySources) {
+                    $source = $historySources[$recipient->id] ?? [];
+
+                    return [
+                        'id' => $recipient->id,
+                        'person_id' => $recipient->person_id,
+                        'person_source' => $source['person_source'] ?? null,
+                        'person_type' => $source['person_type'] ?? null,
+                        'send_id' => $send->id,
+                        'name' => $recipient->name,
+                        'phone' => $recipient->phone,
+                        'status' => $recipient->status,
+                        'error_reason' => $recipient->error_reason,
+                        'message_text' => $recipient->message_text,
+                        'image_url' => $send->image_url,
+                        'campaign_date' => $this->dateValue(
+                            $send->campaign_date
+                        ),
+                        'created_at' => $recipient->created_at,
+                        'updated_at' => $recipient->updated_at,
+                    ];
+                });
+            })
+            ->values();
+
+        return response()->json([
+            'date' => $date,
+            'campaigns_count' => $sends->count(),
+            'recipients_count' => $recipients->count(),
+            'summary' => [
+                'pendiente' => $recipients->where('status', 'pendiente')->count(),
+                'enviando' => $recipients->where('status', 'enviando')->count(),
+                'enviado' => $recipients->where('status', 'enviado')->count(),
+                'leido' => $recipients->where('status', 'leido')->count(),
+                'error' => $recipients->where('status', 'error')->count(),
+            ],
+            'recipients' => $recipients,
+        ]);
+    }
+
     public function updateHistoryRecipientPhone(Request $request, int $recipientId)
     {
         $validated = $request->validate([
@@ -1885,6 +1965,11 @@ class WhatsAppController extends Controller
                                     $eventQuery->where('campaign_type', 'event')
                                         ->whereHas('template', fn ($templateQuery) => $templateQuery
                                             ->where('meta_name', 'invitacion_evento'));
+                                })
+                                ->orWhere(function ($christmasQuery) {
+                                    $christmasQuery->where('campaign_type', 'christmas')
+                                        ->whereHas('template', fn ($templateQuery) => $templateQuery
+                                            ->where('meta_name', 'navidad_jojo'));
                                 });
                         });
                 })
