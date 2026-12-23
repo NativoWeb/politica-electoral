@@ -829,8 +829,12 @@ export default function WhatsAppTemplates({ templates = [] }) {
                             </label>
 
                             {Object.keys(form.errors).length > 0 && (
-                                <div className="rounded-lg bg-red-50 p-3 text-[10px] text-red-600">
-                                    Revisa los campos marcados anteriormente.
+                                <div className="rounded-lg bg-red-50 p-3 text-xs text-red-600">
+                                    {Object.entries(form.errors).map(([field, message]) => (
+                                        <p key={field}>
+                                            <strong>{field}:</strong> {message}
+                                        </p>
+                                    ))}
                                 </div>
                             )}
 

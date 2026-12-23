@@ -23,6 +23,7 @@ class WhatsAppTemplateController extends Controller
         'barrio',
         'estado',
         'cumpleanos',
+        'referidos',
     ];
 
     // Templates belong to the user's own campaign; another campaign's template does not exist for them.
