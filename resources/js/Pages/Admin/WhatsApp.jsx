@@ -1,4 +1,4 @@
-﻿import AppLayout from '@/Layouts/AppLayout';
+import AppLayout from '@/Layouts/AppLayout';
 import ConfirmDialog from '@/Components/ConfirmDialog';
 import { Head, router } from '@inertiajs/react';
 import VotanteDetail from '@/Components/VotanteDetail';
@@ -31,10 +31,10 @@ const FILTER_LABELS = {
     tipo: 'Tipo',
     cargo: 'Cargo',
     partido: 'Partido',
-    profesion: 'ProfesiÃ³n',
+    profesion: 'Profesión',
     barrio: 'Barrio',
     estado: 'Estado',
-    cumpleanos: 'CumpleaÃ±os',
+    cumpleanos: 'Cumpleaños',
     referidos: 'Tienen personas referidas',
 };
 
@@ -42,10 +42,10 @@ const FILTER_ORDER = Object.keys(FILTER_LABELS);
 const COST_PER_WHATSAPP_MESSAGE_USD = 0.0125;
 const WHATSAPP_STATUS_DESCRIPTIONS = {
     'Enviados': 'Mensajes entregados correctamente al destinatario.',
-    'LeÃ­dos': 'Mensajes que el destinatario ya leyÃ³.',
+    'Leídos': 'Mensajes que el destinatario ya leyó.',
     'Con error': 'Mensajes que no pudieron entregarse.',
-    'Pendientes': 'Mensajes que aÃºn esperan ser enviados.',
-    'En curso': 'Mensajes cuyo envÃ­o estÃ¡ en proceso.',
+    'Pendientes': 'Mensajes que aún esperan ser enviados.',
+    'En curso': 'Mensajes cuyo envío está en proceso.',
 };
 
 const normalizeStatus = (status) => String(status ?? '').toLowerCase();
@@ -157,7 +157,7 @@ const FILTER_VALUE_KEYS = {
     tipo: ['tipo', 'type'],
     cargo: ['cargo', 'position'],
     partido: ['partido', 'party'],
-    profesion: ['profesion', 'profesiÃ³n', 'profession'],
+    profesion: ['profesion', 'profesión', 'profession'],
     barrio: ['barrio', 'neighborhood'],
     estado: ['estado', 'status'],
 };
@@ -243,7 +243,7 @@ function FilterCombobox({
                                 onClick={() => onChange(selected)}
                                 className="font-bold text-[var(--color-ink-faint)] hover:text-red-600"
                             >
-                                Ã—
+                                ×
                             </button>
                         </span>
                     ))}
@@ -275,7 +275,7 @@ function FilterCombobox({
 
                                         {isSelected && (
                                             <span className="font-bold text-[var(--color-primary)]">
-                                                âœ“
+                                                ✓
                                             </span>
                                         )}
                                     </button>
@@ -352,7 +352,7 @@ export default function WhatsApp({
     duplicate_contact_ids: serverDuplicateContactIds = [],
 }) {
 
-       // AnalÃ­ticas de WhatsApp
+       // Analíticas de WhatsApp
     const initialAnalyticsPeriod = getISOWeekInfo();
 
     const [analyticsOpen, setAnalyticsOpen] = useState(false);
@@ -412,7 +412,7 @@ export default function WhatsApp({
     // Today's birthday greeting already went out: the server's question, answered in a dialog.
     const [repeatQuestion, setRepeatQuestion] = useState('');
 
-    // Se conserva el sondeo para evitar preparar otro envÃ­o mientras
+    // Se conserva el sondeo para evitar preparar otro envío mientras
     // el actual sigue en progreso. Ya no se muestra la tabla de seguimiento.
     const [sendTracking, setSendTracking] = useState([]);
     const [isTrackingActive, setIsTrackingActive] = useState(false);
@@ -435,7 +435,7 @@ export default function WhatsApp({
     const [birthdayHistoryLoading, setBirthdayHistoryLoading] = useState(false);
     const [birthdayHistoryError, setBirthdayHistoryError] = useState('');
 
-    // Consulta independiente de cumpleaÃ±os por rango.
+    // Consulta independiente de cumpleaños por rango.
     const [birthdayRangeFrom, setBirthdayRangeFrom] = useState('');
     const [birthdayRangeTo, setBirthdayRangeTo] = useState('');
     const [birthdayRangeResults, setBirthdayRangeResults] = useState(null);
@@ -476,7 +476,7 @@ export default function WhatsApp({
         { value: 'todos', label: 'Todos los estados' },
         { value: 'pendiente', label: 'Pendiente' },
         { value: 'enviado', label: 'Enviado' },
-        { value: 'leido', label: 'LeÃ­do' },
+        { value: 'leido', label: 'Leído' },
         { value: 'error', label: 'Error' },
     ];
 
@@ -520,8 +520,8 @@ export default function WhatsApp({
         return FILTER_ORDER.filter((key) => savedFilters.includes(key));
     }, [selectedTemplate]);
 
-    // Para oscarfc se conserva el filtro de cumpleaÃ±os existente.
-    // Si otra plantilla configura cumpleaÃ±os, se muestra como filtro dinÃ¡mico.
+    // Para oscarfc se conserva el filtro de cumpleaños existente.
+    // Si otra plantilla configura cumpleaños, se muestra como filtro dinámico.
     const visibleConfiguredFilters = configuredFilters.filter(
         (key) => !(key === 'cumpleanos' && isBirthdayTemplate)
     );
@@ -592,7 +592,7 @@ export default function WhatsApp({
                 );
 
                 if (!response.ok) {
-                    throw new Error('No fue posible consultar el estado del envÃ­o.');
+                    throw new Error('No fue posible consultar el estado del envío.');
                 }
 
                 const data = await response.json();
@@ -613,7 +613,7 @@ export default function WhatsApp({
                 }
             } catch (error) {
                 if (!cancelled) {
-                    console.error('Error consultando estado del envÃ­o:', error);
+                    console.error('Error consultando estado del envío:', error);
                 }
             }
         };
@@ -736,12 +736,12 @@ export default function WhatsApp({
             }
         });
 
-        // Mantener el filtro histÃ³rico de cumpleaÃ±os de oscarfc.
+        // Mantener el filtro histórico de cumpleaños de oscarfc.
         if (isBirthdayTemplate && birthdayValue) {
             const [, month, day] = birthdayValue.split('-');
 
             if (month && day) {
-                // Without the leading zero: Â«01Â» is not an integer for the server.
+                // Without the leading zero: «01» is not an integer for the server.
                 params.birth_month = String(Number(month));
                 params.birth_day = String(Number(day));
             }
@@ -806,7 +806,7 @@ export default function WhatsApp({
 
         if (!file.type.startsWith('image/')) {
             event.target.value = '';
-            setSendError('Selecciona un archivo de imagen vÃ¡lido.');
+            setSendError('Selecciona un archivo de imagen válido.');
             return;
         }
 
@@ -1049,7 +1049,7 @@ export default function WhatsApp({
 
             if (!response.ok) {
                 throw new Error(
-                    data?.message ?? 'No fue posible preparar el envÃ­o.'
+                    data?.message ?? 'No fue posible preparar el envío.'
                 );
             }
 
@@ -1057,16 +1057,16 @@ export default function WhatsApp({
 
             if (!sendId) {
                 throw new Error(
-                    'Laravel no devolviÃ³ el identificador del envÃ­o.'
+                    'Laravel no devolvió el identificador del envío.'
                 );
             }
 
             setCurrentSendId(sendId);
-            setSendMessage('EnvÃ­o en progreso, revise el historial');
+            setSendMessage('Envío en progreso, revise el historial');
             setIsTrackingActive(true);
         } catch (error) {
             setSendError(
-                error?.message ?? 'OcurriÃ³ un error al preparar el envÃ­o.'
+                error?.message ?? 'Ocurrió un error al preparar el envío.'
             );
         } finally {
             setIsSending(false);
@@ -1137,7 +1137,7 @@ export default function WhatsApp({
             setBirthdayHistory(data);
         } catch (error) {
             setBirthdayHistoryError(
-                error?.message ?? 'OcurriÃ³ un error consultando el historial.'
+                error?.message ?? 'Ocurrió un error consultando el historial.'
             );
         } finally {
             setBirthdayHistoryLoading(false);
@@ -1187,7 +1187,7 @@ export default function WhatsApp({
             setBirthdayRangeResults(data);
         } catch {
             setBirthdayRangeError(
-                'No hay conexiÃ³n con el servidor. Revisa tu internet e intenta nuevamente.'
+                'No hay conexión con el servidor. Revisa tu internet e intenta nuevamente.'
             );
         } finally {
             setBirthdayRangeLoading(false);
@@ -1228,7 +1228,7 @@ export default function WhatsApp({
             setEventHistory(data);
         } catch (error) {
             setEventHistoryError(
-                error?.message ?? 'OcurriÃ³ un error consultando el historial.'
+                error?.message ?? 'Ocurrió un error consultando el historial.'
             );
         } finally {
             setEventHistoryLoading(false);
@@ -1269,7 +1269,7 @@ export default function WhatsApp({
             setChristmasHistory(data);
         } catch (error) {
             setChristmasHistoryError(
-                error?.message ?? 'OcurriÃ³ un error consultando el historial de Navidad.'
+                error?.message ?? 'Ocurrió un error consultando el historial de Navidad.'
             );
         } finally {
             setChristmasHistoryLoading(false);
@@ -1307,7 +1307,7 @@ export default function WhatsApp({
         try {
             const data = await whatsappFichaApiFetch(url, { method: 'GET' });
             if (component === 'votante' && (!data.success || !data.data)) {
-                throw { message: data.message || 'No se encontrÃ³ la ficha.' };
+                throw { message: data.message || 'No se encontró la ficha.' };
             }
             setHistoryFicha((current) => (
                 current?.recipientId === recipient.id
@@ -1372,12 +1372,12 @@ export default function WhatsApp({
             }
             setHistoryFichaFeedback({
                 type: 'success',
-                message: 'Ficha guardada y celular del envÃ­o sincronizado.',
+                message: 'Ficha guardada y celular del envío sincronizado.',
             });
         } catch (error) {
             setHistoryFichaFeedback({
                 type: 'error',
-                message: `La ficha se guardÃ³, pero el celular del historial no se pudo sincronizar: ${error?.message || 'intenta de nuevo.'}`,
+                message: `La ficha se guardó, pero el celular del historial no se pudo sincronizar: ${error?.message || 'intenta de nuevo.'}`,
             });
         }
     };
@@ -1428,7 +1428,7 @@ export default function WhatsApp({
         );
     };
 
-    // Consulta las analÃ­ticas semanales almacenadas en Laravel.
+    // Consulta las analíticas semanales almacenadas en Laravel.
     useEffect(() => {
         if (!analyticsOpen || !canViewAnalytics) return;
 
@@ -1458,7 +1458,7 @@ export default function WhatsApp({
                 const isJson = (response.headers.get('content-type') ?? '').includes('application/json');
 
                 if (!isJson) {
-                    throw new Error('Su sesiÃ³n expirÃ³. Recargue la pÃ¡gina.');
+                    throw new Error('Su sesión expiró. Recargue la página.');
                 }
 
                 const data = await response.json();
@@ -1466,7 +1466,7 @@ export default function WhatsApp({
                 if (!response.ok) {
                     throw new Error(
                         data?.message ??
-                        'No fue posible consultar las analÃ­ticas.'
+                        'No fue posible consultar las analíticas.'
                     );
                 }
 
@@ -1478,7 +1478,7 @@ export default function WhatsApp({
                     setAnalyticsData(null);
                     setAnalyticsError(
                         error?.message ??
-                        'OcurriÃ³ un error consultando las analÃ­ticas.'
+                        'Ocurrió un error consultando las analíticas.'
                     );
                 }
             } finally {
@@ -1514,7 +1514,7 @@ export default function WhatsApp({
             case 'pendiente': return 'Pendiente';
             case 'enviando': return 'Enviando';
             case 'enviado': return 'Enviado';
-            case 'leido': return 'LeÃ­do';
+            case 'leido': return 'Leído';
             case 'error': return 'Error';
             default: return status || 'Sin estado';
         }
@@ -1562,7 +1562,7 @@ export default function WhatsApp({
 
         let phone = rawPhone;
 
-        // Agregar el indicativo de Colombia cuando el nÃºmero tiene 10 dÃ­gitos.
+        // Agregar el indicativo de Colombia cuando el número tiene 10 dígitos.
         if (phone.length === 10) {
             phone = `57${phone}`;
         } else if (phone.startsWith('0057')) {
@@ -1586,7 +1586,7 @@ export default function WhatsApp({
 
             window.open(url.href, '_blank', 'noopener,noreferrer');
         } catch {
-            console.error('La URL de la imagen no es vÃ¡lida.');
+            console.error('La URL de la imagen no es válida.');
         }
     };
 
@@ -1680,7 +1680,7 @@ export default function WhatsApp({
             link.remove();
             URL.revokeObjectURL(url);
         } catch (error) {
-            console.error('No fue posible generar el reporte de cumpleaÃ±os.', error);
+            console.error('No fue posible generar el reporte de cumpleaños.', error);
             setBirthdayRangeExportError(
                 'No fue posible generar el archivo. Intenta nuevamente.'
             );
@@ -1697,14 +1697,14 @@ export default function WhatsApp({
 
     return (
         <AppLayout
-            title="EnvÃ­os de WhatsApp"
+            title="Envíos de WhatsApp"
             breadcrumb={[
                 { label: 'SANTANDER', href: '/' },
-                { label: 'ADMINISTRACIÃ“N', href: '/admin' },
-                { label: 'ENVÃOS DE WHATSAPP' },
+                { label: 'ADMINISTRACIÓN', href: '/admin' },
+                { label: 'ENVÍOS DE WHATSAPP' },
             ]}
         >
-            <Head title="EnvÃ­os de WhatsApp â€” Inteligencia Electoral" />
+            <Head title="Envíos de WhatsApp — Inteligencia Electoral" />
 
             <div className="px-4 pt-4 lg:px-6 lg:pt-6">
                 <header className="flex flex-col gap-4 rounded-2xl bg-[var(--color-primary)] px-5 py-4 text-white sm:flex-row sm:items-center sm:justify-between lg:px-6">
@@ -1713,10 +1713,10 @@ export default function WhatsApp({
                             Comunicaciones
                         </p>
                         <h1 className="font-[var(--font-heading)] text-[24px] font-extrabold tracking-tight lg:text-[28px]">
-                            EnvÃ­os de WhatsApp
+                            Envíos de WhatsApp
                         </h1>
                         <p className="mt-1 text-[14px] text-white/85">
-                            Preparar envÃ­os mediante plantillas aprobadas.
+                            Preparar envíos mediante plantillas aprobadas.
                         </p>
                     </div>
 
@@ -1726,7 +1726,7 @@ export default function WhatsApp({
                             onClick={() => setAnalyticsOpen(true)}
                             className="min-h-[44px] self-start rounded-xl border-2 border-white/70 px-4 py-2.5 text-[14px] font-bold text-white transition hover:bg-white/15 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white sm:self-center"
                         >
-                            AnalÃ­ticas
+                            Analíticas
                         </button>
                     )}
                 </header>
@@ -1736,7 +1736,7 @@ export default function WhatsApp({
                 <div className="mx-auto max-w-screen-2xl">
                     <div className="rounded-xl border border-[var(--color-line)] bg-white p-4 shadow-sm lg:p-6">
                         <h2 className="text-[18px] font-extrabold text-[var(--color-ink)]">
-                            Nuevo envÃ­o
+                            Nuevo envío
                         </h2>
                         <p className="mb-5 mt-1 text-[14px] text-[var(--color-ink-soft)]">
                             Selecciona una plantilla y posteriormente los destinatarios.
@@ -1770,10 +1770,10 @@ export default function WhatsApp({
                         {isBirthdayTemplate && (
                             <div className="mb-6 mt-6">
                                 <p className="mb-3 text-[13px] font-bold uppercase tracking-wider text-[var(--color-ink-soft)]">
-                                    Modo de cumpleaÃ±os
+                                    Modo de cumpleaños
                                 </p>
 
-                                <div role="group" aria-label="Modo de cumpleaÃ±os" className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                                <div role="group" aria-label="Modo de cumpleaños" className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                                     <button
                                         type="button"
                                         aria-pressed={birthdayMode === 'manual'}
@@ -1785,10 +1785,10 @@ export default function WhatsApp({
                                         }`}
                                     >
                                         <span className="block text-sm font-bold text-[var(--color-ink)]">
-                                            EnvÃ­o manual
+                                            Envío manual
                                         </span>
                                         <span className="mt-1 block text-[11px] text-[var(--color-ink-faint)]">
-                                            Filtrar y seleccionar destinatarios para preparar un envÃ­o.
+                                            Filtrar y seleccionar destinatarios para preparar un envío.
                                         </span>
                                     </button>
 
@@ -1807,7 +1807,7 @@ export default function WhatsApp({
                                         }`}
                                     >
                                         <span className="block text-sm font-bold text-[var(--color-ink)]">
-                                            Historial de envÃ­os
+                                            Historial de envíos
                                         </span>
                                         <span className="mt-1 block text-[11px] text-[var(--color-ink-faint)]">
                                             Consultar destinatarios y estados por fecha.
@@ -1834,10 +1834,10 @@ export default function WhatsApp({
                                         }`}
                                     >
                                         <span className="block text-sm font-bold text-[var(--color-ink)]">
-                                            EnvÃ­o manual
+                                            Envío manual
                                         </span>
                                         <span className="mt-1 block text-[11px] text-[var(--color-ink-faint)]">
-                                            Seleccionar destinatarios y preparar un envÃ­o.
+                                            Seleccionar destinatarios y preparar un envío.
                                         </span>
                                     </button>
 
@@ -1883,10 +1883,10 @@ export default function WhatsApp({
                                             }`}
                                         >
                                             <span className="block text-sm font-bold text-[var(--color-ink)]">
-                                                EnvÃ­o manual
+                                                Envío manual
                                             </span>
                                             <span className="mt-1 block text-[11px] text-[var(--color-ink-faint)]">
-                                                Seleccionar destinatarios y preparar un envÃ­o.
+                                                Seleccionar destinatarios y preparar un envío.
                                             </span>
                                         </button>
 
@@ -1932,10 +1932,10 @@ export default function WhatsApp({
                                             <div className="grid grid-cols-1 gap-3 rounded-xl border border-[var(--color-line)] bg-white p-4 shadow-sm lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center">
                                                 <div>
                                                     <label htmlFor="birthday-filter" className="block text-[11px] font-bold uppercase tracking-wider text-[var(--color-ink)]">
-                                                        Filtrar por cumpleaÃ±os
+                                                        Filtrar por cumpleaños
                                                     </label>
                                                     <p className="mt-1 text-[10px] text-[var(--color-ink-faint)]">
-                                                        Elige una fecha para encontrar personas que cumplen aÃ±os ese dÃ­a.
+                                                        Elige una fecha para encontrar personas que cumplen años ese día.
                                                     </p>
                                                 </div>
                                                 <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
@@ -1973,7 +1973,7 @@ export default function WhatsApp({
                                                         Filtrar destinatarios
                                                     </h3>
                                                     <p className="mt-1 text-[13px] leading-relaxed text-white/80">
-                                                        Los filtros visibles corresponden a la configuraciÃ³n de la plantilla.
+                                                        Los filtros visibles corresponden a la configuración de la plantilla.
                                                     </p>
                                                 </div>
 
@@ -2075,7 +2075,7 @@ export default function WhatsApp({
                                                 type="text"
                                                 value={search}
                                                 onChange={(event) => setSearch(event.target.value)}
-                                                placeholder="Buscar por nombre o telÃ©fono..."
+                                                placeholder="Buscar por nombre o teléfono..."
                                                 className="min-h-[44px] min-w-0 flex-1 rounded-lg border border-[var(--color-line-strong)] bg-white px-3 py-2.5 text-[15px] text-[var(--color-ink)] outline-none focus:border-[var(--color-primary)] focus:ring-1 focus:ring-[var(--color-primary)]"
                                             />
                                             <button
@@ -2097,8 +2097,8 @@ export default function WhatsApp({
 
                                         <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                                             <span className="text-[11px] text-[var(--color-ink-faint)]">
-                                                PÃ¡gina {contacts?.current_page ?? 1} de {contacts?.last_page ?? 1}
-                                                {' Â· '}
+                                                Página {contacts?.current_page ?? 1} de {contacts?.last_page ?? 1}
+                                                {' · '}
                                                 {contacts?.total ?? 0} resultados
                                             </span>
 
@@ -2129,7 +2129,7 @@ export default function WhatsApp({
                                                         onClick={clearSelection}
                                                         className="text-[11px] font-semibold text-red-600 hover:underline"
                                                     >
-                                                        Cancelar selecciÃ³n global
+                                                        Cancelar selección global
                                                     </button>
                                                 )}
                                             </div>
@@ -2137,7 +2137,7 @@ export default function WhatsApp({
 
                                         {selectAllMatching && (
                                             <p className="mt-2 rounded-lg border border-blue-200 bg-blue-50 p-3 text-[11px] text-blue-800">
-                                                SelecciÃ³n global activada: se solicitarÃ¡n todos los resultados que coincidan con los filtros, excepto los contactos que desmarques.
+                                                Selección global activada: se solicitarán todos los resultados que coincidan con los filtros, excepto los contactos que desmarques.
                                             </p>
                                         )}
 
@@ -2149,7 +2149,7 @@ export default function WhatsApp({
                                                             <span className="sr-only">Seleccionar</span>
                                                         </th>
                                                         <th scope="col" className="px-3 py-2">Nombre</th>
-                                                        <th scope="col" className="px-3 py-2">NÃºmero celular</th>
+                                                        <th scope="col" className="px-3 py-2">Número celular</th>
                                                         <th scope="col" className="px-3 py-2">Fecha de nacimiento</th>
                                                     </tr>
                                                 </thead>
@@ -2181,7 +2181,7 @@ export default function WhatsApp({
                                                     ) : (
                                                         <tr>
                                                             <td colSpan={4} className="px-3 py-8 text-center text-[12px] text-[var(--color-ink-faint)]">
-                                                                No se encontraron contactos disponibles. Los contactos sin celular no pueden seleccionarse para el envÃ­o.
+                                                                No se encontraron contactos disponibles. Los contactos sin celular no pueden seleccionarse para el envío.
                                                             </td>
                                                         </tr>
                                                     )}
@@ -2234,7 +2234,7 @@ export default function WhatsApp({
                                     {sortedVariables.length > 0 && (
                                         <div className="overflow-hidden rounded-xl border border-[var(--color-line)] bg-white shadow-sm">
                                             <label className="block border-b-4 border-[var(--color-accent)] bg-[var(--color-primary)] px-4 py-3.5 text-[16px] font-extrabold tracking-wide text-white lg:px-5">
-                                                PersonalizaciÃ³n
+                                                Personalización
                                             </label>
 
                                             <div className="space-y-4 p-4 lg:p-5">
@@ -2266,7 +2266,7 @@ export default function WhatsApp({
                                             </div>
 
                                             <p className="rounded-lg border-l-4 border-[var(--color-accent)] bg-amber-50/70 px-3 py-2.5 text-[13px] leading-relaxed text-[var(--color-ink-soft)]">
-                                                <strong className="font-semibold">El nombre del contacto se agregarÃ¡ automÃ¡ticamente al momento del envÃ­o.</strong>
+                                                <strong className="font-semibold">El nombre del contacto se agregará automáticamente al momento del envío.</strong>
                                             </p>
                                             </div>
                                         </div>
@@ -2295,7 +2295,7 @@ export default function WhatsApp({
                                                         Adjuntar imagen
                                                     </button>
                                                     <span className="text-[11px] text-[var(--color-ink-faint)]">
-                                                        o usa una URL pÃºblica
+                                                        o usa una URL pública
                                                     </span>
                                                     <input
                                                         type="url"
@@ -2311,7 +2311,7 @@ export default function WhatsApp({
                                                         <p className="min-w-0 truncate text-[10px] text-[var(--color-ink-faint)]">
                                                             {imageFile
                                                                 ? `Archivo seleccionado: ${imageFile.name}`
-                                                                : `Imagen desde URL pÃºblica: ${imageUrl}`}
+                                                                : `Imagen desde URL pública: ${imageUrl}`}
                                                         </p>
                                                         <button
                                                             type="button"
@@ -2366,7 +2366,7 @@ export default function WhatsApp({
                                                     </p>
                                                 ) : (
                                                     <p className="text-[12px] text-[var(--color-ink-faint)]">
-                                                        Selecciona uno o mÃ¡s contactos para visualizar el mensaje.
+                                                        Selecciona uno o más contactos para visualizar el mensaje.
                                                     </p>
                                                 )}
                                             </div>
@@ -2408,9 +2408,9 @@ export default function WhatsApp({
                                         }`}
                                     >
                                         {isSending
-                                            ? 'Preparando envÃ­o...'
+                                            ? 'Preparando envío...'
                                             : isTrackingActive
-                                                ? 'EnvÃ­o en progreso...'
+                                                ? 'Envío en progreso...'
                                                 : 'Enviar'}
                                     </button>
                                 </div>
@@ -2430,15 +2430,15 @@ export default function WhatsApp({
                             )}
                         </div>
 
-                        {/* Se conserva el historial de cumpleaÃ±os. */}
+                        {/* Se conserva el historial de cumpleaños. */}
                         {isBirthdayTemplate && birthdayMode === 'history' && (
                             <div className="mt-6 space-y-5 rounded-xl border border-[var(--color-line)] bg-gray-50/70 p-4 lg:p-5">
                                 <div>
                                     <h3 className="text-[17px] font-extrabold text-[var(--color-ink)]">
-                                        Historial de envÃ­os de cumpleaÃ±os
+                                        Historial de envíos de cumpleaños
                                     </h3>
                                     <p className="mt-1 text-[14px] text-[var(--color-ink-soft)]">
-                                        Consulta los envÃ­os registrados para una fecha.
+                                        Consulta los envíos registrados para una fecha.
                                     </p>
                                 </div>
 
@@ -2449,7 +2449,7 @@ export default function WhatsApp({
                                             htmlFor="birthday-history-date"
                                             className="mb-1 block text-[13px] font-bold text-[var(--color-ink-soft)]"
                                         >
-                                            Fecha de cumpleaÃ±os
+                                            Fecha de cumpleaños
                                         </label>
                                         <input
                                             id="birthday-history-date"
@@ -2508,7 +2508,7 @@ export default function WhatsApp({
                                         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
                                             {[
                                                 { label: 'Enviados', value: getFilteredSummary(filteredBirthdayRecipients).enviado, style: 'bg-green-50 text-green-700' },
-                                                { label: 'LeÃ­dos', value: getFilteredSummary(filteredBirthdayRecipients).leido, style: 'bg-blue-50 text-blue-700' },
+                                                { label: 'Leídos', value: getFilteredSummary(filteredBirthdayRecipients).leido, style: 'bg-blue-50 text-blue-700' },
                                                 { label: 'Con error', value: getFilteredSummary(filteredBirthdayRecipients).error, style: 'bg-red-50 text-red-700' },
                                                 { label: 'Pendientes', value: getFilteredSummary(filteredBirthdayRecipients).pendiente, style: 'bg-gray-100 text-gray-700' },
                                             ].map((item, index) => (
@@ -2524,7 +2524,7 @@ export default function WhatsApp({
                                                     </p>
                                                     <button
                                                         type="button"
-                                                        aria-label={`InformaciÃ³n sobre ${item.label}`}
+                                                        aria-label={`Información sobre ${item.label}`}
                                                         aria-describedby={`whatsapp-birthday-stat-${index}-tooltip`}
                                                         className="absolute right-2 top-2 flex h-4 w-4 items-center justify-center rounded-full border border-current text-[10px] font-bold leading-none opacity-70 transition-opacity hover:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current"
                                                     >
@@ -2545,10 +2545,10 @@ export default function WhatsApp({
                                             <div className="flex flex-col gap-3 rounded-xl border border-[var(--color-line)] bg-white px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
                                                 <div className="flex flex-wrap gap-x-4 gap-y-1 text-[13px] text-[var(--color-ink-soft)]">
                                                     <span>
-                                                        CumpleaÃ±os: <strong>{formatBirthDate(birthdayHistory.date)}</strong>
+                                                        Cumpleaños: <strong>{formatBirthDate(birthdayHistory.date)}</strong>
                                                     </span>
                                                     <span>
-                                                        EnvÃ­os: <strong>{birthdayHistory.campaigns_count}</strong>
+                                                        Envíos: <strong>{birthdayHistory.campaigns_count}</strong>
                                                     </span>
                                                     <span>
                                                         Destinatarios: <strong>{filteredBirthdayRecipients.length}</strong>
@@ -2584,7 +2584,7 @@ export default function WhatsApp({
                                                             Fecha de nacimiento
                                                         </th>
                                                         <th className="px-4 py-3 text-[12px] font-bold uppercase tracking-wider text-[var(--color-ink-soft)]">
-                                                            Fecha del envÃ­o
+                                                            Fecha del envío
                                                         </th>
                                                         <th className="px-4 py-3 text-[12px] font-bold uppercase tracking-wider text-[var(--color-ink-soft)]">
                                                             Estado
@@ -2687,15 +2687,15 @@ export default function WhatsApp({
                             </div>
                         )}
 
-                                                {/* Consulta de cumpleaÃ±os por rango */}
+                                                {/* Consulta de cumpleaños por rango */}
                         {isBirthdayTemplate && birthdayMode === 'history' && (
                             <div className="mt-6 space-y-5 rounded-xl border border-[var(--color-line)] bg-gray-50/70 p-4 lg:p-5">
                                 <div>
                                     <h3 className="text-[17px] font-extrabold text-[var(--color-ink)]">
-                                        Consulta de cumpleaÃ±os por rango
+                                        Consulta de cumpleaños por rango
                                     </h3>
                                     <p className="mt-1 text-[12px] text-[var(--color-ink-soft)]">
-                                        Consulta los cumpleaÃ±os de los lÃ­deres entre dos fechas (mÃ¡ximo 92 dÃ­as).
+                                        Consulta los cumpleaños de los líderes entre dos fechas (máximo 92 días).
                                     </p>
                                 </div>
 
@@ -2776,15 +2776,15 @@ export default function WhatsApp({
                                         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                                             {[
                                                 {
-                                                    label: 'Total de cumpleaÃ±os',
+                                                    label: 'Total de cumpleaños',
                                                     value: birthdayRangeResults.total,
                                                 },
                                                 {
-                                                    label: 'Con registro de envÃ­o',
+                                                    label: 'Con registro de envío',
                                                     value: birthdayRangeResults.with_whatsapp_record,
                                                 },
                                                 {
-                                                    label: 'Sin registro de envÃ­o',
+                                                    label: 'Sin registro de envío',
                                                     value: birthdayRangeResults.without_whatsapp_record,
                                                 },
                                             ].map((item) => (
@@ -2807,9 +2807,9 @@ export default function WhatsApp({
                                                 role="status"
                                                 className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-[12px] font-semibold text-amber-800"
                                             >
-                                                Hay {birthdayRangeResults.total} cumpleaÃ±os en el rango y solo se muestran
+                                                Hay {birthdayRangeResults.total} cumpleaños en el rango y solo se muestran
                                                 los primeros {birthdayRangeResults.shown ?? birthdayRangeResults.recipients?.length ?? 0}.
-                                                Acorta el rango para ver el resto. Los conteos de registro de envÃ­o
+                                                Acorta el rango para ver el resto. Los conteos de registro de envío
                                                 corresponden a los que se muestran.
                                             </p>
                                         )}
@@ -2849,7 +2849,7 @@ export default function WhatsApp({
                                                             'Nombre',
                                                             'Celular',
                                                             'Fecha de nacimiento',
-                                                            'Fecha de cumpleaÃ±os',
+                                                            'Fecha de cumpleaños',
                                                             'Registro de WhatsApp',
                                                         ].map((heading) => (
                                                             <th
@@ -2882,8 +2882,8 @@ export default function WhatsApp({
                                                                 </td>
                                                                 <td className="px-4 py-3 text-[13px] text-[var(--color-ink)]">
                                                                     {recipient.whatsapp_record
-                                                                        ? 'Con registro de envÃ­o'
-                                                                        : 'Sin registro de envÃ­o'}
+                                                                        ? 'Con registro de envío'
+                                                                        : 'Sin registro de envío'}
                                                                 </td>
                                                             </tr>
                                                         ))
@@ -2893,7 +2893,7 @@ export default function WhatsApp({
                                                                 colSpan={5}
                                                                 className="px-4 py-8 text-center text-[12px] text-[var(--color-ink-faint)]"
                                                             >
-                                                                No se encontraron cumpleaÃ±os en el rango consultado.
+                                                                No se encontraron cumpleaños en el rango consultado.
                                                             </td>
                                                         </tr>
                                                     )}
@@ -2909,10 +2909,10 @@ export default function WhatsApp({
                             <div className="mt-6 space-y-5 rounded-xl border border-[var(--color-line)] bg-gray-50/70 p-4 lg:p-5">
                                 <div>
                                     <h3 className="text-[17px] font-extrabold text-[var(--color-ink)]">
-                                        Historial de envÃ­os de eventos
+                                        Historial de envíos de eventos
                                     </h3>
                                     <p className="mt-1 text-[14px] text-[var(--color-ink-soft)]">
-                                        Consulta los envÃ­os registrados para una fecha.
+                                        Consulta los envíos registrados para una fecha.
                                     </p>
                                 </div>
 
@@ -2924,7 +2924,7 @@ export default function WhatsApp({
                                             htmlFor="event-history-date"
                                             className="mb-1 block text-[13px] font-bold text-[var(--color-ink-soft)]"
                                         >
-                                            Fecha del envÃ­o
+                                            Fecha del envío
                                         </label>
                                         <input
                                             id="event-history-date"
@@ -2989,7 +2989,7 @@ export default function WhatsApp({
                                                     style: 'bg-green-50 text-green-700',
                                                 },
                                                 {
-                                                    label: 'LeÃ­dos',
+                                                    label: 'Leídos',
                                                     value: getFilteredSummary(filteredEventRecipients).leido,
                                                     style: 'bg-blue-50 text-blue-700',
                                                 },
@@ -3016,7 +3016,7 @@ export default function WhatsApp({
                                                     </p>
                                                     <button
                                                         type="button"
-                                                        aria-label={`InformaciÃ³n sobre ${item.label}`}
+                                                        aria-label={`Información sobre ${item.label}`}
                                                         aria-describedby={`whatsapp-event-stat-${index}-tooltip`}
                                                         className="absolute right-2 top-2 flex h-4 w-4 items-center justify-center rounded-full border border-current text-[10px] font-bold leading-none opacity-70 transition-opacity hover:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current"
                                                     >
@@ -3033,7 +3033,7 @@ export default function WhatsApp({
                                             ))}
                                         </div>
 
-                                        {/* InformaciÃ³n de la consulta */}
+                                        {/* Información de la consulta */}
                                         <div className="space-y-2">
                                             <div className="flex flex-col gap-3 rounded-xl border border-[var(--color-line)] bg-white px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
                                                 <div className="flex flex-wrap gap-x-4 gap-y-1 text-[13px] text-[var(--color-ink-soft)]">
@@ -3041,7 +3041,7 @@ export default function WhatsApp({
                                                         Fecha: <strong>{formatBirthDate(eventHistory.date)}</strong>
                                                     </span>
                                                     <span>
-                                                        EnvÃ­os: <strong>{eventHistory.campaigns_count}</strong>
+                                                        Envíos: <strong>{eventHistory.campaigns_count}</strong>
                                                     </span>
                                                     <span>
                                                         Destinatarios: <strong>{filteredEventRecipients.length}</strong>
@@ -3179,10 +3179,10 @@ export default function WhatsApp({
                             <div className="mt-6 space-y-5 rounded-xl border border-[var(--color-line)] bg-gray-50/70 p-4 lg:p-5">
                                 <div>
                                     <h3 className="text-[17px] font-extrabold text-[var(--color-ink)]">
-                                        Historial de envÃ­os de Navidad
+                                        Historial de envíos de Navidad
                                     </h3>
                                     <p className="mt-1 text-[14px] text-[var(--color-ink-soft)]">
-                                        Consulta los envÃ­os registrados para una fecha.
+                                        Consulta los envíos registrados para una fecha.
                                     </p>
                                 </div>
 
@@ -3194,7 +3194,7 @@ export default function WhatsApp({
                                             htmlFor="christmas-history-date"
                                             className="mb-1 block text-[13px] font-bold text-[var(--color-ink-soft)]"
                                         >
-                                            Fecha del envÃ­o
+                                            Fecha del envío
                                         </label>
                                         <input
                                             id="christmas-history-date"
@@ -3259,7 +3259,7 @@ export default function WhatsApp({
                                                     style: 'bg-green-50 text-green-700',
                                                 },
                                                 {
-                                                    label: 'LeÃ­dos',
+                                                    label: 'Leídos',
                                                     value: getFilteredSummary(filteredChristmasRecipients).leido,
                                                     style: 'bg-blue-50 text-blue-700',
                                                 },
@@ -3286,7 +3286,7 @@ export default function WhatsApp({
                                                     </p>
                                                     <button
                                                         type="button"
-                                                        aria-label={`InformaciÃ³n sobre ${item.label}`}
+                                                        aria-label={`Información sobre ${item.label}`}
                                                         aria-describedby={`whatsapp-christmas-stat-${index}-tooltip`}
                                                         className="absolute right-2 top-2 flex h-4 w-4 items-center justify-center rounded-full border border-current text-[10px] font-bold leading-none opacity-70 transition-opacity hover:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current"
                                                     >
@@ -3303,7 +3303,7 @@ export default function WhatsApp({
                                             ))}
                                         </div>
 
-                                        {/* InformaciÃ³n de la consulta */}
+                                        {/* Información de la consulta */}
                                         <div className="space-y-2">
                                             <div className="flex flex-col gap-3 rounded-xl border border-[var(--color-line)] bg-white px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
                                                 <div className="flex flex-wrap gap-x-4 gap-y-1 text-[13px] text-[var(--color-ink-soft)]">
@@ -3311,7 +3311,7 @@ export default function WhatsApp({
                                                         Fecha: <strong>{formatBirthDate(christmasHistory.date)}</strong>
                                                     </span>
                                                     <span>
-                                                        EnvÃ­os: <strong>{christmasHistory.campaigns_count}</strong>
+                                                        Envíos: <strong>{christmasHistory.campaigns_count}</strong>
                                                     </span>
                                                     <span>
                                                         Destinatarios: <strong>{filteredChristmasRecipients.length}</strong>
@@ -3326,6 +3326,11 @@ export default function WhatsApp({
                                                     onExport={handleHistoryExport}
                                                 />
                                             </div>
+                                            {christmasHistory.truncated && (
+                                                <p role="status" className="text-[11px] font-medium text-amber-700">
+                                                    Se muestran los primeros {christmasHistory.recipients.length} de {christmasHistory.recipients_count} destinatarios.
+                                                </p>
+                                            )}
                                             {historyExportError && (
                                                 <p role="alert" className="text-[11px] font-medium text-red-600">
                                                     {historyExportError}
@@ -3450,7 +3455,7 @@ export default function WhatsApp({
 
             {repeatQuestion && (
                 <ConfirmDialog
-                    title="Saludo de cumpleaÃ±os ya enviado"
+                    title="Saludo de cumpleaños ya enviado"
                     message={repeatQuestion}
                     confirmLabel="Enviar de nuevo"
                     danger
@@ -3483,7 +3488,7 @@ export default function WhatsApp({
                                     id="whatsapp-analytics-title"
                                     className="text-lg font-bold text-[var(--color-ink)]"
                                 >
-                                    AnalÃ­ticas de WhatsApp
+                                    Analíticas de WhatsApp
                                 </h2>
                                 <p className="mt-1 text-[11px] text-[var(--color-ink-faint)]">
                                     Rendimiento general de la cuenta de WhatsApp.
@@ -3493,10 +3498,10 @@ export default function WhatsApp({
                             <button
                                 type="button"
                                 onClick={() => setAnalyticsOpen(false)}
-                                aria-label="Cerrar analÃ­ticas"
+                                aria-label="Cerrar analíticas"
                                 className="rounded-lg px-3 py-2 text-xl text-gray-500 hover:bg-gray-100 hover:text-gray-800"
                             >
-                                Ã—
+                                ×
                             </button>
                         </div>
 
@@ -3507,7 +3512,7 @@ export default function WhatsApp({
                                         htmlFor="analytics-year"
                                         className="mb-1 block text-[11px] font-semibold text-[var(--color-ink)]"
                                     >
-                                        AÃ±o
+                                        Año
                                     </label>
                                     <select
                                         id="analytics-year"
@@ -3560,7 +3565,7 @@ export default function WhatsApp({
                             {analyticsLoading && (
                                 <div className="py-10 text-center">
                                     <p className="text-sm text-[var(--color-ink-faint)]">
-                                        Consultando analÃ­ticas...
+                                        Consultando analíticas...
                                     </p>
                                 </div>
                             )}
@@ -3568,7 +3573,7 @@ export default function WhatsApp({
                             {!analyticsLoading && analyticsError && (
                                 <div className="rounded-lg border border-red-200 bg-red-50 p-4">
                                     <p className="text-sm font-semibold text-red-700">
-                                        No fue posible cargar las analÃ­ticas
+                                        No fue posible cargar las analíticas
                                     </p>
                                     <p className="mt-1 text-[11px] text-red-600">
                                         {analyticsError}
@@ -3606,7 +3611,7 @@ export default function WhatsApp({
                                                 {formatAnalyticsCurrency(analyticsData.spend, 2)}
                                             </p>
                                             <p className="mt-1 text-[10px] text-[var(--color-ink-faint)]">
-                                                DÃ³lares estadounidenses
+                                                Dólares estadounidenses
                                             </p>
                                         </div>
 

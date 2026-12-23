@@ -47,6 +47,12 @@ class WhatsAppController extends Controller
     // Longest a birthday send may hold its lock (n8n answers within Http's 30 s timeout).
     private const BIRTHDAY_LOCK_SECONDS = 120;
 
+    // Rows a history listing returns at most (the totals still count them all).
+    private const HISTORY_LIST_LIMIT = 5000;
+
+    // Highest minimum of referidos accepted (prepare validates the same cap).
+    private const MAX_MIN_REFERIDOS = 50000;
+
     // Values offered per filter of the screen.
     private const FILTER_OPTIONS_LIMIT = 500;
 
@@ -206,7 +212,9 @@ class WhatsAppController extends Controller
         * Solo aplicar filtros configurados en la plantilla seleccionada.
         * Los filtros se reciben como filter_provincia, filter_municipio, etc.
         */
-        $persons = $this->filterContacts($persons, $selectedTemplate, $request->all());
+        $persons = $this->personsExcludedByReferidos($selectedTemplate, $request->all())
+            ? collect()
+            : $this->filterContacts($persons, $selectedTemplate, $request->all());
         if ($lideres) {
             $this->applyContactFilters($lideres, $selectedTemplate, $request->all(), $user);
         }
@@ -394,6 +402,8 @@ class WhatsAppController extends Controller
             }
         }
 
+        $this->normalizeFilterInput($request);
+
         $validated = $request->validate([
             'template_id' => [
                 'required',
@@ -433,7 +443,7 @@ class WhatsAppController extends Controller
             'filter_estado' => ['nullable', 'array', 'max:500'],
             'filter_estado.*' => ['string', 'max:255'],
             'filter_cumpleanos' => ['nullable', 'date_format:Y-m-d'],
-            'filter_referidos' => ['nullable', 'integer', 'min:0', 'max:50000'],
+            'filter_referidos' => ['nullable', 'integer', 'min:0', 'max:'.self::MAX_MIN_REFERIDOS],
 
             'excluded_contact_ids' => [
                 'nullable',
@@ -452,7 +462,11 @@ class WhatsAppController extends Controller
 
         $persons = collect();
 
-        if (in_array($source, ['todos', 'votantes'], true) && $this->includesPersons()) {
+        if (
+            in_array($source, ['todos', 'votantes'], true)
+            && $this->includesPersons()
+            && ! $this->personsExcludedByReferidos($template, $validated)
+        ) {
             $query = Person::query()
                 ->whereNull('persons.merged_into_id')
                 ->whereHas('contactPoints', function ($q) {
@@ -1880,10 +1894,7 @@ class WhatsAppController extends Controller
             ?? Carbon::now('America/Bogota')->toDateString();
 
         $sends = WhatsAppSend::query()
-            ->with([
-                'template:id,name,meta_name',
-                'recipients:id,whatsapp_send_id,person_id,name,phone,status,error_reason,message_text,created_at,updated_at',
-            ])
+            ->with('template:id,name,meta_name')
             ->where('campaign_id', $this->ownCampaignId())
             ->where('campaign_type', 'christmas')
             ->whereDate('campaign_date', $date)
@@ -1891,51 +1902,67 @@ class WhatsAppController extends Controller
                 $query->where('meta_name', 'navidad_jojo');
             })
             ->orderBy('id')
+            ->get()
+            ->keyBy('id');
+
+        // A Christmas send can reach the whole base: the totals come from SQL and only the first rows are listed.
+        $statusCounts = WhatsAppSendRecipient::query()
+            ->whereIn('whatsapp_send_id', $sends->keys())
+            ->selectRaw('status, COUNT(*) AS total')
+            ->groupBy('status')
+            ->pluck('total', 'status');
+
+        $limit = self::HISTORY_LIST_LIMIT;
+        $rows = WhatsAppSendRecipient::query()
+            ->whereIn('whatsapp_send_id', $sends->keys())
+            ->select([
+                'id', 'whatsapp_send_id', 'person_id', 'name', 'phone', 'status', 'error_reason', 'message_text',
+                'created_at', 'updated_at',
+            ])
+            ->orderBy('whatsapp_send_id')
+            ->orderBy('id')
+            ->limit($limit + 1)
             ->get();
+        $truncated = $rows->count() > $limit;
+        $rows = $rows->take($limit);
 
-        $historySources = $this->historyRecipientSources(
-            $sends->flatMap(fn (WhatsAppSend $send) => $send->recipients)
-        );
+        $historySources = $this->historyRecipientSources($rows);
 
-        $recipients = $sends
-            ->flatMap(function (WhatsAppSend $send) use ($historySources) {
-                return $send->recipients->map(function (
-                    WhatsAppSendRecipient $recipient
-                ) use ($send, $historySources) {
-                    $source = $historySources[$recipient->id] ?? [];
+        $recipients = $rows
+            ->map(function (WhatsAppSendRecipient $recipient) use ($sends, $historySources) {
+                $send = $sends[$recipient->whatsapp_send_id];
+                $source = $historySources[$recipient->id] ?? [];
 
-                    return [
-                        'id' => $recipient->id,
-                        'person_id' => $recipient->person_id,
-                        'person_source' => $source['person_source'] ?? null,
-                        'person_type' => $source['person_type'] ?? null,
-                        'send_id' => $send->id,
-                        'name' => $recipient->name,
-                        'phone' => $recipient->phone,
-                        'status' => $recipient->status,
-                        'error_reason' => $recipient->error_reason,
-                        'message_text' => $recipient->message_text,
-                        'image_url' => $send->image_url,
-                        'campaign_date' => $this->dateValue(
-                            $send->campaign_date
-                        ),
-                        'created_at' => $recipient->created_at,
-                        'updated_at' => $recipient->updated_at,
-                    ];
-                });
+                return [
+                    'id' => $recipient->id,
+                    'person_id' => $recipient->person_id,
+                    'person_source' => $source['person_source'] ?? null,
+                    'person_type' => $source['person_type'] ?? null,
+                    'send_id' => $send->id,
+                    'name' => $recipient->name,
+                    'phone' => $recipient->phone,
+                    'status' => $recipient->status,
+                    'error_reason' => $recipient->error_reason,
+                    'message_text' => $recipient->message_text,
+                    'image_url' => $send->image_url,
+                    'campaign_date' => $this->dateValue($send->campaign_date),
+                    'created_at' => $recipient->created_at,
+                    'updated_at' => $recipient->updated_at,
+                ];
             })
             ->values();
 
         return response()->json([
             'date' => $date,
             'campaigns_count' => $sends->count(),
-            'recipients_count' => $recipients->count(),
+            'recipients_count' => (int) $statusCounts->sum(),
+            'truncated' => $truncated,
             'summary' => [
-                'pendiente' => $recipients->where('status', 'pendiente')->count(),
-                'enviando' => $recipients->where('status', 'enviando')->count(),
-                'enviado' => $recipients->where('status', 'enviado')->count(),
-                'leido' => $recipients->where('status', 'leido')->count(),
-                'error' => $recipients->where('status', 'error')->count(),
+                'pendiente' => (int) ($statusCounts['pendiente'] ?? 0),
+                'enviando' => (int) ($statusCounts['enviando'] ?? 0),
+                'enviado' => (int) ($statusCounts['enviado'] ?? 0),
+                'leido' => (int) ($statusCounts['leido'] ?? 0),
+                'error' => (int) ($statusCounts['error'] ?? 0),
             ],
             'recipients' => $recipients,
         ]);
@@ -2324,16 +2351,9 @@ class WhatsAppController extends Controller
             }
         }
 
-        $rawMinReferidos = $input['filter_referidos'] ?? null;
-        $minReferidos = is_scalar($rawMinReferidos)
-            ? filter_var($rawMinReferidos, FILTER_VALIDATE_INT)
-            : false;
+        $minReferidos = $this->minReferidos($template, $input);
 
-        if (
-            in_array('referidos', $configuredFilters, true)
-            && $minReferidos !== false
-            && $minReferidos >= 0
-        ) {
+        if ($minReferidos !== null) {
             $referidosQuery = DB::table('lideres as r')
                 ->where('r.is_active', true)
                 ->whereNotNull('r.referente_documento')
@@ -2361,11 +2381,71 @@ class WhatsAppController extends Controller
 
         $birthday = $this->templateBirthday($template, $input);
 
-    if ($birthday) {
-        $query->whereMonth('l.fecha_nacimiento', $birthday->month)
-            ->whereDay('l.fecha_nacimiento', $birthday->day);
+        if ($birthday) {
+            $query->whereMonth('l.fecha_nacimiento', $birthday->month)
+                ->whereDay('l.fecha_nacimiento', $birthday->day);
+        }
     }
-}
+
+    // Minimum of referidos asked by the screen: only when the template has that filter and the value is a whole number
+    // between 0 and the same cap prepare validates (anything else is ignored here; prepare refuses it with a 422 before it gets this far).
+    private function minReferidos(?WhatsAppTemplate $template, array $input): ?int
+    {
+        $raw = $input['filter_referidos'] ?? null;
+        if (! in_array('referidos', $template?->filters ?? [], true) || ! is_scalar($raw)) {
+            return null;
+        }
+
+        $min = filter_var($raw, FILTER_VALIDATE_INT);
+
+        return $min !== false && $min >= 0 && $min <= self::MAX_MIN_REFERIDOS ? $min : null;
+    }
+
+    // The electoral persons have no referidos (they count as 0): a minimum above 0 leaves them out of the screen, the
+    // count and the send alike, the same way the profession and neighbourhood filters leave out whoever has none.
+    private function personsExcludedByReferidos(?WhatsAppTemplate $template, array $input): bool
+    {
+        return ($this->minReferidos($template, $input) ?? 0) > 0;
+    }
+
+    // The screen sends a single value as text and several as a list: both reach the filters as a list of distinct,
+    // trimmed, non-empty texts (anything that is not text is left as it came so the validation refuses it; a null is a blank).
+    private function normalizeFilterInput(Request $request): void
+    {
+        $normalized = [];
+
+        foreach (array_keys(self::CONTACT_FILTER_SQL) as $field) {
+            $key = "filter_{$field}";
+            if (! $request->exists($key)) {
+                continue;
+            }
+
+            $raw = $request->input($key);
+            $values = is_array($raw) ? $raw : [$raw];
+            $clean = [];
+
+            foreach ($values as $value) {
+                if ($value === null) {
+                    continue;
+                }
+                if (is_scalar($value)) {
+                    $value = trim((string) $value);
+                    if ($value === '') {
+                        continue;
+                    }
+                }
+                if (! in_array($value, $clean, true)) {
+                    $clean[] = $value;
+                }
+            }
+
+            $normalized[$key] = $clean;
+        }
+
+        if ($normalized !== []) {
+            $request->merge($normalized);
+        }
+    }
 
     // The same template filters over contacts already in memory (the electoral persons).
     private function filterContacts(Collection $contacts, ?WhatsAppTemplate $template, array $input): Collection
