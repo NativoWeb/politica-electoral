@@ -35,7 +35,7 @@ Sin llaves foráneas a `users`, `lideres` ni `campaigns` (en producción esas ta
 
 Sembrados por la migración (una lista sin filas devolvería `[]`); el superadmin los edita; el código guardado es un slug de la etiqueta (`codigo`).
 
-- `ayuda_tipos`: `salud` Salud: traslado o atención · `educacion` Educación: ubicación docente · `traslado_policial` Traslado de policía · `otro` Otra.
+- `ayuda_tipos`: `salud` Salud: traslado o atención · `educacion` Educación: ubicación docente · `traslado_policial` Traslado de policía · `educacion_cupo_beca` Educación: cupo en entidad educativa o beca (migración `2026_12_26_000001`; idempotente, no reactiva uno inactivo y `down` no lo borra si una ayuda lo usa) · `otro` Otra (siempre la última). Para agregar otro tipo: desde el Centro de configuración → Listas, desde «Otra» en el formulario, o con una migración de datos como la anterior (queda antes de «Otra»); el formulario guiado cambia sus rótulos según la familia del tipo (`tipoClave` en `resources/js/lib/ayudas.js`: policía, docente, educación, salud u otra).
 - `ayuda_entidades`: `gobernacion` Gobernación de Santander · `hospital` Hospital o clínica · `gestor` Médico o gestor · `policia` Policía Nacional · `otra` Otra.
 - Estados: fijos en el código (`Ayuda::ESTADOS`), no editables.
 

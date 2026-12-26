@@ -101,6 +101,8 @@ export const tipoClave = tipo => {
     const texto = `${tipo?.codigo ?? ''} ${tipo?.etiqueta ?? ''}`.toLowerCase();
     if (/polic/.test(texto)) return 'policia';
     if (/docent|maestr|profesor/.test(texto)) return 'docente';
+    // After docente (the «Educación: ubicación docente» tipo stays docente) and never for a salud tipo.
+    if (/beca|estudi|educa|cupo (en|de) (colegio|entidad|universidad)/.test(texto) && !/salud|hospital|medic/.test(texto)) return 'educacion';
     if (/salud|hospital|medic/.test(texto)) return 'salud';
     return 'otra';
 };
@@ -126,6 +128,16 @@ const TEXTOS_TIPO = {
         detalle: 'Detalle de la gestión',
         detalleAyuda: 'Cargo, sede actual, sede deseada y motivo.',
         detallePlaceholder: 'Cargo, sede actual, sede deseada y motivo',
+    },
+    educacion: {
+        solicitante: 'Persona que solicita la ayuda',
+        beneficiario: 'Estudiante (para quién es la ayuda)',
+        entidadDetalle: 'Colegio, universidad o entidad educativa',
+        entidadDetalleAyuda: 'Dónde se necesita el cupo o desde dónde se ofrece la beca.',
+        descripcion: 'Qué necesita el estudiante',
+        detalle: 'Detalle de la gestión',
+        detalleAyuda: 'Grado o carrera, institución, si es cupo o beca y quién acompaña el trámite.',
+        detallePlaceholder: 'Grado o carrera, institución y tipo de apoyo',
     },
     policia: {
         solicitante: 'Policía que solicita el traslado',
