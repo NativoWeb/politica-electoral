@@ -470,6 +470,7 @@ Route::middleware(['auth', 'password.changed', 'audit'])->group(function () {
             Route::get('/opciones/{filtro}', [ReportesController::class, 'opciones'])->name('opciones')->where('filtro', '[a-z_]{1,40}');
             Route::post('/{fuente}/conteo', [ReportesController::class, 'conteo'])->name('conteo')->where('fuente', '[a-z_]{1,40}');
             Route::post('/{fuente}/lista', [ReportesController::class, 'lista'])->name('lista')->where('fuente', '[a-z_]{1,40}');
+            Route::post('/personas/plan-excel-referidos', [ReportesController::class, 'planExcelReferidos'])->name('personas.plan-excel-referidos');
         });
         Route::post('/{fuente}/excel', [ReportesController::class, 'excel'])->name('descargar.excel')->where('fuente', '[a-z_]{1,40}');
         Route::post('/{fuente}/pdf', [ReportesController::class, 'pdf'])->name('descargar.pdf')->where('fuente', '[a-z_]{1,40}');

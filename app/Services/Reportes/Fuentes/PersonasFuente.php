@@ -1,4 +1,4 @@
-<?php
+﻿<?php
 
 namespace App\Services\Reportes\Fuentes;
 
@@ -26,7 +26,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
-// Every ficha (lideres): votantes, líderes, directorio, asistentes... The grupo político comes from Lider's global
+// Every ficha (lideres): votantes, lÃ­deres, directorio, asistentes... The grupo polÃ­tico comes from Lider's global
 // scope, the territory from the user's territory_scope; inactive and deceased people are left out by default.
 // Filters: "O" inside one filter, "Y" between filters. Same rules as the Votantes screen where both have a filter
 // (tests/Feature/ReportesPostgresTest: parity).
@@ -38,10 +38,10 @@ class PersonasFuente implements Fuente
 
     public const TIPOS = [
         Lider::TIPO_VOTANTE => 'Votante',
-        'directorio' => 'Líder',
+        'directorio' => 'LÃ­der',
         'concejo' => 'Concejo',
-        'veeduria' => 'Veeduría',
-        'nuevo_lider' => 'Nuevo líder',
+        'veeduria' => 'VeedurÃ­a',
+        'nuevo_lider' => 'Nuevo lÃ­der',
         'candidato' => 'Candidato',
         ApproveAttendees::TIPO => 'Asistente a evento',
     ];
@@ -65,22 +65,22 @@ class PersonasFuente implements Fuente
         ['desde' => 18, 'hasta' => 25, 'etiqueta' => '18 a 25'],
         ['desde' => 26, 'hasta' => 40, 'etiqueta' => '26 a 40'],
         ['desde' => 41, 'hasta' => 60, 'etiqueta' => '41 a 60'],
-        ['desde' => 61, 'hasta' => null, 'etiqueta' => 'Más de 60'],
+        ['desde' => 61, 'hasta' => null, 'etiqueta' => 'MÃ¡s de 60'],
     ];
 
     private const POR_COMPLETAR_EXTRA = ['cualquiera' => 'Cualquier dato', 'diferencias' => 'Diferencias con Electo'];
 
-    private const ORIGENES = ['electo' => 'Vinieron de Electo', 'aqui' => 'Registradas aquí', 'evento' => 'Llegaron de un evento'];
+    private const ORIGENES = ['electo' => 'Vinieron de Electo', 'aqui' => 'Registradas aquÃ­', 'evento' => 'Llegaron de un evento'];
 
-    private const EVENTOS_MIN = [1 => 'A cualquier evento', 2 => 'A 2 o más', 3 => 'A 3 o más'];
+    private const EVENTOS_MIN = [1 => 'A cualquier evento', 2 => 'A 2 o mÃ¡s', 3 => 'A 3 o mÃ¡s'];
 
     private const ESTADOS = ['activas' => 'Activas', 'inactivas' => 'Inactivas', 'todas' => 'Todas'];
 
-    // Alcance político (docs/alcance-politico.md): «origen» (the default, as before) lists the fichas of the
-    // municipio/territory; «ambos» also those with alcance there; «solo» only those that show by alcance.
-    private const ALCANCES = [AlcancePolitico::ORIGEN => 'De este municipio', AlcancePolitico::AMBOS => 'Incluir alcance político', AlcancePolitico::SOLO => 'Solo alcance político'];
+    // Alcance polÃ­tico (docs/alcance-politico.md): Â«origenÂ» (the default, as before) lists the fichas of the
+    // municipio/territory; Â«ambosÂ» also those with alcance there; Â«soloÂ» only those that show by alcance.
+    private const ALCANCES = [AlcancePolitico::ORIGEN => 'De este municipio', AlcancePolitico::AMBOS => 'Incluir alcance polÃ­tico', AlcancePolitico::SOLO => 'Solo alcance polÃ­tico'];
 
-    // Free-text filters (barrio, partido, profesión...): at most this many values, each this long.
+    // Free-text filters (barrio, partido, profesiÃ³n...): at most this many values, each this long.
     private const MAX_VALORES = 50;
 
     private const MAX_TEXTO = 120;
@@ -107,7 +107,7 @@ class PersonasFuente implements Fuente
 
     public function descripcion(): string
     {
-        return 'Votantes, líderes, directorio y todos los que tienen ficha';
+        return 'Votantes, lÃ­deres, directorio y todos los que tienen ficha';
     }
 
     public function unidad(array $filtros): array
@@ -129,30 +129,30 @@ class PersonasFuente implements Fuente
         $municipios = array_values($this->municipiosVisibles());
         $grupos = [];
 
-        $grupos[] = $this->grupo('donde', '¿Dónde viven?', [
+        $grupos[] = $this->grupo('donde', 'Â¿DÃ³nde viven?', [
             new Filtro('provincia', 'Provincia', 'chips', $this->opcionesProvincia()),
             new Filtro('municipio', 'Municipio', 'buscar', array_map(fn ($m) => [
                 'valor' => $m['id'], 'etiqueta' => $m['name'], 'provincia' => $m['provincia'],
-            ], $municipios), placeholder: 'Buscar municipio…'),
+            ], $municipios), placeholder: 'Buscar municipioâ€¦'),
             ...($this->comunasVisibles() ? [new Filtro('comuna', 'Comuna', 'chips', array_map(fn ($c) => [
                 'valor' => $c['id'], 'etiqueta' => $c['nombre'], 'municipio' => $c['municipio_id'],
             ], array_values($this->opcionesComuna())), ayuda: 'Solo para los municipios que tienen comunas.')] : []),
-            new Filtro('barrio', 'Barrio', 'buscar', opcionesDe: 'barrios', placeholder: 'Buscar barrio…'),
+            new Filtro('barrio', 'Barrio', 'buscar', opcionesDe: 'barrios', placeholder: 'Buscar barrioâ€¦'),
             new Filtro('zona', 'Zona', 'chips', self::lista(self::ZONAS)),
-            ...(AlcancePolitico::disponible() ? [new Filtro('alcance', 'Alcance político', 'chips', self::lista(self::ALCANCES), multiple: false, porDefecto: AlcancePolitico::ORIGEN,
-                ayuda: 'Personas de otros municipios que también aparecen en el que elijas. No cambia ningún conteo de otras pantallas.')] : []),
+            ...(AlcancePolitico::disponible() ? [new Filtro('alcance', 'Alcance polÃ­tico', 'chips', self::lista(self::ALCANCES), multiple: false, porDefecto: AlcancePolitico::ORIGEN,
+                ayuda: 'Personas de otros municipios que tambiÃ©n aparecen en el que elijas. No cambia ningÃºn conteo de otras pantallas.')] : []),
         ], abierto: true);
 
         $tipos = $eventos ? self::TIPOS : array_diff_key(self::TIPOS, [ApproveAttendees::TIPO => true]);
-        $grupos[] = $this->grupo('que_son', '¿Qué son?', [
+        $grupos[] = $this->grupo('que_son', 'Â¿QuÃ© son?', [
             new Filtro('tipo', 'Tipo', 'chips', self::lista($tipos)),
             new Filtro('marcas', 'Marcas', 'chips', self::lista(self::marcasDisponibles())),
             new Filtro('nivel_confianza', 'Nivel de confianza', 'chips', $this->opcionesCatalogo('nivel_confianza')),
-            new Filtro('partido', 'Partido', 'buscar', opcionesDe: 'partidos', placeholder: 'Buscar partido…'),
+            new Filtro('partido', 'Partido', 'buscar', opcionesDe: 'partidos', placeholder: 'Buscar partidoâ€¦'),
         ]);
 
-        $grupos[] = $this->grupo('quien_los_trajo', '¿Quién los trajo?', [
-            new Filtro('referente', 'Referente', 'buscar', opcionesDe: 'referentes', placeholder: 'Buscar por nombre…'),
+        $grupos[] = $this->grupo('quien_los_trajo', 'Â¿QuiÃ©n los trajo?', [
+            new Filtro('referente', 'Referente', 'buscar', opcionesDe: 'referentes', placeholder: 'Buscar por nombreâ€¦'),
             new Filtro('tiene_referidos', 'Tienen personas referidas', 'casilla', multiple: false),
         ]);
 
@@ -160,14 +160,14 @@ class PersonasFuente implements Fuente
             new Filtro('edad', 'Edad', 'rango', array_map(fn ($e) => [
                 'valor' => ['desde' => $e['desde'], 'hasta' => $e['hasta']], 'etiqueta' => $e['etiqueta'],
             ], self::EDADES), multiple: false, ayuda: 'Solo cuenta a quienes tienen fecha de nacimiento.'),
-            new Filtro('genero', 'Género', 'chips', $this->opcionesCatalogo('genero')),
-            new Filtro('profesion', 'Profesión', 'buscar', opcionesDe: 'profesiones', placeholder: 'Buscar profesión…'),
+            new Filtro('genero', 'GÃ©nero', 'chips', $this->opcionesCatalogo('genero')),
+            new Filtro('profesion', 'ProfesiÃ³n', 'buscar', opcionesDe: 'profesiones', placeholder: 'Buscar profesiÃ³nâ€¦'),
             new Filtro('escolaridad', 'Escolaridad', 'chips', $this->opcionesCatalogo('escolaridad')),
             new Filtro('estado_civil', 'Estado civil', 'chips', $this->opcionesCatalogo('estado_civil')),
         ]);
 
-        $grupos[] = $this->grupo('autorizacion_estado', 'Autorización y estado', [
-            new Filtro('autoriza', 'Autorizó sus datos', 'chips', self::lista(['si' => 'Sí', 'no' => 'No']), multiple: false,
+        $grupos[] = $this->grupo('autorizacion_estado', 'AutorizaciÃ³n y estado', [
+            new Filtro('autoriza', 'AutorizÃ³ sus datos', 'chips', self::lista(['si' => 'SÃ­', 'no' => 'No']), multiple: false,
                 ayuda: 'Sin elegir, aparecen todos.'),
             new Filtro('estado', 'Estado', 'chips', self::lista(self::ESTADOS), multiple: false, porDefecto: 'activas'),
             new Filtro('incluir_fallecidos', 'Incluir fallecidos', 'casilla', multiple: false),
@@ -180,23 +180,23 @@ class PersonasFuente implements Fuente
         if (self::tieneColumna('origen')) {
             $completar[] = new Filtro('origen', 'Origen', 'chips', self::lista($eventos ? self::ORIGENES : array_diff_key(self::ORIGENES, ['evento' => true])));
         }
-        $completar[] = new Filtro('nombre_con_numeros', 'Nombre con números', 'casilla', multiple: false,
-            ayuda: 'Fichas con una cédula, un teléfono u otro número escrito en el nombre.');
+        $completar[] = new Filtro('nombre_con_numeros', 'Nombre con nÃºmeros', 'casilla', multiple: false,
+            ayuda: 'Fichas con una cÃ©dula, un telÃ©fono u otro nÃºmero escrito en el nombre.');
         if ($completar) {
             $grupos[] = $this->grupo('por_completar', 'Datos por completar', $completar);
         }
 
         if ($eventos) {
             $grupos[] = $this->grupo('eventos', 'Eventos', [
-                new Filtro('evento', 'Asistieron a', 'buscar', opcionesDe: 'eventos', placeholder: 'Elegir evento…'),
-                new Filtro('eventos_min', '¿A cuántos eventos?', 'chips', self::lista(self::EVENTOS_MIN), multiple: false),
+                new Filtro('evento', 'Asistieron a', 'buscar', opcionesDe: 'eventos', placeholder: 'Elegir eventoâ€¦'),
+                new Filtro('eventos_min', 'Â¿A cuÃ¡ntos eventos?', 'chips', self::lista(self::EVENTOS_MIN), multiple: false),
             ]);
         }
 
         $campanas = $this->campaign()->visibleCampaigns();
         if (count($campanas) > 1) {
-            $grupos[] = $this->grupo('grupo_politico', 'Grupo político', [
-                new Filtro('grupo', 'Grupo político', 'chips', array_map(fn ($c) => ['valor' => $c['id'], 'etiqueta' => $c['name']], $campanas)),
+            $grupos[] = $this->grupo('grupo_politico', 'Grupo polÃ­tico', [
+                new Filtro('grupo', 'Grupo polÃ­tico', 'chips', array_map(fn ($c) => ['valor' => $c['id'], 'etiqueta' => $c['name']], $campanas)),
             ]);
         }
 
@@ -216,57 +216,57 @@ class PersonasFuente implements Fuente
     public function columnas(User $user): array
     {
         $c = [
-            new Columna('nombre', 'Nombre', 'Identificación', siempre: true, ordenable: true),
-            new Columna('tipo_documento', 'Tipo de documento', 'Identificación'),
-            new Columna('cedula', 'Cédula', 'Identificación', sensible: true),
-            new Columna('fecha_expedicion', 'Fecha de expedición', 'Identificación', sensible: true),
-            new Columna('telefono', 'Teléfono', 'Contacto', sensible: true),
+            new Columna('nombre', 'Nombre', 'IdentificaciÃ³n', siempre: true, ordenable: true),
+            new Columna('tipo_documento', 'Tipo de documento', 'IdentificaciÃ³n'),
+            new Columna('cedula', 'CÃ©dula', 'IdentificaciÃ³n', sensible: true),
+            new Columna('fecha_expedicion', 'Fecha de expediciÃ³n', 'IdentificaciÃ³n', sensible: true),
+            new Columna('telefono', 'TelÃ©fono', 'Contacto', sensible: true),
             new Columna('email', 'Email', 'Contacto', sensible: true),
-            new Columna('direccion', 'Dirección', 'Contacto', sensible: true),
-            new Columna('contactos', 'Todos los teléfonos y correos', 'Contacto', sensible: true),
+            new Columna('direccion', 'DirecciÃ³n', 'Contacto', sensible: true),
+            new Columna('contactos', 'Todos los telÃ©fonos y correos', 'Contacto', sensible: true),
             new Columna('redes', 'Redes sociales', 'Contacto', sensible: true),
-            new Columna('municipio', 'Municipio', 'Ubicación', ordenable: true),
-            new Columna('provincia', 'Provincia', 'Ubicación'),
-            ...(self::tieneColumna('comuna_id') ? [new Columna('comuna', 'Comuna', 'Ubicación')] : []),
-            ...(self::tieneColumna('comuna_source') ? [new Columna('comuna_origen', 'Origen de la comuna', 'Ubicación')] : []),
-            new Columna('barrio', 'Barrio', 'Ubicación', ordenable: true),
-            new Columna('zona', 'Zona', 'Ubicación'),
-            new Columna('puesto_votacion', 'Puesto de votación', 'Votación'),
-            new Columna('mesa_votacion', 'Mesa', 'Votación'),
-            new Columna('municipio_votacion', 'Municipio de votación', 'Votación'),
-            new Columna('genero', 'Género', 'Perfil'),
+            new Columna('municipio', 'Municipio', 'UbicaciÃ³n', ordenable: true),
+            new Columna('provincia', 'Provincia', 'UbicaciÃ³n'),
+            ...(self::tieneColumna('comuna_id') ? [new Columna('comuna', 'Comuna', 'UbicaciÃ³n')] : []),
+            ...(self::tieneColumna('comuna_source') ? [new Columna('comuna_origen', 'Origen de la comuna', 'UbicaciÃ³n')] : []),
+            new Columna('barrio', 'Barrio', 'UbicaciÃ³n', ordenable: true),
+            new Columna('zona', 'Zona', 'UbicaciÃ³n'),
+            new Columna('puesto_votacion', 'Puesto de votaciÃ³n', 'VotaciÃ³n'),
+            new Columna('mesa_votacion', 'Mesa', 'VotaciÃ³n'),
+            new Columna('municipio_votacion', 'Municipio de votaciÃ³n', 'VotaciÃ³n'),
+            new Columna('genero', 'GÃ©nero', 'Perfil'),
             new Columna('edad', 'Edad', 'Perfil', numero: true),
             new Columna('fecha_nacimiento', 'Fecha de nacimiento', 'Perfil', sensible: true),
-            new Columna('profesion', 'Profesión', 'Perfil'),
+            new Columna('profesion', 'ProfesiÃ³n', 'Perfil'),
             new Columna('escolaridad', 'Escolaridad', 'Perfil'),
             new Columna('estado_civil', 'Estado civil', 'Perfil'),
-            new Columna('tipo', 'Tipo', 'En la campaña', ordenable: true),
-            new Columna('cargo', 'Cargo', 'En la campaña'),
-            new Columna('partido', 'Partido', 'En la campaña'),
-            new Columna('nivel_confianza', 'Nivel de confianza', 'En la campaña'),
-            new Columna('marcas', 'Marcas', 'En la campaña'),
-            new Columna('votos', 'Votos', 'En la campaña', numero: true),
-            new Columna('referente', 'Quién lo trajo', 'Referente'),
-            new Columna('referente_documento', 'Cédula del referente', 'Referente', sensible: true),
-            new Columna('referidos', 'Personas que ha traído', 'Referente', numero: true, ordenable: true),
+            new Columna('tipo', 'Tipo', 'En la campaÃ±a', ordenable: true),
+            new Columna('cargo', 'Cargo', 'En la campaÃ±a'),
+            new Columna('partido', 'Partido', 'En la campaÃ±a'),
+            new Columna('nivel_confianza', 'Nivel de confianza', 'En la campaÃ±a'),
+            new Columna('marcas', 'Marcas', 'En la campaÃ±a'),
+            new Columna('votos', 'Votos', 'En la campaÃ±a', numero: true),
+            new Columna('referente', 'QuiÃ©n lo trajo', 'Referente'),
+            new Columna('referente_documento', 'CÃ©dula del referente', 'Referente', sensible: true),
+            new Columna('referidos', 'Personas que ha traÃ­do', 'Referente', numero: true, ordenable: true),
         ];
         if (EventScope::canSeeAttendees($user)) {
-            $c[] = new Columna('eventos', 'Eventos a los que asistió', 'Eventos');
-            $c[] = new Columna('ultimo_evento', 'Último evento', 'Eventos');
+            $c[] = new Columna('eventos', 'Eventos a los que asistiÃ³', 'Eventos');
+            $c[] = new Columna('ultimo_evento', 'Ãšltimo evento', 'Eventos');
         }
-        $c[] = new Columna('autoriza_datos', 'Autorizó datos', 'Sistema');
+        $c[] = new Columna('autoriza_datos', 'AutorizÃ³ datos', 'Sistema');
         if (self::tieneColumna('origen')) {
             $c[] = new Columna('origen', 'Origen', 'Sistema');
         }
         if (self::tieneColumna('migracion_flags')) {
             $c[] = new Columna('por_completar', 'Datos por completar', 'Sistema');
         }
-        $c[] = new Columna('grupo', 'Grupo político', 'Sistema');
+        $c[] = new Columna('grupo', 'Grupo polÃ­tico', 'Sistema');
         if (AlcancePolitico::disponible()) {
-            $c[] = new Columna('municipios_alcance', 'Municipios de alcance', 'Ubicación');
-            $c[] = new Columna('por_alcance', 'Por alcance político', 'Ubicación');
+            $c[] = new Columna('municipios_alcance', 'Municipios de alcance', 'UbicaciÃ³n');
+            $c[] = new Columna('por_alcance', 'Por alcance polÃ­tico', 'UbicaciÃ³n');
         }
-        $c[] = new Columna('observacion', 'Observación', 'Sistema', sensible: true);
+        $c[] = new Columna('observacion', 'ObservaciÃ³n', 'Sistema', sensible: true);
 
         return collect($c)->keyBy('clave')->all();
     }
@@ -284,7 +284,7 @@ class PersonasFuente implements Fuente
 
         // A contact preset only with export.datos_personales: without it, it would promise columns it cannot have.
         return array_values(array_filter([
-            $conDatos ? ['clave' => 'contacto_basico', 'etiqueta' => 'Contacto básico', 'por_defecto' => true,
+            $conDatos ? ['clave' => 'contacto_basico', 'etiqueta' => 'Contacto bÃ¡sico', 'por_defecto' => true,
                 'columnas' => $solo(['nombre', 'cedula', 'telefono', 'municipio', 'barrio', 'referente'])] : null,
             ['clave' => 'nombre_lugar', 'etiqueta' => 'Solo nombre y lugar', 'por_defecto' => ! $conDatos,
                 'columnas' => $solo(['nombre', 'municipio', 'barrio', 'tipo', 'nivel_confianza'])],
@@ -317,13 +317,13 @@ class PersonasFuente implements Fuente
     public function ordenes(): array
     {
         return [
-            ['clave' => 'nombre', 'dir' => 'asc', 'etiqueta' => 'Nombre A–Z'],
-            ['clave' => 'nombre', 'dir' => 'desc', 'etiqueta' => 'Nombre Z–A'],
+            ['clave' => 'nombre', 'dir' => 'asc', 'etiqueta' => 'Nombre Aâ€“Z'],
+            ['clave' => 'nombre', 'dir' => 'desc', 'etiqueta' => 'Nombre Zâ€“A'],
             ['clave' => 'municipio', 'dir' => 'asc', 'etiqueta' => 'Municipio'],
             ['clave' => 'barrio', 'dir' => 'asc', 'etiqueta' => 'Barrio'],
             ['clave' => 'tipo', 'dir' => 'asc', 'etiqueta' => 'Tipo'],
-            ['clave' => 'recientes', 'dir' => 'desc', 'etiqueta' => 'Más recientes'],
-            ['clave' => 'referidos', 'dir' => 'desc', 'etiqueta' => 'Más personas referidas'],
+            ['clave' => 'recientes', 'dir' => 'desc', 'etiqueta' => 'MÃ¡s recientes'],
+            ['clave' => 'referidos', 'dir' => 'desc', 'etiqueta' => 'MÃ¡s personas referidas'],
         ];
     }
 
@@ -380,12 +380,12 @@ class PersonasFuente implements Fuente
         return array_filter($out, fn ($v) => $v !== null && $v !== []);
     }
 
-    // Lider query with the user's scope and the (normalized) filters. Global scope = visible grupos políticos.
+    // Lider query with the user's scope and the (normalized) filters. Global scope = visible grupos polÃ­ticos.
     private function consulta(array $f, string $busqueda, ?string $alcance = null): Builder
     {
         $q = Lider::query();
         $arm = $this->alcance($f, $alcance);
-        // With an alcance arm the territory, provincia and municipio filters are the «origin» arm (below).
+        // With an alcance arm the territory, provincia and municipio filters are the Â«originÂ» arm (below).
         if (! $arm['activo']) {
             $this->scopeToTerritory($q, 'lideres.geographic_unit_id');
         }
@@ -411,11 +411,11 @@ class PersonasFuente implements Fuente
                 $q->where(fn ($w) => $w->where($origen)->orWhereIn('lideres.id', $porAlcance));
             }
         } elseif ($arm['modo'] === AlcancePolitico::SOLO) {
-            // Nobody has alcance where this list looks: there is nothing «only by alcance».
+            // Nobody has alcance where this list looks: there is nothing Â«only by alcanceÂ».
             $q->whereRaw('1 = 0');
         }
         if (isset($f['comuna'])) {
-            // «Sin comuna» of a municipio: its fichas without comuna. "O" with the comunas chosen next to it.
+            // Â«Sin comunaÂ» of a municipio: its fichas without comuna. "O" with the comunas chosen next to it.
             $sin = array_values(array_filter($f['comuna'], fn ($v) => str_starts_with($v, self::SIN_COMUNA)));
             $ids = array_values(array_diff($f['comuna'], $sin));
             $municipiosSin = array_map(fn ($v) => substr($v, strlen(self::SIN_COMUNA)), $sin);
@@ -436,7 +436,7 @@ class PersonasFuente implements Fuente
         }
         if (isset($f['tipo'])) {
             $tipos = $f['tipo'];
-            // Without view.eventos an attendee's ficha is shown as a Líder (EventScope::visibleTipo): it is filtered as one.
+            // Without view.eventos an attendee's ficha is shown as a LÃ­der (EventScope::visibleTipo): it is filtered as one.
             if (in_array('directorio', $tipos, true) && ! EventScope::canSeeAttendees($this->user())) {
                 $tipos[] = ApproveAttendees::TIPO;
             }
@@ -534,7 +534,7 @@ class PersonasFuente implements Fuente
 
         if ($busqueda !== '') {
             $escaped = str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $busqueda);
-            // The cédula is personal data: only searched with export.datos_personales.
+            // The cÃ©dula is personal data: only searched with export.datos_personales.
             $user = $this->user();
             $porCedula = $user !== null && ReporteService::puedeDatosPersonales($user);
             $q->where(fn ($w) => self::contiene($w, 'lideres.nombre', $busqueda)
@@ -560,7 +560,7 @@ class PersonasFuente implements Fuente
         }
     }
 
-    // The alcance político of a list: [modo, conjunto (municipios the list is restricted to), activo]. «activo» only
+    // The alcance polÃ­tico of a list: [modo, conjunto (municipios the list is restricted to), activo]. Â«activoÂ» only
     // when somebody has alcance there; a comuna belongs to the origin, so with a comuna filter there is none.
     private function alcance(array $f, ?string $forzado = null): array
     {
@@ -579,7 +579,7 @@ class PersonasFuente implements Fuente
         return ['modo' => $modo, 'conjunto' => $conjunto, 'activo' => $conjunto !== null && $conjunto !== [] && AlcancePolitico::hayEn($conjunto)];
     }
 
-    // Who a ficha brought: active, same grupo político, inside the user's territory (as Votantes counts them).
+    // Who a ficha brought: active, same grupo polÃ­tico, inside the user's territory (as Votantes counts them).
     private function referidosDe($query)
     {
         $this->scopeToTerritory($query, 'r.geographic_unit_id');
@@ -594,6 +594,97 @@ class PersonasFuente implements Fuente
     public function contar(ReportSpec $spec, User $user): int
     {
         return $this->consulta($spec->filtros, $spec->busqueda)->toBase()->count();
+    }
+
+    public function planExcelReferidos(ReportSpec $spec, User $user, int $tope): array
+    {
+        $query = $this->filasQuery($spec, $user);
+        $offset = 0;
+        $indiceReferente = 0;
+        $parte = [
+            'desde' => 0,
+            'referentes' => 0,
+            'filas' => 0,
+        ];
+        $partes = [];
+
+        while (true) {
+            $referentes = (clone $query)
+                ->offset($offset)
+                ->limit(self::BLOQUE)
+                ->get();
+
+            if ($referentes->isEmpty()) {
+                break;
+            }
+
+            $offset += $referentes->count();
+
+            $conteos = [];
+            $conCedula = $referentes
+                ->filter(fn ($row) => ! empty($row->cedula))
+                ->values();
+
+            if ($conCedula->isNotEmpty()) {
+                $base = \App\Models\Lider::query();
+
+                $base->where(function ($q) use ($conCedula) {
+                    foreach ($conCedula as $referente) {
+                        $q->orWhere(function ($x) use ($referente) {
+                            $x->where('lideres.campaign_id', $referente->campaign_id)
+                                ->where('lideres.referente_documento', $referente->cedula);
+                        });
+                    }
+                });
+
+                $this->scopeToTerritory($base, 'lideres.geographic_unit_id');
+
+                $conteos = $base
+                    ->where('lideres.is_active', true)
+                    ->whereNotNull('lideres.referente_documento')
+                    ->where('lideres.referente_documento', '!=', '')
+                    ->selectRaw('lideres.campaign_id, lideres.referente_documento, COUNT(*) as total')
+                    ->groupBy('lideres.campaign_id', 'lideres.referente_documento')
+                    ->get()
+                    ->keyBy(fn ($row) => $row->campaign_id.'|'.$row->referente_documento);
+            }
+
+            foreach ($referentes as $referente) {
+                $clave = $referente->campaign_id.'|'.$referente->cedula;
+                $hijos = empty($referente->cedula)
+                    ? 0
+                    : (int) ($conteos[$clave]->total ?? 0);
+
+                $filasGrupo = 1 + $hijos;
+
+                if ($parte['referentes'] > 0 && $parte['filas'] + $filasGrupo > $tope) {
+                    $partes[] = $parte;
+                    $parte = [
+                        'desde' => $indiceReferente,
+                        'referentes' => 0,
+                        'filas' => 0,
+                    ];
+                }
+
+                $parte['referentes']++;
+                $parte['filas']++;
+                $parte['filas'] += $hijos;
+                $indiceReferente++;
+            }
+
+            if ($referentes->count() < self::BLOQUE) {
+                break;
+            }
+        }
+
+        if ($parte['referentes'] > 0) {
+            $partes[] = $parte;
+        }
+
+        return [
+            'total' => array_sum(array_column($partes, 'filas')),
+            'partes' => $partes,
+        ];
     }
 
     // Citations the file must carry: the source of the comunas found by polling station, when the list shows the
@@ -653,26 +744,98 @@ class PersonasFuente implements Fuente
             })->all();
     }
 
-    public function filas(ReportSpec $spec, User $user, int $limite, int $desde = 0): iterable
-    {
+
+    public function filas(
+        ReportSpec $spec,
+        User $user,
+        int $limite,
+        int $desde = 0,
+        bool $incluirReferidos = false
+    ): iterable {
         $query = $this->filasQuery($spec, $user);
-        $hasta = $desde + $limite;
-        for ($offset = $desde; $offset < $hasta; $offset += self::BLOQUE) {
-            $bloque = (clone $query)->offset($offset)->limit(min(self::BLOQUE, $hasta - $offset))->get();
-            foreach ($bloque as $row) {
-                yield $this->celdas($row, $spec->columnas, $user);
+
+        if (! $incluirReferidos) {
+            $hasta = $desde + $limite;
+
+            for ($offset = $desde; $offset < $hasta; $offset += self::BLOQUE) {
+                $bloque = (clone $query)
+                    ->offset($offset)
+                    ->limit(min(self::BLOQUE, $hasta - $offset))
+                    ->get();
+
+                foreach ($bloque as $row) {
+                    yield $this->celdas($row, $spec->columnas, $user);
+                }
+
+                if ($bloque->count() < self::BLOQUE) {
+                    return;
+                }
             }
-            if ($bloque->count() < self::BLOQUE) {
+
+            return;
+        }
+
+        $offset = $desde;
+        $restantes = $limite;
+
+        while ($restantes > 0) {
+            $referentes = (clone $query)
+                ->offset($offset)
+                ->limit(min(self::BLOQUE, $restantes))
+                ->get();
+
+            if ($referentes->isEmpty()) {
+                return;
+            }
+
+            $offset += $referentes->count();
+            $restantes -= $referentes->count();
+
+            $iterador = $this->filasReferidosQuery($spec, $user, $referentes->all())
+                ->cursor()
+                ->getIterator();
+
+            $iterador->rewind();
+
+            foreach ($referentes as $referente) {
+                $celdas = $this->celdas($referente, $spec->columnas, $user);
+                $celdas['_resaltar_referente'] = true;
+
+                yield $celdas;
+
+                $clave = $referente->campaign_id.'|'.$referente->cedula;
+
+                while ($iterador->valid()) {
+                    $referido = $iterador->current();
+                    $claveReferido = $referido->campaign_id.'|'.$referido->referente_documento;
+
+                    if ($claveReferido !== $clave) {
+                        break;
+                    }
+
+                    yield $this->celdas($referido, $spec->columnas, $user);
+
+                    $iterador->next();
+                }
+            }
+
+            if ($referentes->count() < self::BLOQUE) {
                 return;
             }
         }
     }
 
-    private function filasQuery(ReportSpec $spec, User $user)
+    private function filasQuery(ReportSpec $spec, User $user, $base = null)
     {
-        $q = $this->consulta($spec->filtros, $spec->busqueda)->toBase();
+        $q = ($base ?? $this->consulta($spec->filtros, $spec->busqueda))->toBase();
         $cols = array_flip($spec->columnas);
-        $select = ['lideres.id', 'lideres.campaign_id', 'lideres.nombre'];
+        $select = [
+            'lideres.id',
+            'lideres.campaign_id',
+            'lideres.nombre',
+            'lideres.cedula',
+            'lideres.referente_documento',
+        ];
 
         $directas = [
             'tipo_documento' => ['tipo_documento'], 'cedula' => ['cedula'], 'fecha_expedicion' => ['fecha_expedicion_doc'],
@@ -695,13 +858,13 @@ class PersonasFuente implements Fuente
             }
         }
         $q->select(array_values(array_unique($select)));
-        // «Es líder» in Marcas is the rule (cargo, tipo or the box), not the box alone.
+        // Â«Es lÃ­derÂ» in Marcas is the rule (cargo, tipo or the box), not the box alone.
         if (isset($cols['marcas']) && isset(self::marcasDisponibles()[EsLider::CAMPO])) {
             [$sql, $bindings] = EsLider::sql();
             $q->selectRaw("CASE WHEN {$sql} THEN 1 ELSE 0 END AS ".EsLider::CAMPO, $bindings);
         }
 
-        // Municipio and provincia from the ficha's geographic unit («Giron» and «Girón» typed by hand are one municipio);
+        // Municipio and provincia from the ficha's geographic unit (Â«GironÂ» and Â«GirÃ³nÂ» typed by hand are one municipio);
         // the stored text only when the ficha has no unit.
         if (isset($cols['municipio']) || isset($cols['provincia']) || $spec->ordenCampo === 'municipio') {
             $q->leftJoin('geographic_units as gm', 'gm.id', '=', 'lideres.geographic_unit_id')
@@ -769,7 +932,54 @@ class PersonasFuente implements Fuente
         return $q->orderBy('lideres.id');
     }
 
-    // The cells of one row, ready to show (labels, dd/mm/aaaa dates, "Sí"/"No"); null = no data.
+    private function filasReferidosQuery(ReportSpec $spec, User $user, array $referentes)
+    {
+        $referentes = array_values(array_filter(
+            $referentes,
+            fn ($row) => ! empty($row->cedula)
+        ));
+
+        $base = \App\Models\Lider::query();
+
+        if ($referentes === []) {
+            $base->whereRaw('1 = 0');
+
+            return $this->filasQuery($spec, $user, $base);
+        }
+
+        $base->where(function ($q) use ($referentes) {
+            foreach ($referentes as $referente) {
+                $q->orWhere(function ($x) use ($referente) {
+                    $x->where('lideres.campaign_id', $referente->campaign_id)
+                        ->where('lideres.referente_documento', $referente->cedula);
+                });
+            }
+        });
+
+        $this->scopeToTerritory($base, 'lideres.geographic_unit_id');
+
+        $base->where('lideres.is_active', true)
+            ->whereNotNull('lideres.referente_documento')
+            ->where('lideres.referente_documento', '!=', '');
+
+        $casos = [];
+        $bindings = [];
+
+        foreach ($referentes as $i => $referente) {
+            $casos[] = 'WHEN lideres.campaign_id = ? AND lideres.referente_documento = ? THEN '.$i;
+            $bindings[] = $referente->campaign_id;
+            $bindings[] = $referente->cedula;
+        }
+
+        $base->orderByRaw(
+            'CASE '.implode(' ', $casos).' ELSE '.count($referentes).' END',
+            $bindings
+        );
+
+        return $this->filasQuery($spec, $user, $base);
+    }
+
+    // The cells of one row, ready to show (labels, dd/mm/aaaa dates, "SÃ­"/"No"); null = no data.
     public function celdas(object $row, array $columnas, User $user): array
     {
         $out = [];
@@ -798,12 +1008,12 @@ class PersonasFuente implements Fuente
                 'eventos' => self::nombres($row->eventos_raw ?? null),
                 'ultimo_evento' => ($row->ultimo_evento_nombre ?? null)
                     ? $row->ultimo_evento_nombre.' ('.self::fecha(EventScope::iso($row->ultimo_evento_fecha)).')' : null,
-                'autoriza_datos' => self::si($row->autoriza_datos ?? null) ? 'Sí' : 'No',
+                'autoriza_datos' => self::si($row->autoriza_datos ?? null) ? 'SÃ­' : 'No',
                 'origen' => $this->origenEtiqueta($row, $user),
                 'por_completar' => self::porCompletarDe($row->migracion_flags ?? null),
                 'grupo' => $row->grupo_nombre ?? null,
                 'municipios_alcance' => self::nombres($row->alcance_raw ?? null),
-                'por_alcance' => self::si($row->por_alcance ?? 0) ? 'Sí' : 'No',
+                'por_alcance' => self::si($row->por_alcance ?? 0) ? 'SÃ­' : 'No',
                 default => self::texto($row->{$col} ?? null),
             };
         }
@@ -847,7 +1057,7 @@ class PersonasFuente implements Fuente
             $partes[] = 'Partido '.implode(' o ', $f['partido']);
         }
         if (isset($f['referente'])) {
-            $partes[] = 'Traídos por '.implode(' o ', array_column($this->referentesVisibles($f['referente']) ?? [], 'nombre'));
+            $partes[] = 'TraÃ­dos por '.implode(' o ', array_column($this->referentesVisibles($f['referente']) ?? [], 'nombre'));
         }
         if (isset($f['tiene_referidos'])) {
             $partes[] = 'Tienen personas referidas';
@@ -855,16 +1065,16 @@ class PersonasFuente implements Fuente
         if (isset($f['edad'])) {
             $e = $f['edad'];
             $partes[] = match (true) {
-                $e['hasta'] === null => "Desde {$e['desde']} años",
-                $e['desde'] === null => "Hasta {$e['hasta']} años",
-                default => "De {$e['desde']} a {$e['hasta']} años",
+                $e['hasta'] === null => "Desde {$e['desde']} aÃ±os",
+                $e['desde'] === null => "Hasta {$e['hasta']} aÃ±os",
+                default => "De {$e['desde']} a {$e['hasta']} aÃ±os",
             };
         }
         if (isset($f['genero'])) {
             $partes[] = $nombres($f['genero'], Catalogo::mapa('genero'));
         }
         if (isset($f['profesion'])) {
-            $partes[] = 'Profesión '.implode(' o ', $f['profesion']);
+            $partes[] = 'ProfesiÃ³n '.implode(' o ', $f['profesion']);
         }
         if (isset($f['escolaridad'])) {
             $partes[] = $nombres($f['escolaridad'], Catalogo::mapa('escolaridad'));
@@ -885,7 +1095,7 @@ class PersonasFuente implements Fuente
             $partes[] = 'Por completar: '.mb_strtolower($nombres($f['por_completar'], self::porCompletar()));
         }
         if (isset($f['nombre_con_numeros'])) {
-            $partes[] = 'Nombre con números';
+            $partes[] = 'Nombre con nÃºmeros';
         }
         if (isset($f['origen'])) {
             $partes[] = $nombres($f['origen'], self::ORIGENES);
@@ -894,13 +1104,13 @@ class PersonasFuente implements Fuente
             $partes[] = 'Asistieron a '.implode(' o ', app(EventScope::class)->events()->whereIn('ev.id', $f['evento'])->pluck('ev.nombre')->all());
         }
         if (isset($f['eventos_min'])) {
-            $partes[] = $f['eventos_min'] === 1 ? 'Asistieron a eventos' : "Asistieron a {$f['eventos_min']} o más eventos";
+            $partes[] = $f['eventos_min'] === 1 ? 'Asistieron a eventos' : "Asistieron a {$f['eventos_min']} o mÃ¡s eventos";
         }
         if (isset($f['grupo'])) {
             $partes[] = $nombres($f['grupo'], array_column($this->campaign()->visibleCampaigns(), 'name', 'id'));
         }
         if (isset($f['alcance'])) {
-            $partes[] = $f['alcance'] === AlcancePolitico::SOLO ? 'Solo por alcance político' : 'Incluye alcance político';
+            $partes[] = $f['alcance'] === AlcancePolitico::SOLO ? 'Solo por alcance polÃ­tico' : 'Incluye alcance polÃ­tico';
         }
         if ($spec->busqueda !== '') {
             $partes[] = self::busquedaEnPalabras($spec->busqueda);
@@ -914,10 +1124,10 @@ class PersonasFuente implements Fuente
     {
         $digitos = preg_replace('/\D/', '', $busqueda);
         if (strlen($digitos) >= 5) {
-            return 'Búsqueda por documento terminado en '.substr($digitos, -4);
+            return 'BÃºsqueda por documento terminado en '.substr($digitos, -4);
         }
 
-        return "Búsqueda «{$busqueda}»";
+        return "BÃºsqueda Â«{$busqueda}Â»";
     }
 
     // ---------------------------------------------------------------- options
@@ -949,13 +1159,13 @@ class PersonasFuente implements Fuente
                 ->when($municipios, fn ($x) => $x->whereIn('lideres.geographic_unit_id', $municipios))
                 ->orderBy('lideres.nombre')->orderBy('lideres.id')->limit(self::OPCIONES_MAX)
                 ->get(['lideres.id', 'lideres.nombre', 'lideres.municipio'])
-                ->map(fn ($r) => ['valor' => $r->id, 'etiqueta' => $r->nombre.($r->municipio ? ' · '.$r->municipio : '')])->all(),
+                ->map(fn ($r) => ['valor' => $r->id, 'etiqueta' => $r->nombre.($r->municipio ? ' Â· '.$r->municipio : '')])->all(),
             'eventos' => ! EventScope::canSeeAttendees($user) ? null : app(EventScope::class)->events()
                 ->leftJoin('geographic_units as m', 'm.id', '=', 'ev.municipio_id')
                 ->when($escaped !== '', fn ($x) => self::contiene($x, 'ev.nombre', $q))
                 ->orderByDesc('ev.starts_at')->limit(self::OPCIONES_MAX)
                 ->get(['ev.id', 'ev.nombre', 'ev.starts_at', 'm.canonical_name as municipio'])
-                ->map(fn ($e) => ['valor' => $e->id, 'etiqueta' => $e->nombre.' · '.self::fecha(EventScope::iso($e->starts_at)).($e->municipio ? ' · '.$e->municipio : '')])->all(),
+                ->map(fn ($e) => ['valor' => $e->id, 'etiqueta' => $e->nombre.' Â· '.self::fecha(EventScope::iso($e->starts_at)).($e->municipio ? ' Â· '.$e->municipio : '')])->all(),
             default => null,
         };
     }
@@ -1004,7 +1214,7 @@ class PersonasFuente implements Fuente
             return $this->memo[$key] = [];
         }
 
-        // Comunas before corregimientos, in natural order: «Comuna 2» before «Comuna 13».
+        // Comunas before corregimientos, in natural order: Â«Comuna 2Â» before Â«Comuna 13Â».
         return $this->memo[$key] = DB::table('geographic_units')
             ->whereIn('type', ['comuna', 'corregimiento'])
             ->whereIn('parent_id', array_keys($this->municipiosVisibles()) ?: ['00000000-0000-0000-0000-000000000000'])
@@ -1015,8 +1225,8 @@ class PersonasFuente implements Fuente
             ->all();
     }
 
-    // The comunas plus one «Sin comuna» per municipio with comunas (value sin_comuna:{municipio id}), last. With more
-    // than one such municipio visible, each «Sin comuna» says which.
+    // The comunas plus one Â«Sin comunaÂ» per municipio with comunas (value sin_comuna:{municipio id}), last. With more
+    // than one such municipio visible, each Â«Sin comunaÂ» says which.
     private function opcionesComuna(): array
     {
         $comunas = $this->comunasVisibles();
@@ -1035,7 +1245,7 @@ class PersonasFuente implements Fuente
         return $comunas;
     }
 
-    // Referente filter: ids of fichas the user can see (grupo and territory); the server resolves their cédula.
+    // Referente filter: ids of fichas the user can see (grupo and territory); the server resolves their cÃ©dula.
     private function referentesVisibles(?array $ids): ?array
     {
         $ids = array_values(array_filter($ids ?? [], fn ($id) => Str::isUuid($id)));
@@ -1199,7 +1409,7 @@ class PersonasFuente implements Fuente
         return $tipo === null ? null : (self::TIPOS[$tipo] ?? Str::ucfirst(str_replace('_', ' ', $tipo)));
     }
 
-    // The marks of the catalog: "Líderes" (App\Support\EsLider) only while Campañas electorales is on for the user.
+    // The marks of the catalog: "LÃ­deres" (App\Support\EsLider) only while CampaÃ±as electorales is on for the user.
     private static function marcasDisponibles(): array
     {
         return EsLider::activo() && self::tieneColumna(EsLider::CAMPO)
@@ -1228,7 +1438,7 @@ class PersonasFuente implements Fuente
             }
         }
 
-        return $out ? implode(' · ', $out) : null;
+        return $out ? implode(' Â· ', $out) : null;
     }
 
     private function contactos(?string $raw): ?string
@@ -1273,7 +1483,7 @@ class PersonasFuente implements Fuente
         return match (true) {
             ($row->origen ?? null) === 'electo' => 'Electo',
             ($row->tipo ?? null) === ApproveAttendees::TIPO && EventScope::canSeeAttendees($user) => 'Evento',
-            default => 'Registrada aquí',
+            default => 'Registrada aquÃ­',
         };
     }
 

@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import {
-    FORMATOS, PDF_MAX_COLUMNAS, descargarArchivo, guardarBlob, mensajeError, nombreArchivo, nombreSugerido, numero, unidadDe, cantidad,
+    FORMATOS, PDF_MAX_COLUMNAS, descargarArchivo, guardarBlob, mensajeError, nombreArchivo, nombreSugerido, numero, unidadDe, cantidad, pedirPlanExcelReferidos,
 } from '@/lib/reportes';
 import { Boton, Dialogo, Girando, IconoAlerta, IconoCheck, IconoDescarga } from './ui';
 
@@ -21,6 +21,8 @@ export default function BotonDescarga({ spec, total, tope, topePdf = 0, columnas
     const [preguntar, setPreguntar] = useState(null);
     // Parts of a list above the cap: which are done, which is being prepared, and the last failure (kept in the dialog).
     const [partes, setPartes] = useState({ hechas: [], enCurso: null, error: '', aviso: '' });
+    const [incluirReferidos, setIncluirReferidos] = useState(false);
+    const [planReferidos, setPlanReferidos] = useState(null);
 
     async function descargar(formato) {
         if (enCurso.current) return;
@@ -28,7 +30,12 @@ export default function BotonDescarga({ spec, total, tope, topePdf = 0, columnas
         setPreguntar(null);
         setEstado({ fase: 'preparando', formato, mensaje: '' });
         try {
-            const { blob, disposition } = await descargarArchivo(spec, formato);
+            const { blob, disposition } = await descargarArchivo(
+                spec,
+                formato,
+                null,
+                formato === 'excel' && incluirReferidos
+            );
             const nombre = nombreArchivo(disposition, nombreSugerido(chips, new Date(), FORMATOS[formato].extension, base));
             guardarBlob(blob, nombre);
             setEstado({ fase: 'ok', formato, mensaje: `Listo. Se descargó «${nombre}».` });
@@ -39,15 +46,20 @@ export default function BotonDescarga({ spec, total, tope, topePdf = 0, columnas
         }
     }
 
-    const nPartes = tope && total > tope ? Math.ceil(total / tope) : 1;
-    const rango = (n) => `filas ${numero((n - 1) * tope + 1)} a ${numero(Math.min(n * tope, total))}`;
+    const nPartes = incluirReferidos && planReferidos
+        ? planReferidos.partes.length
+        : tope && total > tope ? Math.ceil(total / tope) : 1;
+
+    const rango = (n) => incluirReferidos && planReferidos
+        ? `${numero(planReferidos.partes[n - 1]?.filas ?? 0)} filas`
+        : `filas ${numero((n - 1) * tope + 1)} a ${numero(Math.min(n * tope, total))}`;
 
     async function descargarParte(n) {
         if (enCurso.current) return;
         enCurso.current = true;
         setPartes(p => ({ ...p, enCurso: n, error: '', aviso: '' }));
         try {
-            const { blob, disposition } = await descargarArchivo(spec, 'excel', n);
+            const { blob, disposition } = await descargarArchivo(spec, 'excel', n, incluirReferidos);
             const nombre = nombreArchivo(disposition, nombreSugerido(chips, new Date(), 'xlsx', base));
             guardarBlob(blob, nombre);
             setPartes(p => {
@@ -63,11 +75,47 @@ export default function BotonDescarga({ spec, total, tope, topePdf = 0, columnas
         }
     }
 
-    function alTocar(formato) {
+    async function alTocar(formato) {
         if (enCurso.current) return;
-        if (formato === 'excel' && tope && total > tope) { setPartes({ hechas: [], enCurso: null, error: '', aviso: '' }); setPreguntar('excel'); }
-        else if (formato === 'pdf' && avisosPdf(total, topePdf, columnas).alguno) setPreguntar('pdf');
-        else descargar(formato);
+
+        if (formato === 'excel' && incluirReferidos) {
+            enCurso.current = true;
+            let descargarDirecto = false;
+            let abrirPartes = false;
+
+            try {
+                const plan = await pedirPlanExcelReferidos(spec);
+                setPlanReferidos(plan);
+
+                abrirPartes = plan.partes.length > 1;
+                descargarDirecto = !abrirPartes;
+            } catch (e) {
+                setPartes(p => ({
+                    ...p,
+                    error: mensajeError(e, 'descarga', 'excel'),
+                }));
+            } finally {
+                enCurso.current = false;
+            }
+
+            if (abrirPartes) {
+                setPartes({ hechas: [], enCurso: null, error: '', aviso: '' });
+                setPreguntar('excel');
+            } else if (descargarDirecto) {
+                descargar('excel');
+            }
+
+            return;
+        }
+
+        if (formato === 'excel' && tope && total > tope) {
+            setPartes({ hechas: [], enCurso: null, error: '', aviso: '' });
+            setPreguntar('excel');
+        } else if (formato === 'pdf' && avisosPdf(total, topePdf, columnas).alguno) {
+            setPreguntar('pdf');
+        } else {
+            descargar(formato);
+        }
     }
 
     const preparando = estado.fase === 'preparando';
@@ -98,6 +146,18 @@ export default function BotonDescarga({ spec, total, tope, topePdf = 0, columnas
                 {botonFormato({ formato: 'excel', texto: 'Descargar Excel' })}
                 {botonFormato({ formato: 'pdf', texto: 'Descargar PDF' })}
             </div>
+
+            {spec.fuente === 'personas' && (
+                <label className="mt-3 flex items-start gap-2 text-sm text-ink cursor-pointer">
+                    <input
+                        type="checkbox"
+                        checked={incluirReferidos}
+                        onChange={e => setIncluirReferidos(e.target.checked)}
+                        className="mt-0.5"
+                    />
+                    <span>Incluir datos de personas referidas</span>
+                </label>
+            )}
             <div aria-live="polite" className="mt-2 empty:mt-0">
                 {estado.fase === 'ok' && (
                     <p className="flex items-start gap-2 text-sm font-semibold text-good">
@@ -119,7 +179,11 @@ export default function BotonDescarga({ spec, total, tope, topePdf = 0, columnas
                     onVolver={volver}
                     acciones={<Boton variante="secundario" onClick={volver}>{partes.hechas.length >= nPartes ? 'Cerrar' : 'Volver'}</Boton>}
                 >
-                    <p>Tu lista tiene {cantidad(total, unidad)}. El Excel admite hasta {numero(tope)} por archivo, así que se descarga en {nPartes} partes.</p>
+                    <p>
+                        {incluirReferidos
+                            ? `La exportación incluye ${numero(planReferidos?.total ?? 0)} filas, agrupadas por referente. Se descarga en ${nPartes} partes para mantener cada grupo completo.`
+                            : `Tu lista tiene ${cantidad(total, unidad)}. El Excel admite hasta ${numero(tope)} por archivo, así que se descarga en ${nPartes} partes.`}
+                    </p>
                     <ul className={`space-y-2 ${nPartes > 10 ? 'max-h-64 overflow-y-auto' : ''}`}>
                         {Array.from({ length: nPartes }, (_, i) => i + 1).map(n => {
                             const hecha = partes.hechas.includes(n);

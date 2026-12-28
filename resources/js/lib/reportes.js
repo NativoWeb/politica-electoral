@@ -697,6 +697,13 @@ export const pedirLista = (spec, pagina, signal) => postJson(`/reportes/${encode
         filas: Array.isArray(d.filas) ? d.filas : [],
     }));
 
+export const pedirPlanExcelReferidos = (spec) =>
+    postJson('/reportes/personas/plan-excel-referidos', { spec })
+        .then(d => ({
+            total: Number(d.total) || 0,
+            partes: Array.isArray(d.partes) ? d.partes : [],
+        }));
+
 export async function pedirOpciones(filtro, q, municipios, signal, fuente = '') {
     const params = new URLSearchParams();
     if (fuente) params.set('fuente', fuente);
@@ -745,13 +752,17 @@ export const descargarExcel = (spec) => descargarArchivo(spec, 'excel');
 export const descargarPdf = (spec) => descargarArchivo(spec, 'pdf');
 
 // `parte` (Excel only, outside the spec): which file of a list split by the cap; without it the body is the usual one.
-export async function descargarArchivo(spec, formato, parte = null) {
+export async function descargarArchivo(spec, formato, parte = null, incluirReferidos = false) {
     const f = FORMATOS[formato];
     let res;
     try {
         res = await apiFetch(`/reportes/${encodeURIComponent(spec.fuente)}/${f.ruta}`, {
             method: 'POST',
-            body: JSON.stringify(parte ? { spec, parte } : { spec }),
+            body: JSON.stringify({
+                spec,
+                ...(parte ? { parte } : {}),
+                ...(incluirReferidos ? { incluir_referidos: true } : {}),
+            }),
             headers: { Accept: `${f.mime}, application/json` },
         });
     } catch {

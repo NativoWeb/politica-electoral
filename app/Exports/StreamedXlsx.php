@@ -54,7 +54,19 @@ class StreamedXlsx
 
             $columnStyles = $obsIndex !== false ? [$obsIndex => (new Style)->setShouldWrapText()] : [];
             foreach ($rows as $row) {
-                $writer->addRow(Row::fromValuesWithStyles(self::cells((array) $row, $columns, $empty), null, $columnStyles));
+                $row = (array) $row;
+                $esReferente = ! empty($row['_resaltar_referente']);
+                unset($row['_resaltar_referente']);
+
+                $rowStyle = $esReferente
+                    ? (new Style)->setBackgroundColor('FFF2CC')
+                    : null;
+
+                $writer->addRow(Row::fromValuesWithStyles(
+                    self::cells($row, $columns, $empty),
+                    $rowStyle,
+                    $columnStyles
+                ));
             }
             $writer->close();
         }, 200, array_merge($headers, [
