@@ -23,6 +23,8 @@ export default function BotonDescarga({ spec, total, tope, topePdf = 0, columnas
     const [partes, setPartes] = useState({ hechas: [], enCurso: null, error: '', aviso: '' });
     const [incluirReferidos, setIncluirReferidos] = useState(false);
     const [planReferidos, setPlanReferidos] = useState(null);
+    // The plan of the Excel with referidos is being calculated (the button says so and nothing else can start).
+    const [calculando, setCalculando] = useState(false);
 
     async function descargar(formato) {
         if (enCurso.current) return;
@@ -46,13 +48,19 @@ export default function BotonDescarga({ spec, total, tope, topePdf = 0, columnas
         }
     }
 
-    const nPartes = incluirReferidos && planReferidos
-        ? planReferidos.partes.length
+    const conPlan = incluirReferidos && planReferidos;
+    const nPartes = conPlan
+        ? Math.max(1, planReferidos.partes.length)
         : tope && total > tope ? Math.ceil(total / tope) : 1;
 
-    const rango = (n) => incluirReferidos && planReferidos
-        ? `${numero(planReferidos.partes[n - 1]?.filas ?? 0)} filas`
-        : `filas ${numero((n - 1) * tope + 1)} a ${numero(Math.min(n * tope, total))}`;
+    // With referidos the files are cut by group, so the rows of each come from the plan the download follows.
+    const rango = (n) => {
+        if (!conPlan) return `filas ${numero((n - 1) * tope + 1)} a ${numero(Math.min(n * tope, total))}`;
+        const antes = planReferidos.partes.slice(0, n - 1).reduce((s, p) => s + p.filas, 0);
+        const filas = planReferidos.partes[n - 1]?.filas ?? 0;
+        return filas > 0 ? `filas ${numero(antes + 1)} a ${numero(antes + filas)}` : 'sin filas';
+    };
+    const hayGrupoPartido = !!conPlan && planReferidos.partes.some(p => p.hijosDesde > 0);
 
     async function descargarParte(n) {
         if (enCurso.current) return;
@@ -80,28 +88,28 @@ export default function BotonDescarga({ spec, total, tope, topePdf = 0, columnas
 
         if (formato === 'excel' && incluirReferidos) {
             enCurso.current = true;
-            let descargarDirecto = false;
-            let abrirPartes = false;
-
+            setPreguntar(null);
+            setCalculando(true);
+            setPlanReferidos(null);
+            setEstado({ fase: 'preparando', formato: 'excel', mensaje: '' });
+            let plan = null;
             try {
-                const plan = await pedirPlanExcelReferidos(spec);
-                setPlanReferidos(plan);
-
-                abrirPartes = plan.partes.length > 1;
-                descargarDirecto = !abrirPartes;
+                plan = await pedirPlanExcelReferidos(spec);
             } catch (e) {
-                setPartes(p => ({
-                    ...p,
-                    error: mensajeError(e, 'descarga', 'excel'),
-                }));
+                const msg = e?.status === 422 && e?.data?.message ? e.data.message : mensajeError(e, 'descarga', 'excel');
+                setEstado({ fase: 'error', formato: 'excel', mensaje: msg });
             } finally {
+                setCalculando(false);
                 enCurso.current = false;
             }
+            if (!plan) return;
 
-            if (abrirPartes) {
+            setPlanReferidos(plan);
+            if (plan.partes.length > 1) {
+                setEstado({ fase: 'listo', formato: null, mensaje: '' });
                 setPartes({ hechas: [], enCurso: null, error: '', aviso: '' });
                 setPreguntar('excel');
-            } else if (descargarDirecto) {
+            } else {
                 descargar('excel');
             }
 
@@ -148,17 +156,25 @@ export default function BotonDescarga({ spec, total, tope, topePdf = 0, columnas
             </div>
 
             {spec.fuente === 'personas' && (
-                <label className="mt-3 flex items-start gap-2 text-sm text-ink cursor-pointer">
-                    <input
-                        type="checkbox"
-                        checked={incluirReferidos}
-                        onChange={e => setIncluirReferidos(e.target.checked)}
-                        className="mt-0.5"
-                    />
-                    <span>Incluir datos de personas referidas</span>
-                </label>
+                <div className="mt-3">
+                    <label className="flex items-start gap-2 text-sm text-ink cursor-pointer">
+                        <input
+                            type="checkbox"
+                            checked={incluirReferidos}
+                            disabled={preparando}
+                            onChange={e => setIncluirReferidos(e.target.checked)}
+                            aria-describedby="aviso-referidos"
+                            className="mt-0.5"
+                        />
+                        <span>Incluir las personas referidas <span className="text-ink/70">(solo en el Excel)</span></span>
+                    </label>
+                    <p id="aviso-referidos" className="mt-1 ml-6 text-xs text-ink/70">
+                        Incluye también a las personas que cada una refirió; sus datos personales saldrán según tu permiso.
+                    </p>
+                </div>
             )}
             <div aria-live="polite" className="mt-2 empty:mt-0">
+                {calculando && <p className="text-sm text-ink/80">Preparando… calculando cómo se reparte tu archivo con los referidos.</p>}
                 {estado.fase === 'ok' && (
                     <p className="flex items-start gap-2 text-sm font-semibold text-good">
                         <IconoCheck className="w-5 h-5 flex-shrink-0" />
@@ -180,10 +196,13 @@ export default function BotonDescarga({ spec, total, tope, topePdf = 0, columnas
                     acciones={<Boton variante="secundario" onClick={volver}>{partes.hechas.length >= nPartes ? 'Cerrar' : 'Volver'}</Boton>}
                 >
                     <p>
-                        {incluirReferidos
-                            ? `La exportación incluye ${numero(planReferidos?.total ?? 0)} filas, agrupadas por referente. Se descarga en ${nPartes} partes para mantener cada grupo completo.`
+                        {conPlan
+                            ? `La exportación incluye ${numero(planReferidos.total)} filas, agrupadas por referente. Se descarga en ${nPartes} partes para mantener cada grupo completo.`
                             : `Tu lista tiene ${cantidad(total, unidad)}. El Excel admite hasta ${numero(tope)} por archivo, así que se descarga en ${nPartes} partes.`}
                     </p>
+                    {hayGrupoPartido && (
+                        <p>Un grupo de referidos muy grande se reparte en varios archivos y la persona se repite al inicio de cada parte.</p>
+                    )}
                     <ul className={`space-y-2 ${nPartes > 10 ? 'max-h-64 overflow-y-auto' : ''}`}>
                         {Array.from({ length: nPartes }, (_, i) => i + 1).map(n => {
                             const hecha = partes.hechas.includes(n);

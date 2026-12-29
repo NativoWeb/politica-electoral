@@ -697,11 +697,18 @@ export const pedirLista = (spec, pagina, signal) => postJson(`/reportes/${encode
         filas: Array.isArray(d.filas) ? d.filas : [],
     }));
 
+// How the Excel with referidos is cut (what the download will follow): one entry per file, with the rows it holds.
 export const pedirPlanExcelReferidos = (spec) =>
     postJson('/reportes/personas/plan-excel-referidos', { spec })
         .then(d => ({
             total: Number(d.total) || 0,
-            partes: Array.isArray(d.partes) ? d.partes : [],
+            referidos: Number(d.referidos) || 0,
+            partes: (Array.isArray(d.partes) ? d.partes : []).map(p => ({
+                desde: Number(p?.desde) || 0,
+                referentes: Number(p?.referentes) || 0,
+                filas: Number(p?.filas) || 0,
+                hijosDesde: Number(p?.hijos_desde) || 0,
+            })),
         }));
 
 export async function pedirOpciones(filtro, q, municipios, signal, fuente = '') {

@@ -63,8 +63,8 @@ class AuditActivity
             }
 
             $routeName = $request->route()?->getName();
-            // Reportes: downloads write their own row (DescargaGuard); counting and listing are reads (one per chip tapped).
-            if (str_starts_with((string) $routeName, 'reportes.descargar.') || in_array($routeName, ['reportes.conteo', 'reportes.lista'], true)) {
+            // Reportes: downloads write their own row (DescargaGuard); counting, listing and the plan of a split Excel are reads (one per chip tapped).
+            if (str_starts_with((string) $routeName, 'reportes.descargar.') || in_array($routeName, ['reportes.conteo', 'reportes.lista', 'reportes.personas.plan-excel-referidos'], true)) {
                 return $response;
             }
             $action = $request->method().' '.($routeName ?: $request->path());

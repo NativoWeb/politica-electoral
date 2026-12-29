@@ -16,6 +16,7 @@ use Barryvdh\DomPDF\Facade\Pdf;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -47,16 +48,20 @@ class ReportesController extends Controller
         return response()->json(['success' => true, 'total' => $f->contar($spec, $request->user())]);
     }
 
+    // The cut in files of the Excel with referidos, for the dialog: the same plan the download follows.
     public function planExcelReferidos(Request $request): JsonResponse
     {
         $user = $request->user();
         [$f, $spec] = $this->reportes->preparar('personas', $request->input('spec'), $user, true);
+        $this->limitarPlan($request);
+        set_time_limit(300);
 
         $plan = $f->planExcelReferidos($spec, $user, ReporteService::topes()['excel']);
 
         return response()->json([
             'success' => true,
             'total' => $plan['total'],
+            'referidos' => $plan['referidos'],
             'partes' => $plan['partes'],
         ]);
     }
@@ -91,54 +96,58 @@ class ReportesController extends Controller
         $tope = ReporteService::topes()['excel'];
         $parte = 1;
         $totalPrevio = null;
-        $planReferidos = null;
-        $totalPartesPrevio = null;
-
+        $plan = null;
         if ($incluirReferidos) {
-            $planReferidos = $f->planExcelReferidos($spec, $user, $tope);
-            $totalPrevio = $planReferidos['total'];
-            $totalPartesPrevio = max(1, count($planReferidos['partes']));
-        }
-
-        if ($request->input('parte') !== null) {
-            if ($incluirReferidos) {
-                $partes = $totalPartesPrevio;
-            } else {
-                $totalPrevio = $f->contar($spec, $user);
-                $partes = self::totalPartes($totalPrevio, $tope);
+            // The format of the part is checked BEFORE the costly plan; the plan is throttled like the one of the screen.
+            if ($request->input('parte') !== null) {
+                $parte = self::parteValida($request->input('parte'));
+                if ($parte === null) {
+                    throw ReporteException::invalido('Esa parte no existe.', ['parte' => ['Parte fuera de la lista.']]);
+                }
             }
+            $this->limitarPlan($request);
+            set_time_limit(300);
+            $plan = $f->planExcelReferidos($spec, $user, $tope, true);
+            $partes = count($plan['partes']);
+            if ($parte > $partes) {
+                $f->liberarReferidos();
 
+                throw ReporteException::invalido('Esa parte no existe: la lista tiene '.$partes.($partes === 1 ? ' parte.' : ' partes.'),
+                    ['parte' => ['Parte fuera de la lista.']]);
+            }
+        } elseif ($request->input('parte') !== null) {
+            $totalPrevio = $f->contar($spec, $user);
+            $partes = self::totalPartes($totalPrevio, $tope);
             $parte = self::parteValida($request->input('parte'));
-
             if ($parte === null || $parte > $partes) {
                 throw ReporteException::invalido('Esa parte no existe: la lista tiene '.$partes.($partes === 1 ? ' parte.' : ' partes.'),
                     ['parte' => ['Parte fuera de la lista.']]);
             }
         }
 
-        return $this->guard->descargar($request, "EXPORT reportes.{$fuente}.excel", function () use ($f, $spec, $user, $tope, $parte, $totalPrevio, $incluirReferidos, $planReferidos, $totalPartesPrevio) {
-            $total = $totalPrevio ?? $f->contar($spec, $user);
-            $totalPartes = $incluirReferidos
-                ? $totalPartesPrevio
-                : self::totalPartes($total, $tope);
-
-            $recortado = $totalPartes > 1;
-
-            if ($incluirReferidos) {
-                $partePlan = $planReferidos['partes'][$parte - 1] ?? [
-                    'desde' => 0,
-                    'referentes' => 0,
-                    'filas' => 0,
-                ];
-
-                $desde = $partePlan['desde'];
-                $limiteReferentes = $partePlan['referentes'];
-                $filas = $partePlan['filas'];
-            } else {
-                $desde = ($parte - 1) * $tope;
-                $limiteReferentes = max(0, min($tope, $total - $desde));
-                $filas = $limiteReferentes;
+        try {
+            return $this->descargarExcel($request, $fuente, $f, $spec, $user, $tope, $parte, $totalPrevio, $plan);
+        } catch (\Throwable $e) {
+            // The tables of the plan kept for the stream: nobody will read them.
+            if (method_exists($f, 'liberarReferidos')) {
+                $f->liberarReferidos();
             }
+
+            throw $e;
+        }
+    }
+
+    private function descargarExcel(Request $request, string $fuente, Fuente $f, ReportSpec $spec, User $user, int $tope, int $parte, ?int $totalPrevio, ?array $plan): HttpResponse
+    {
+        return $this->guard->descargar($request, "EXPORT reportes.{$fuente}.excel", function () use ($f, $spec, $user, $tope, $parte, $totalPrevio, $plan) {
+            $conReferidos = $plan !== null;
+            // With referidos the total is the one of the plan (every row of every file) and the part its own cut.
+            $total = $conReferidos ? $plan['total'] : ($totalPrevio ?? $f->contar($spec, $user));
+            $totalPartes = $conReferidos ? count($plan['partes']) : self::totalPartes($total, $tope);
+            $recortado = $totalPartes > 1;
+            $corte = $conReferidos ? $plan['partes'][$parte - 1] : null;
+            $desde = $conReferidos ? $corte['desde'] : ($parte - 1) * $tope;
+            $filas = $conReferidos ? $corte['filas'] : max(0, min($tope, $total - $desde));
             $partes = $f->describir($spec, $user);
             $ahora = CarbonImmutable::now('America/Bogota');
             $catalogo = $f->columnas($user);
@@ -152,9 +161,7 @@ class ReportesController extends Controller
                 ...self::atribuciones($f, $spec, $user),
             ];
             $aviso = $recortado
-                ? ($incluirReferidos
-                    ? 'Este archivo contiene grupos completos de referentes y sus referidos. Cada grupo se mantiene unido.'
-                    : self::avisoParte($unidad, $total, $desde, $filas, $parte, $totalPartes))
+                ? ($conReferidos ? self::avisoParteReferidos($total, $filas, $parte, $totalPartes) : self::avisoParte($unidad, $total, $desde, $filas, $parte, $totalPartes))
                 : null;
 
             return [
@@ -169,14 +176,14 @@ class ReportesController extends Controller
                     'parte' => $parte,
                     'partes' => $totalPartes,
                     'con_datos_personales' => $this->reportes->conDatosPersonales($f, $spec, $user),
+                    ...($conReferidos ? ['incluir_referidos' => true, 'referidos' => $plan['referidos']] : []),
                 ],
-                'generar' => function () use ($f, $spec, $user, $filas, $desde, $nombre, $encabezado, $aviso, $catalogo, $total, $recortado, $parte, $totalPartes, $incluirReferidos, $limiteReferentes) {
-                    $rows = (function () use ($f, $spec, $user, $filas, $desde, $incluirReferidos, $limiteReferentes) {
+                'generar' => function () use ($f, $spec, $user, $filas, $desde, $nombre, $encabezado, $aviso, $catalogo, $total, $recortado, $parte, $totalPartes, $corte) {
+                    $rows = (function () use ($f, $spec, $user, $filas, $desde, $corte) {
                         set_time_limit(300);
-
-                        $limite = $incluirReferidos ? $limiteReferentes : $filas;
-
-                        yield from $f->filas($spec, $user, $limite, $desde, $incluirReferidos);
+                        yield from $corte
+                            ? $f->filas($spec, $user, $corte['referentes'], $desde, true, $corte['hijos_desde'], $filas)
+                            : $f->filas($spec, $user, $filas, $desde);
                     })();
 
                     return StreamedXlsx::download($rows, $spec->columnas, 'Reporte', $nombre,
@@ -190,6 +197,20 @@ class ReportesController extends Controller
                 },
             ];
         });
+    }
+
+    // The plan of an Excel with referidos reads the whole list: up to PLAN_POR_MINUTO per user per minute (the
+    // screen's plan route has the same limit through the middleware).
+    public const PLAN_POR_MINUTO = 20;
+
+    private function limitarPlan(Request $request): void
+    {
+        $clave = 'reportes-plan|'.($request->user()?->id ?? $request->ip());
+        if (RateLimiter::tooManyAttempts($clave, self::PLAN_POR_MINUTO)) {
+            ReporteException::lanzar(429, 'Pediste demasiadas veces preparar el Excel. Espera un minuto y vuelve a intentarlo.',
+                ['Retry-After' => RateLimiter::availableIn($clave)], ['motivo' => 'seguidas']);
+        }
+        RateLimiter::hit($clave, 60);
     }
 
     // How many files the list takes at $tope rows each (1 for an empty or short list).
@@ -222,6 +243,14 @@ class ReportesController extends Controller
         $ultima = $desde + $filas;
 
         return $inicio.($primera === $ultima ? 'la fila '.self::numero($primera) : 'las filas '.self::numero($primera).' a '.self::numero($ultima)).$de.'.';
+    }
+
+    // The red line over a part of the Excel with referidos.
+    private static function avisoParteReferidos(int $total, int $filas, int $parte, int $partes): string
+    {
+        return 'Este Excel trae cada persona con las personas que refirió: son '.self::numero($total).' filas en '.$partes.' partes y este archivo trae '
+            .self::numero($filas).' (parte '.$parte.' de '.$partes.'). Cada persona se mantiene junto a sus referidos; si un grupo no cabe en un archivo, '
+            .'se reparte en varios y la persona se repite al inicio de cada parte. Ninguna otra fila se repite. Descarga todas las partes para tener la lista completa.';
     }
 
     // Up to PDF_MAX_COLUMNAS columns in the order chosen (a wider table does not fit a landscape page); the rest are

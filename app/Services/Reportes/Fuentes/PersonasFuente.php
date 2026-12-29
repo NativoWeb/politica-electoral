@@ -596,95 +596,356 @@ class PersonasFuente implements Fuente
         return $this->consulta($spec->filtros, $spec->busqueda)->toBase()->count();
     }
 
-    public function planExcelReferidos(ReportSpec $spec, User $user, int $tope): array
+    // ---------------------------------------------------------------- Excel with referidos
+    //
+    // «Incluir referidos» (docs/reportes.md): next to each person of the list (the referente) the people it brought.
+    // The rules, one place:
+    //  - The list is P (the filters and the search of the spec, the user's territory and grupos). The referidos come from
+    //    C: the SAME query as the list (consulta(), so grupo político, territory, active, not deceased and every other
+    //    filter of the spec apply to them too), without the two filters that describe the referente and not the
+    //    referido: the search text and «tiene referidos». Nothing about autoriza_datos is added.
+    //  - A referido of R is a ficha of C with referente_documento = R.cedula in the same campaign. Several referentes
+    //    of P sharing (campaign, cédula) = the referido goes with the one with the smallest id. A ficha that names
+    //    itself as its referente has none.
+    //  - Groups are of ONE level: a referente of P that is itself a referido of a root referente goes inside that
+    //    group (it is not repeated as its own row); a chain A <- B <- C puts B in A's group and C (and the people only C
+    //    brought) stay in their own place. A cycle A <-> B keeps both as their own rows. Every ficha is in ONE group
+    //    and ONE row: nobody comes out twice in the whole file (union of the parts) and nobody of P is lost.
+    //  - Parts keep every group together, packing groups in order. A group bigger than the tope is cut: each file
+    //    has the referente at the top (repeated) and up to tope - 1 of its referidos. Those repeated rows are the only
+    //    repeated rows: the total of the plan counts them, as the header X-Reporte-Filas does.
+    //
+    // Cost: everything is materialized ONCE per request in two temporary tables, with uuid columns (the ficha's own
+    // type, so its primary key is used; never a CAST on lideres.id) and indexes:
+    //   {t}   (sid, anchor): ficha -> the referente whose group it is in (the groups, computed in one SQL);
+    //   {t}_o (ord, id, n):  the referentes in the order of the spec, ord = 1, 2, 3... and n = rows of the group.
+    // The plan is ONE pass over {t}_o; a part is the range of `ord` the plan gives it (no OFFSET anywhere) and the
+    // referidos are read by keyset (id > last). So no time grows with the number of the part.
+
+    // Smallest tope the cut can work with (one referente + one referido).
+    private const TOPE_MINIMO_REFERIDOS = 2;
+
+    // Referidos read together when several small groups are read at once; and the chunk of a big group.
+    private const HIJOS_POR_LOTE = 2000;
+
+    // The columns the groups need of a ficha of P or C.
+    private const COLUMNAS_GRUPO = ['lideres.id', 'lideres.campaign_id', 'lideres.cedula', 'lideres.referente_documento'];
+
+    // Tables of the request's plan kept for the download that follows it (see planExcelReferidos).
+    private ?array $referidosListos = null;
+
+    // The plan: ['total' => rows of all the files, 'principales' => referentes, 'referidos' => people placed inside
+    // a group, 'partes' => [['desde' (index of the first referente), 'referentes', 'filas', 'hijos_desde']]].
+    // $conservar: the download keeps the tables for filas() instead of building them twice.
+    public function planExcelReferidos(ReportSpec $spec, User $user, int $tope, bool $conservar = false): array
     {
-        $query = $this->filasQuery($spec, $user);
-        $offset = 0;
-        $indiceReferente = 0;
-        $parte = [
-            'desde' => 0,
-            'referentes' => 0,
-            'filas' => 0,
-        ];
-        $partes = [];
-
-        while (true) {
-            $referentes = (clone $query)
-                ->offset($offset)
-                ->limit(self::BLOQUE)
-                ->get();
-
-            if ($referentes->isEmpty()) {
-                break;
-            }
-
-            $offset += $referentes->count();
-
-            $conteos = [];
-            $conCedula = $referentes
-                ->filter(fn ($row) => ! empty($row->cedula))
-                ->values();
-
-            if ($conCedula->isNotEmpty()) {
-                $base = \App\Models\Lider::query();
-
-                $base->where(function ($q) use ($conCedula) {
-                    foreach ($conCedula as $referente) {
-                        $q->orWhere(function ($x) use ($referente) {
-                            $x->where('lideres.campaign_id', $referente->campaign_id)
-                                ->where('lideres.referente_documento', $referente->cedula);
-                        });
-                    }
-                });
-
-                $this->scopeToTerritory($base, 'lideres.geographic_unit_id');
-
-                $conteos = $base
-                    ->where('lideres.is_active', true)
-                    ->whereNotNull('lideres.referente_documento')
-                    ->where('lideres.referente_documento', '!=', '')
-                    ->selectRaw('lideres.campaign_id, lideres.referente_documento, COUNT(*) as total')
-                    ->groupBy('lideres.campaign_id', 'lideres.referente_documento')
-                    ->get()
-                    ->keyBy(fn ($row) => $row->campaign_id.'|'.$row->referente_documento);
-            }
-
-            foreach ($referentes as $referente) {
-                $clave = $referente->campaign_id.'|'.$referente->cedula;
-                $hijos = empty($referente->cedula)
-                    ? 0
-                    : (int) ($conteos[$clave]->total ?? 0);
-
-                $filasGrupo = 1 + $hijos;
-
-                if ($parte['referentes'] > 0 && $parte['filas'] + $filasGrupo > $tope) {
-                    $partes[] = $parte;
-                    $parte = [
-                        'desde' => $indiceReferente,
-                        'referentes' => 0,
-                        'filas' => 0,
-                    ];
+        $tope = max(self::TOPE_MINIMO_REFERIDOS, $tope);
+        $this->liberarReferidos();
+        $tablas = $this->prepararReferidos($spec, $user);
+        try {
+            $partes = [];
+            $actual = ['desde' => 0, 'referentes' => 0, 'filas' => 0, 'hijos_desde' => 0];
+            $principales = 0;
+            $personas = 0;
+            $cerrar = function () use (&$partes, &$actual) {
+                if ($actual['filas'] > 0) {
+                    $partes[] = $actual;
                 }
+                $actual = ['desde' => 0, 'referentes' => 0, 'filas' => 0, 'hijos_desde' => 0];
+            };
 
-                $parte['referentes']++;
-                $parte['filas']++;
-                $parte['filas'] += $hijos;
-                $indiceReferente++;
-            }
+            foreach (DB::table($tablas['o'])->orderBy('ord')->select('n')->cursor() as $fila) {
+                $i = $principales++;
+                $grupo = (int) $fila->n;
+                $personas += $grupo;
+                if ($grupo > $tope) {
+                    $cerrar();
+                    $porParte = $tope - 1;
+                    $hijos = $grupo - 1;
+                    for ($k = 0; $hijos - $k > $porParte; $k += $porParte) {
+                        $partes[] = ['desde' => $i, 'referentes' => 1, 'filas' => $tope, 'hijos_desde' => $k];
+                    }
+                    $actual = ['desde' => $i, 'referentes' => 1, 'filas' => 1 + $hijos - $k, 'hijos_desde' => $k];
 
-            if ($referentes->count() < self::BLOQUE) {
-                break;
+                    continue;
+                }
+                if ($actual['filas'] > 0 && $tope < $actual['filas'] + $grupo) {
+                    $cerrar();
+                }
+                if ($actual['filas'] === 0) {
+                    $actual['desde'] = $i;
+                }
+                $actual['referentes']++;
+                $actual['filas'] += $grupo;
             }
+            $cerrar();
+        } catch (\Throwable $e) {
+            $this->soltarReferidos($tablas);
+
+            throw $e;
         }
 
-        if ($parte['referentes'] > 0) {
-            $partes[] = $parte;
+        if ($conservar) {
+            $this->referidosListos = $tablas + ['clave' => $this->claveReferidos($spec, $user)];
+        } else {
+            $this->soltarReferidos($tablas);
+        }
+
+        if ($partes === []) {
+            $partes = [['desde' => 0, 'referentes' => 0, 'filas' => 0, 'hijos_desde' => 0]];
         }
 
         return [
             'total' => array_sum(array_column($partes, 'filas')),
+            'principales' => $principales,
+            'referidos' => $personas - $principales,
             'partes' => $partes,
         ];
+    }
+
+    // Drops the tables a plan kept that no download used (a refused part, a failed quota).
+    public function liberarReferidos(): void
+    {
+        if ($this->referidosListos !== null) {
+            $this->soltarReferidos($this->referidosListos);
+            $this->referidosListos = null;
+        }
+    }
+
+    private function claveReferidos(ReportSpec $spec, User $user): string
+    {
+        return md5(json_encode($spec->toArray()).'|'.$user->getKey());
+    }
+
+    // The tables of this spec: the ones the plan kept, or new ones.
+    private function tomarReferidos(ReportSpec $spec, User $user): array
+    {
+        $kept = $this->referidosListos;
+        $this->referidosListos = null;
+        if ($kept !== null && $kept['clave'] === $this->claveReferidos($spec, $user)) {
+            return ['g' => $kept['g'], 'o' => $kept['o']];
+        }
+        if ($kept !== null) {
+            $this->soltarReferidos($kept);
+        }
+
+        return $this->prepararReferidos($spec, $user);
+    }
+
+    // Builds the two temporary tables (see the rules above): ['g' => groups, 'o' => referentes in order].
+    private function prepararReferidos(ReportSpec $spec, User $user): array
+    {
+        $pg = self::esPg();
+        $g = 'tmp_ref_'.bin2hex(random_bytes(6));
+        $tablas = ['g' => $g, 'o' => $g.'_o'];
+        $lista = $this->consulta($spec->filtros, $spec->busqueda)->toBase()->select(self::COLUMNAS_GRUPO);
+        $candidatas = $this->consulta(array_diff_key($spec->filtros, ['tiene_referidos' => true]), '')->toBase()->select(self::COLUMNAS_GRUPO);
+        // uuid in Postgres (no min(uuid) there: through text); the plain text column in SQLite.
+        $menor = $pg ? 'CAST(MIN(CAST(r.id AS VARCHAR(36))) AS uuid)' : 'MIN(r.id)';
+        $uuid = $pg ? 'uuid' : 'VARCHAR(36)';
+
+        $sql = "WITH lp AS ({$lista->toSql()}), cx AS ({$candidatas->toSql()}),
+            par AS (SELECT r.campaign_id, r.cedula, {$menor} AS pid FROM lp r
+                WHERE r.cedula IS NOT NULL AND r.cedula <> '' GROUP BY r.campaign_id, r.cedula),
+            fi AS (SELECT x.id AS sid, CASE WHEN lp.id IS NULL THEN 0 ELSE 1 END AS en_lista, par.pid AS pid
+                FROM cx x LEFT JOIN lp ON lp.id = x.id
+                LEFT JOIN par ON par.campaign_id = x.campaign_id AND par.cedula = x.referente_documento AND par.pid <> x.id)
+            SELECT a.sid, CASE WHEN a.en_lista = 1
+                THEN (CASE WHEN a.pid IS NULL THEN a.sid WHEN b.pid IS NULL THEN a.pid ELSE a.sid END)
+                ELSE (CASE WHEN b.pid IS NULL THEN a.pid WHEN c.pid IS NULL THEN b.pid ELSE a.pid END) END
+            FROM fi a LEFT JOIN fi b ON b.sid = a.pid LEFT JOIN fi c ON c.sid = b.pid
+            WHERE a.en_lista = 1 OR a.pid IS NOT NULL";
+
+        $db = DB::connection();
+        try {
+            $db->statement("CREATE TEMPORARY TABLE {$g} (sid {$uuid} NOT NULL, anchor {$uuid} NOT NULL)");
+            $db->insert("INSERT INTO {$g} (sid, anchor) {$sql}", [...$lista->getBindings(), ...$candidatas->getBindings()]);
+            $db->statement("CREATE INDEX {$g}_anchor ON {$g} (anchor, sid)");
+            $db->statement("CREATE INDEX {$g}_sid ON {$g} (sid)");
+            if ($pg) {
+                $db->statement("ANALYZE {$g}");
+            }
+
+            // The referentes in the order of the spec, numbered by the order they are inserted in.
+            $o = $tablas['o'];
+            $db->statement($pg
+                ? "CREATE TEMPORARY TABLE {$o} (ord BIGSERIAL PRIMARY KEY, id uuid NOT NULL, n INTEGER NOT NULL)"
+                : "CREATE TEMPORARY TABLE {$o} (ord INTEGER PRIMARY KEY AUTOINCREMENT, id VARCHAR(36) NOT NULL, n INTEGER NOT NULL)");
+            $principales = $this->principalesQuery($spec->conColumnas([]), $user, $g);
+            $db->insert("INSERT INTO {$o} (id, n) SELECT t.id, t.n FROM ({$principales->toSql()}) t", $principales->getBindings());
+            $db->statement("CREATE INDEX {$o}_id ON {$o} (id)");
+            if ($pg) {
+                $db->statement("ANALYZE {$o}");
+            }
+        } catch (\Throwable $e) {
+            $this->soltarReferidos($tablas);
+
+            throw $e;
+        }
+
+        return $tablas;
+    }
+
+    private function soltarReferidos(array $tablas): void
+    {
+        foreach (['o', 'g'] as $k) {
+            DB::connection()->statement("DROP TABLE IF EXISTS {$tablas[$k]}");
+        }
+    }
+
+    // The referentes (first row of each group) in the order of the spec, each with `n` = rows of its group (itself included).
+    private function principalesQuery(ReportSpec $spec, User $user, string $grupos)
+    {
+        $n = DB::table($grupos)->selectRaw('anchor, count(*) as n')->groupBy('anchor');
+
+        return $this->filasQuery($spec, $user)
+            ->joinSub($n, 'g', fn ($j) => $j->on('g.anchor', '=', 'lideres.id'))
+            ->addSelect('g.n');
+    }
+
+    // The referidos (every ficha of a group but its first row), by group and then by id.
+    private function hijosQuery(ReportSpec $spec, User $user, string $grupos)
+    {
+        $base = Lider::query()->join("{$grupos} as rf", 'rf.sid', '=', 'lideres.id')
+            ->whereColumn('rf.anchor', '<>', 'rf.sid');
+
+        return $this->filasSobre($base, $spec, $user)->addSelect('rf.anchor as grupo_anchor')
+            ->reorder()->orderBy('rf.anchor')->orderBy('lideres.id');
+    }
+
+    // Rows of the referidos of ONE referente: from the $salto-th, at most $tomar, in chunks by keyset (id).
+    private function hijosDe(ReportSpec $spec, User $user, string $grupos, string $anchor, int $salto, int $tomar): iterable
+    {
+        $desde = null;
+        if ($salto > 0) {
+            $desde = DB::table($grupos)->where('anchor', $anchor)->whereColumn('sid', '<>', 'anchor')->orderBy('sid')->offset($salto)->limit(1)->value('sid');
+            if ($desde === null) {
+                return;
+            }
+        }
+        $query = $this->hijosQuery($spec, $user, $grupos)->where('rf.anchor', $anchor);
+        $ultimo = null;
+        while ($tomar > 0) {
+            $q = clone $query;
+            if ($ultimo !== null) {
+                $q->where('lideres.id', '>', $ultimo);
+            } elseif ($desde !== null) {
+                $q->where('lideres.id', '>=', $desde);
+            }
+            $pedidos = min(self::HIJOS_POR_LOTE, $tomar);
+            $bloque = $q->limit($pedidos)->get();
+            foreach ($bloque as $row) {
+                yield $row;
+            }
+            if ($bloque->count() < $pedidos) {
+                return;
+            }
+            $tomar -= $bloque->count();
+            $ultimo = $bloque->last()->id;
+        }
+    }
+
+    // The rows of one part of the Excel with referidos: $limite referentes from the $desde-th (the first one from its
+    // $hijosDesde-th referido on), at most $maxFilas rows in all, every referente followed by its referidos.
+    // Memory stays flat: blocks of referentes by `ord`, and their referidos read in batches of about HIJOS_POR_LOTE rows.
+    private function filasConReferidos(ReportSpec $spec, User $user, int $limite, int $desde, int $hijosDesde, ?int $maxFilas): iterable
+    {
+        $maxFilas ??= PHP_INT_MAX;
+        $tablas = $this->tomarReferidos($spec, $user);
+        $grupos = $tablas['g'];
+        try {
+            $emitidas = 0;
+            $despues = $desde;
+            $hasta = $desde + $limite;
+            $primero = true;
+            $lote = [];
+            $enLote = 0;
+
+            // The small groups waiting: their referidos are read in a few queries, then every group comes out in order.
+            $vaciar = function () use (&$lote, &$enLote, $spec, $user, $grupos) {
+                if ($lote === []) {
+                    return [];
+                }
+                $hijos = [];
+                foreach (array_chunk(array_map(fn ($p) => (string) $p->id, $lote), 500) as $ids) {
+                    foreach ($this->hijosQuery($spec, $user, $grupos)->whereIn('rf.anchor', $ids)->get() as $h) {
+                        $hijos[$h->grupo_anchor][] = $h;
+                    }
+                }
+                $filas = [];
+                foreach ($lote as $p) {
+                    $celdas = $this->celdas($p, $spec->columnas, $user);
+                    $celdas['_resaltar_referente'] = true;
+                    $filas[] = $celdas;
+                    foreach ($hijos[(string) $p->id] ?? [] as $h) {
+                        $filas[] = $this->celdas($h, $spec->columnas, $user);
+                    }
+                }
+                $lote = [];
+                $enLote = 0;
+
+                return $filas;
+            };
+
+            while ($despues < $hasta && $emitidas < $maxFilas) {
+                $bloque = $this->filasSobre(Lider::query()->join("{$tablas['o']} as o", 'o.id', '=', 'lideres.id'), $spec, $user)
+                    ->addSelect('o.n', 'o.ord')->reorder()->orderBy('o.ord')
+                    ->where('o.ord', '>', $despues)->where('o.ord', '<=', $hasta)->limit(self::BLOQUE)->get();
+                if ($bloque->isEmpty()) {
+                    break;
+                }
+                $despues = (int) $bloque->last()->ord;
+
+                foreach ($bloque as $p) {
+                    $salto = $primero ? $hijosDesde : 0;
+                    $primero = false;
+                    $hijos = (int) $p->n - 1;
+                    $reservadas = $emitidas + $enLote;
+                    $individual = $salto > 0 || $hijos > self::HIJOS_POR_LOTE / 4 || $reservadas + $hijos + 1 > $maxFilas;
+
+                    if (! $individual) {
+                        $lote[] = $p;
+                        $enLote += $hijos + 1;
+                        if ($enLote >= self::HIJOS_POR_LOTE) {
+                            foreach ($vaciar() as $fila) {
+                                yield $fila;
+                                $emitidas++;
+                            }
+                        }
+
+                        continue;
+                    }
+
+                    foreach ($vaciar() as $fila) {
+                        yield $fila;
+                        $emitidas++;
+                    }
+                    if ($emitidas >= $maxFilas) {
+                        return;
+                    }
+                    $celdas = $this->celdas($p, $spec->columnas, $user);
+                    $celdas['_resaltar_referente'] = true;
+                    yield $celdas;
+                    $emitidas++;
+                    foreach ($this->hijosDe($spec, $user, $grupos, (string) $p->id, $salto, max(0, min($hijos - $salto, $maxFilas - $emitidas))) as $h) {
+                        yield $this->celdas($h, $spec->columnas, $user);
+                        $emitidas++;
+                    }
+                    if ($emitidas >= $maxFilas) {
+                        return;
+                    }
+                }
+            }
+            foreach ($vaciar() as $fila) {
+                if ($emitidas >= $maxFilas) {
+                    return;
+                }
+                yield $fila;
+                $emitidas++;
+            }
+        } finally {
+            $this->soltarReferidos($tablas);
+        }
     }
 
     // Citations the file must carry: the source of the comunas found by polling station, when the list shows the
@@ -744,98 +1005,41 @@ class PersonasFuente implements Fuente
             })->all();
     }
 
-
-    public function filas(
-        ReportSpec $spec,
-        User $user,
-        int $limite,
-        int $desde = 0,
-        bool $incluirReferidos = false
-    ): iterable {
-        $query = $this->filasQuery($spec, $user);
-
-        if (! $incluirReferidos) {
-            $hasta = $desde + $limite;
-
-            for ($offset = $desde; $offset < $hasta; $offset += self::BLOQUE) {
-                $bloque = (clone $query)
-                    ->offset($offset)
-                    ->limit(min(self::BLOQUE, $hasta - $offset))
-                    ->get();
-
-                foreach ($bloque as $row) {
-                    yield $this->celdas($row, $spec->columnas, $user);
-                }
-
-                if ($bloque->count() < self::BLOQUE) {
-                    return;
-                }
-            }
+    // $incluirReferidos (Excel only): $limite referentes from the $desde-th, each with its referidos (see
+    // planExcelReferidos); $hijosDesde and $maxFilas are the cut of a group bigger than the tope.
+    public function filas(ReportSpec $spec, User $user, int $limite, int $desde = 0, bool $incluirReferidos = false, int $hijosDesde = 0, ?int $maxFilas = null): iterable
+    {
+        if ($incluirReferidos) {
+            yield from $this->filasConReferidos($spec, $user, $limite, $desde, $hijosDesde, $maxFilas);
 
             return;
         }
 
-        $offset = $desde;
-        $restantes = $limite;
-
-        while ($restantes > 0) {
-            $referentes = (clone $query)
-                ->offset($offset)
-                ->limit(min(self::BLOQUE, $restantes))
-                ->get();
-
-            if ($referentes->isEmpty()) {
-                return;
+        $query = $this->filasQuery($spec, $user);
+        $hasta = $desde + $limite;
+        for ($offset = $desde; $offset < $hasta; $offset += self::BLOQUE) {
+            $bloque = (clone $query)->offset($offset)->limit(min(self::BLOQUE, $hasta - $offset))->get();
+            foreach ($bloque as $row) {
+                yield $this->celdas($row, $spec->columnas, $user);
             }
-
-            $offset += $referentes->count();
-            $restantes -= $referentes->count();
-
-            $iterador = $this->filasReferidosQuery($spec, $user, $referentes->all())
-                ->cursor()
-                ->getIterator();
-
-            $iterador->rewind();
-
-            foreach ($referentes as $referente) {
-                $celdas = $this->celdas($referente, $spec->columnas, $user);
-                $celdas['_resaltar_referente'] = true;
-
-                yield $celdas;
-
-                $clave = $referente->campaign_id.'|'.$referente->cedula;
-
-                while ($iterador->valid()) {
-                    $referido = $iterador->current();
-                    $claveReferido = $referido->campaign_id.'|'.$referido->referente_documento;
-
-                    if ($claveReferido !== $clave) {
-                        break;
-                    }
-
-                    yield $this->celdas($referido, $spec->columnas, $user);
-
-                    $iterador->next();
-                }
-            }
-
-            if ($referentes->count() < self::BLOQUE) {
+            if ($bloque->count() < self::BLOQUE) {
                 return;
             }
         }
     }
 
-    private function filasQuery(ReportSpec $spec, User $user, $base = null)
+    private function filasQuery(ReportSpec $spec, User $user)
     {
-        $q = ($base ?? $this->consulta($spec->filtros, $spec->busqueda))->toBase();
+        return $this->filasSobre($this->consulta($spec->filtros, $spec->busqueda), $spec, $user);
+    }
+
+    // The rows of a list: $base says WHICH fichas (the list itself, or the referidos of the Excel with referidos),
+    // the spec says what to read of each and in what order.
+    private function filasSobre(Builder $base, ReportSpec $spec, User $user)
+    {
+        $q = $base->toBase();
         $cols = array_flip($spec->columnas);
-        $select = [
-            'lideres.id',
-            'lideres.campaign_id',
-            'lideres.nombre',
-            'lideres.cedula',
-            'lideres.referente_documento',
-        ];
+        $select = ['lideres.id', 'lideres.campaign_id', 'lideres.nombre'];
 
         $directas = [
             'tipo_documento' => ['tipo_documento'], 'cedula' => ['cedula'], 'fecha_expedicion' => ['fecha_expedicion_doc'],
@@ -930,53 +1134,6 @@ class PersonasFuente implements Fuente
         };
 
         return $q->orderBy('lideres.id');
-    }
-
-    private function filasReferidosQuery(ReportSpec $spec, User $user, array $referentes)
-    {
-        $referentes = array_values(array_filter(
-            $referentes,
-            fn ($row) => ! empty($row->cedula)
-        ));
-
-        $base = \App\Models\Lider::query();
-
-        if ($referentes === []) {
-            $base->whereRaw('1 = 0');
-
-            return $this->filasQuery($spec, $user, $base);
-        }
-
-        $base->where(function ($q) use ($referentes) {
-            foreach ($referentes as $referente) {
-                $q->orWhere(function ($x) use ($referente) {
-                    $x->where('lideres.campaign_id', $referente->campaign_id)
-                        ->where('lideres.referente_documento', $referente->cedula);
-                });
-            }
-        });
-
-        $this->scopeToTerritory($base, 'lideres.geographic_unit_id');
-
-        $base->where('lideres.is_active', true)
-            ->whereNotNull('lideres.referente_documento')
-            ->where('lideres.referente_documento', '!=', '');
-
-        $casos = [];
-        $bindings = [];
-
-        foreach ($referentes as $i => $referente) {
-            $casos[] = 'WHEN lideres.campaign_id = ? AND lideres.referente_documento = ? THEN '.$i;
-            $bindings[] = $referente->campaign_id;
-            $bindings[] = $referente->cedula;
-        }
-
-        $base->orderByRaw(
-            'CASE '.implode(' ', $casos).' ELSE '.count($referentes).' END',
-            $bindings
-        );
-
-        return $this->filasQuery($spec, $user, $base);
     }
 
     // The cells of one row, ready to show (labels, dd/mm/aaaa dates, "Sí"/"No"); null = no data.
