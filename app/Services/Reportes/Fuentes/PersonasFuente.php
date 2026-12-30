@@ -13,6 +13,7 @@ use App\Services\Eventos\EventScope;
 use App\Services\Geo\ComunaCatalog;
 use App\Services\Reportes\Catalogo\Columna;
 use App\Services\Reportes\Catalogo\Filtro;
+use App\Services\Reportes\ReporteException;
 use App\Services\Reportes\ReporteService;
 use App\Services\Reportes\ReportSpec;
 use App\Support\AlcancePolitico;
@@ -22,6 +23,7 @@ use App\Support\NombreFicha;
 use App\Support\Provincias;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
@@ -154,6 +156,8 @@ class PersonasFuente implements Fuente
         $grupos[] = $this->grupo('quien_los_trajo', '¿Quién los trajo?', [
             new Filtro('referente', 'Referente', 'buscar', opcionesDe: 'referentes', placeholder: 'Buscar por nombre…'),
             new Filtro('tiene_referidos', 'Tienen personas referidas', 'casilla', multiple: false),
+            new Filtro('referidos', 'Cantidad de personas referidas', 'rango', multiple: false,
+                ayuda: 'Pon 10 para ver a quienes refirieron 10 personas o más.', unidad: 'personas referidas', maximo: self::MAX_REFERIDOS),
         ]);
 
         $grupos[] = $this->grupo('edad_y_datos', 'Edad y datos personales', [
@@ -352,6 +356,7 @@ class PersonasFuente implements Fuente
         $referentes = $this->referentesVisibles(self::textos($filtros['referente'] ?? null));
         $out['referente'] = $referentes ? array_column($referentes, 'id') : null;
         $out['tiene_referidos'] = ($filtros['tiene_referidos'] ?? null) === true ? true : null;
+        $out['referidos'] = self::cantidadReferidos($filtros['referidos'] ?? null);
         $out['edad'] = self::edad($filtros['edad'] ?? null);
         $out['genero'] = self::enLista($filtros['genero'] ?? null, array_flip(Catalogo::valores('genero', true)));
         $out['profesion'] = self::textos($filtros['profesion'] ?? null);
@@ -471,6 +476,9 @@ class PersonasFuente implements Fuente
         if (isset($f['tiene_referidos'])) {
             $q->whereExists(fn ($r) => $this->referidosDe($r->from('lideres as r')->selectRaw('1')));
         }
+        if (isset($f['referidos'])) {
+            $this->filtrarPorReferidos($q, $f['referidos']);
+        }
         if (isset($f['edad'])) {
             $hoy = CarbonImmutable::now('America/Bogota')->startOfDay();
             $q->whereNotNull('lideres.fecha_nacimiento');
@@ -577,6 +585,35 @@ class PersonasFuente implements Fuente
         }
 
         return ['modo' => $modo, 'conjunto' => $conjunto, 'activo' => $conjunto !== null && $conjunto !== [] && AlcancePolitico::hayEn($conjunto)];
+    }
+
+    // How many people each referente brought: ONE aggregation (campaign, cédula of the referente) -> n. The column
+    // «Personas que ha traído», the order «Más personas referidas» and the filter «Cantidad de personas referidas» all
+    // read this very query: active referidos (deceased ones count), in the user's territory, of the same grupo político.
+    private function referidosPorReferente(): QueryBuilder
+    {
+        return $this->scopeToTerritory(DB::table('lideres as r'), 'r.geographic_unit_id')
+            ->where('r.is_active', true)->whereNotNull('r.referente_documento')->where('r.referente_documento', '!=', '')
+            ->groupBy('r.campaign_id', 'r.referente_documento')
+            ->select('r.campaign_id', 'r.referente_documento', DB::raw('count(*) as n'));
+    }
+
+    // «desde» = minimum, «hasta» = maximum of referidos (either may be missing). Who has none counts 0, so «hasta 0» is
+    // «sin referidos». An inner join when a minimum above 0 is asked (nobody without referidos can pass).
+    private function filtrarPorReferidos($q, array $rango): void
+    {
+        $desde = $rango['desde'];
+        $hasta = $rango['hasta'];
+        $alias = 'rfc';
+        $on = fn ($j) => $j->on("{$alias}.campaign_id", '=', 'lideres.campaign_id')->on("{$alias}.referente_documento", '=', 'lideres.cedula');
+        $desde !== null ? $q->joinSub($this->referidosPorReferente(), $alias, $on) : $q->leftJoinSub($this->referidosPorReferente(), $alias, $on);
+        $q->select('lideres.*');
+        if ($desde !== null) {
+            $q->where("{$alias}.n", '>=', $desde);
+        }
+        if ($hasta !== null) {
+            $q->whereRaw("coalesce({$alias}.n, 0) <= ?", [$hasta]);
+        }
     }
 
     // Who a ficha brought: active, same grupo político, inside the user's territory (as Votantes counts them).
@@ -739,7 +776,7 @@ class PersonasFuente implements Fuente
         $g = 'tmp_ref_'.bin2hex(random_bytes(6));
         $tablas = ['g' => $g, 'o' => $g.'_o'];
         $lista = $this->consulta($spec->filtros, $spec->busqueda)->toBase()->select(self::COLUMNAS_GRUPO);
-        $candidatas = $this->consulta(array_diff_key($spec->filtros, ['tiene_referidos' => true]), '')->toBase()->select(self::COLUMNAS_GRUPO);
+        $candidatas = $this->consulta(array_diff_key($spec->filtros, ['tiene_referidos' => true, 'referidos' => true]), '')->toBase()->select(self::COLUMNAS_GRUPO);
         // uuid in Postgres (no min(uuid) there: through text); the plain text column in SQLite.
         $menor = $pg ? 'CAST(MIN(CAST(r.id AS VARCHAR(36))) AS uuid)' : 'MIN(r.id)';
         $uuid = $pg ? 'uuid' : 'VARCHAR(36)';
@@ -1103,11 +1140,7 @@ class PersonasFuente implements Fuente
                 ->limit(1), 'referente_ficha');
         }
         if (isset($cols['referidos']) || $spec->ordenCampo === 'referidos') {
-            $grupo = $this->scopeToTerritory(DB::table('lideres as r'), 'r.geographic_unit_id')
-                ->where('r.is_active', true)->whereNotNull('r.referente_documento')->where('r.referente_documento', '!=', '')
-                ->groupBy('r.campaign_id', 'r.referente_documento')
-                ->select('r.campaign_id', 'r.referente_documento', DB::raw('count(*) as n'));
-            $q->leftJoinSub($grupo, 'rc', fn ($j) => $j->on('rc.campaign_id', '=', 'lideres.campaign_id')->on('rc.referente_documento', '=', 'lideres.cedula'))
+            $q->leftJoinSub($this->referidosPorReferente(), 'rc', fn ($j) => $j->on('rc.campaign_id', '=', 'lideres.campaign_id')->on('rc.referente_documento', '=', 'lideres.cedula'))
                 ->addSelect(DB::raw('coalesce(rc.n, 0) as referidos'));
         }
         if (isset($cols['contactos'])) {
@@ -1218,6 +1251,17 @@ class PersonasFuente implements Fuente
         }
         if (isset($f['tiene_referidos'])) {
             $partes[] = 'Tienen personas referidas';
+        }
+        if (isset($f['referidos'])) {
+            ['desde' => $d, 'hasta' => $h] = $f['referidos'];
+            $plural = fn (int $n) => $n === 1 ? '1 persona referida' : "{$n} personas referidas";
+            $partes[] = match (true) {
+                $d === null && $h === 0 => 'Sin personas referidas',
+                $h === null => "{$d} o más personas referidas",
+                $d === null => 'Hasta '.$plural($h),
+                $d === $h => 'Exactamente '.$plural($d),
+                default => "De {$d} a {$h} personas referidas",
+            };
         }
         if (isset($f['edad'])) {
             $e = $f['edad'];
@@ -1487,6 +1531,49 @@ class PersonasFuente implements Fuente
         }
         if ($desde !== null && $hasta !== null && $desde > $hasta) {
             [$desde, $hasta] = [$hasta, $desde];
+        }
+
+        return ['desde' => $desde, 'hasta' => $hasta];
+    }
+
+    // «Cantidad de personas referidas»: whole numbers 0..MAX_REFERIDOS, «desde» <= «hasta». Anything else is a 422 (a
+    // wrong number is told, not guessed). «desde» 0 is no minimum (everybody has 0 or more), so it is dropped;
+    // «hasta» 0 keeps only who has no referidos. Both empty = no filter.
+    private const MAX_REFERIDOS = 100000;
+
+    private static function cantidadReferidos(mixed $valor): ?array
+    {
+        if ($valor === null || $valor === [] || $valor === '') {
+            return null;
+        }
+        $error = fn (string $m) => ReporteException::invalido($m, ['spec.filtros.referidos' => [$m]]);
+        if (! is_array($valor) || array_is_list($valor)) {
+            throw $error('La cantidad de personas referidas no es válida.');
+        }
+        $num = function (mixed $v, string $nombre) use ($error): ?int {
+            if ($v === null || $v === '') {
+                return null;
+            }
+            if (is_string($v) && preg_match('/^\d{1,9}$/', trim($v))) {
+                $v = (int) trim($v);
+            }
+            if (! is_int($v) || $v < 0) {
+                throw $error("«{$nombre}» debe ser un número entero, 0 o mayor.");
+            }
+            if ($v > self::MAX_REFERIDOS) {
+                throw $error("«{$nombre}» no puede pasar de ".self::MAX_REFERIDOS.'.');
+            }
+
+            return $v;
+        };
+        $desde = $num($valor['desde'] ?? null, 'Desde');
+        $hasta = $num($valor['hasta'] ?? null, 'Hasta');
+        if ($desde !== null && $hasta !== null && $desde > $hasta) {
+            throw $error('«Desde» no puede ser mayor que «Hasta».');
+        }
+        $desde = $desde === 0 ? null : $desde;
+        if ($desde === null && $hasta === null) {
+            return null;
         }
 
         return ['desde' => $desde, 'hasta' => $hasta];

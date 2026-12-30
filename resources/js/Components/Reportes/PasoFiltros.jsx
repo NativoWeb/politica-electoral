@@ -119,6 +119,62 @@ function Rango({ filtro, valor, onCambiar }) {
     );
 }
 
+// A count (Cantidad de personas referidas): «Desde» is the minimum, «Hasta» the maximum and is optional. Same rule as
+// Rango: an invalid pair removes the filter instead of applying half of it, and says why.
+function Cantidad({ filtro, valor, onCambiar }) {
+    const id = useId();
+    const actual = valor ?? { desde: null, hasta: null };
+    const [desde, setDesde] = useState(actual.desde ?? '');
+    const [hasta, setHasta] = useState(actual.hasta ?? '');
+    const enviado = useRef(JSON.stringify({ desde: actual.desde, hasta: actual.hasta }));
+    const digitos = String(filtro.maximo).length;
+
+    useEffect(() => {
+        const externo = JSON.stringify({ desde: actual.desde, hasta: actual.hasta });
+        if (externo === enviado.current) return;
+        enviado.current = externo;
+        setDesde(actual.desde ?? '');
+        setHasta(actual.hasta ?? '');
+    }, [actual.desde, actual.hasta]);
+
+    const { error } = validarRango(desde, hasta, filtro.maximo);
+
+    function escribir(campo, texto) {
+        const limpio = texto.trim().slice(0, digitos + 1);
+        const next = { desde, hasta, [campo]: limpio };
+        campo === 'desde' ? setDesde(limpio) : setHasta(limpio);
+        const r = validarRango(next.desde, next.hasta, filtro.maximo);
+        const aplicado = r.error ? null : r.rango;
+        enviado.current = JSON.stringify(aplicado ?? { desde: null, hasta: null });
+        onCambiar(aplicado);
+    }
+
+    const inputCls = (malo) => `w-28 ${tactilCls} px-2 text-[15px] text-center rounded-md border bg-bg text-ink focus:border-primary ${focoCls} ${malo ? 'border-danger' : 'border-line-strong'}`;
+    const caja = (campo, texto, v) => (
+        <div>
+            <label htmlFor={`${id}-${campo}`} className="block text-sm text-ink mb-1">{texto}</label>
+            <input id={`${id}-${campo}`} inputMode="numeric" pattern="[0-9]*" autoComplete="off" value={v}
+                onChange={e => escribir(campo, e.target.value)}
+                aria-invalid={!!error} aria-describedby={error ? `${id}-e` : undefined} className={inputCls(!!error)} />
+        </div>
+    );
+    return (
+        <div role="group" aria-labelledby={`${id}-t`}>
+            <p id={`${id}-t`} className="text-[15px] font-semibold text-ink mb-2">{filtro.etiqueta}</p>
+            <div className="flex flex-wrap items-end gap-3">
+                {caja('desde', 'Desde (mínimo)', desde)}
+                {caja('hasta', 'Hasta (opcional)', hasta)}
+            </div>
+            {error && (
+                <p id={`${id}-e`} role="alert" className="mt-2 text-sm text-danger font-semibold">
+                    {error} Mientras tanto no se filtra por {filtro.etiqueta.toLowerCase()}.
+                </p>
+            )}
+            {filtro.ayuda && <p className="mt-2 text-[13px] text-ink-soft">{filtro.ayuda}</p>}
+        </div>
+    );
+}
+
 // Two big date boxes with one-tap periods. Same rule as Rango: while the pair is invalid nothing is applied.
 // A relative period ({relativo}) leaves the boxes empty: it is a moving window, not two dates.
 function Fechas({ filtro, valor, onCambiar }) {
@@ -219,7 +275,7 @@ function Control({ filtro, filtros, etiquetas, onCambiar }) {
     const valor = filtros[filtro.clave];
     const cambiar = (v, nuevasEtiquetas) => onCambiar(filtro.clave, v, nuevasEtiquetas);
 
-    if (filtro.tipo === 'rango') return <Rango filtro={filtro} valor={valor} onCambiar={cambiar} />;
+    if (filtro.tipo === 'rango') return filtro.maximo ? <Cantidad filtro={filtro} valor={valor} onCambiar={cambiar} /> : <Rango filtro={filtro} valor={valor} onCambiar={cambiar} />;
     if (filtro.tipo === 'fechas') return <Fechas filtro={filtro} valor={valor} onCambiar={cambiar} />;
     if (filtro.tipo === 'interruptor') return <Interruptor filtro={filtro} valor={valor} onCambiar={cambiar} />;
 

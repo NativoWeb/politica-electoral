@@ -22,6 +22,8 @@ final class Filtro
         public readonly ?string $placeholder = null,
         public readonly mixed $porDefecto = null,
         public readonly ?bool $obligatorio = null,
+        public readonly ?string $unidad = null,
+        public readonly ?int $maximo = null,
     ) {}
 
     public function paraFrontend(): array
@@ -37,6 +39,8 @@ final class Filtro
             'placeholder' => $this->placeholder,
             'por_defecto' => $this->porDefecto,
             'obligatorio' => $this->obligatorio,
+            'unidad' => $this->unidad,
+            'maximo' => $this->maximo,
         ], fn ($v) => $v !== null);
     }
 }

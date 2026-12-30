@@ -78,6 +78,8 @@ function normalizarFiltro(f, grupo) {
         rangos,
         periodos,
         unidad: texto(f.unidad),
+        // A «rango» with a `maximo` counts things (referidos), not years: whole numbers 0..maximo.
+        maximo: tipo === 'rango' && Number.isInteger(f.maximo) && f.maximo > 0 ? f.maximo : null,
         // "unico": the option that applies when nothing is chosen (e.g. Estado → Activas). Choosing it clears the filter.
         // A mandatory one (Empresarios → vista) falls back to its first option.
         porDefecto: porDefectoDe(f, tipo, crudas),
@@ -194,33 +196,37 @@ export function conFiltro(filtros, clave, valor) {
 
 export const EDAD_MAXIMA = 120;
 
-function entero(v) {
+function entero(v, maximo = EDAD_MAXIMA) {
     if (v === null || v === undefined || v === '') return null;
     const t = String(v).trim();
-    if (!/^\d{1,3}$/.test(t)) return null;
+    if (!new RegExp(`^[0-9]{1,${String(maximo).length}}$`).test(t)) return null;
     const n = Number(t);
-    return n <= EDAD_MAXIMA ? n : null;
+    return n <= maximo ? n : null;
 }
 
-export function normalizarRango(r) {
-    const desde = entero(r?.desde);
-    const hasta = entero(r?.hasta);
+// `maximo`: the filter counts things (referidos) instead of years: a minimum of 0 is no minimum, so it is dropped.
+export function normalizarRango(r, maximo = null) {
+    const desde = entero(r?.desde, maximo ?? EDAD_MAXIMA);
+    const hasta = entero(r?.hasta, maximo ?? EDAD_MAXIMA);
     if (desde !== null && hasta !== null && desde > hasta) return { desde: null, hasta: null };
-    return { desde, hasta };
+    return { desde: maximo !== null && desde === 0 ? null : desde, hasta };
 }
 
 // What the user typed in "Otra: desde [__] hasta [__]": the range to apply, or the reason it cannot be applied.
 // An invalid box never applies the other one alone.
-export function validarRango(desdeTexto, hastaTexto) {
+export function validarRango(desdeTexto, hastaTexto, maximo = null) {
     const campos = [String(desdeTexto ?? '').trim(), String(hastaTexto ?? '').trim()];
+    const tope = maximo ?? EDAD_MAXIMA;
     for (const t of campos) {
         if (t === '') continue;
-        if (!/^\d+$/.test(t)) return { error: 'Escribe años enteros, por ejemplo 30.' };
-        if (Number(t) > EDAD_MAXIMA) return { error: `Escribe una edad entre 0 y ${EDAD_MAXIMA}.` };
+        if (!/^\d+$/.test(t)) return { error: maximo !== null ? 'Escribe números enteros, por ejemplo 10.' : 'Escribe años enteros, por ejemplo 30.' };
+        if (Number(t) > tope) return { error: maximo !== null ? `Escribe un número entre 0 y ${numero(tope)}.` : `Escribe una edad entre 0 y ${EDAD_MAXIMA}.` };
     }
     const [desde, hasta] = campos.map(t => (t === '' ? null : Number(t)));
-    if (desde !== null && hasta !== null && desde > hasta) return { error: 'El primer número debe ser menor que el segundo.' };
-    return { rango: { desde, hasta } };
+    if (desde !== null && hasta !== null && desde > hasta) {
+        return { error: maximo !== null ? '«Desde» no puede ser mayor que «Hasta».' : 'El primer número debe ser menor que el segundo.' };
+    }
+    return { rango: { desde: maximo !== null && desde === 0 ? null : desde, hasta } };
 }
 
 /* ── Dates (filter "fechas": {desde, hasta} as YYYY-MM-DD) ── */
@@ -320,7 +326,7 @@ export function limpiarFiltros(filtros, fuente) {
             v = op && !mismoValor(op.valor, f.porDefecto) ? op.valor : '';
         }
         else if (f.tipo === 'interruptor') v = valor === true || valor === 'true' || valor === 1;
-        else if (f.tipo === 'rango') v = normalizarRango(valor);
+        else if (f.tipo === 'rango') v = normalizarRango(valor, f.maximo);
         else if (f.tipo === 'fechas') {
             v = valor && typeof valor === 'object' && 'relativo' in valor
                 ? (f.periodos.some(x => x.relativo === valor.relativo) ? { relativo: valor.relativo } : null)
@@ -502,6 +508,16 @@ export function etiquetaValor(filtro, valor, etiquetas = {}) {
     return nombreDeValor(filtro, valor, etiquetas) ?? textoElegidos(filtro, 1);
 }
 
+// «10 o más personas referidas», «De 5 a 9 …», «Hasta 3 …», «Sin personas referidas» (same words as the Excel header).
+export function textoCantidad(r, unidad) {
+    const de = (n) => `${numero(n)} ${n === 1 ? unidad.replace(/^personas/, 'persona').replace(/referidas$/, 'referida') : unidad}`;
+    if (r.hasta === 0 && r.desde === null) return `Sin ${unidad}`;
+    if (r.hasta === null) return `${numero(r.desde)} o más ${unidad}`;
+    if (r.desde === null) return `Hasta ${de(r.hasta)}`;
+    if (r.desde === r.hasta) return `Exactamente ${de(r.desde)}`;
+    return `De ${numero(r.desde)} a ${numero(r.hasta)} ${unidad}`;
+}
+
 export function textoRango(r, unidad = 'años') {
     const u = unidad ? ` ${unidad}` : '';
     if (r.desde !== null && r.hasta !== null) return `${r.desde} a ${r.hasta}${u}`;
@@ -525,7 +541,7 @@ export function resumenFiltros(filtros, fuente, etiquetas = {}) {
             }
             if (sinNombre.length) chips.push({ id: `${clave}:sin-nombre`, clave, valores: sinNombre, texto: textoElegidos(f, sinNombre.length) });
         } else if (f.tipo === 'rango') {
-            chips.push({ id: clave, clave, texto: `${f.etiqueta}: ${textoRango(valor, f.unidad || 'años')}` });
+            chips.push({ id: clave, clave, texto: f.maximo !== null ? textoCantidad(valor, f.unidad || f.etiqueta.toLowerCase()) : `${f.etiqueta}: ${textoRango(valor, f.unidad || 'años')}` });
         } else if (f.tipo === 'fechas') {
             const periodo = valor.relativo ? f.periodos.find(x => x.relativo === valor.relativo)?.etiqueta : null;
             chips.push({ id: clave, clave, texto: `${f.etiqueta}: ${periodo ?? textoFechas(valor)}` });
