@@ -1717,7 +1717,7 @@ class WhatsAppController extends Controller
             : $monthDay;
 
         $rows = (clone $query)
-            ->select(['l.id', 'l.nombre', 'l.fecha_nacimiento'])
+            ->select(['l.id', 'l.nombre', 'l.fecha_nacimiento', 'l.tipo', 'l.cargo', 'l.partido'])
             ->selectRaw("{$monthDay} AS month_day")
             ->selectRaw($this->leaderPhoneExpression().' AS phone')
             ->orderByRaw("CASE WHEN {$orderDay} < ? THEN 1 ELSE 0 END", [$from->format('m-d')])
@@ -1768,6 +1768,9 @@ class WhatsAppController extends Controller
                 'birth_date' => $birthDate,
                 'birthday_date' => $birthdayDate,
                 'phone' => (string) ($row->phone ?? ''),
+                'tipo' => (string) ($row->tipo ?? ''),
+                'cargo' => (string) ($row->cargo ?? ''),
+                'partido' => (string) ($row->partido ?? ''),
                 'whatsapp_record' => isset($withRecord[$row->id]),
             ];
         }

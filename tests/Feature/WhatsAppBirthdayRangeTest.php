@@ -98,7 +98,7 @@ class WhatsAppBirthdayRangeTest extends TestCase
             $t->uuid('id')->primary();
             $t->uuid('campaign_id');
             $t->uuid('geographic_unit_id')->nullable();
-            foreach (['nombre', 'telefono', 'municipio'] as $col) {
+            foreach (['nombre', 'telefono', 'municipio', 'tipo', 'cargo', 'partido'] as $col) {
                 $t->string($col)->nullable();
             }
             $t->date('fecha_nacimiento')->nullable();
@@ -306,6 +306,20 @@ class WhatsAppBirthdayRangeTest extends TestCase
 
         auth()->logout();
         $this->getJson(self::URL.'?from=2026-12-01&to=2026-12-08')->assertUnauthorized();
+    }
+
+    public function test_each_birthday_carries_the_tipo_cargo_and_partido_of_the_ficha(): void
+    {
+        $this->lider('Zzbr Con Datos', '1980-12-03', ['tipo' => 'Líder', 'cargo' => 'Candidato Concejo 2027', 'partido' => 'Partido Zz']);
+        $this->lider('Zzbr Sin Datos', '1981-12-04');
+
+        $rows = array_column($this->range('2026-12-01', '2026-12-08')->assertOk()->json('recipients'), null, 'name');
+
+        $this->assertSame('Líder', $rows['Zzbr Con Datos']['tipo']);
+        $this->assertSame('Candidato Concejo 2027', $rows['Zzbr Con Datos']['cargo']);
+        $this->assertSame('Partido Zz', $rows['Zzbr Con Datos']['partido']);
+        // Without data the three keys are still there, empty: the screen, the Excel and the PDF show «—».
+        $this->assertSame(['tipo' => '', 'cargo' => '', 'partido' => ''], array_intersect_key($rows['Zzbr Sin Datos'], array_flip(['tipo', 'cargo', 'partido'])));
     }
 
     public function test_the_phone_is_the_ficha_or_its_first_active_contact(): void
