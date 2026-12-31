@@ -2695,7 +2695,7 @@ export default function WhatsApp({
                                         Consulta de cumpleaños por rango
                                     </h3>
                                     <p className="mt-1 text-[12px] text-[var(--color-ink-soft)]">
-                                        Consulta los cumpleaños de los líderes entre dos fechas (máximo 92 días).
+                                        Consulta los cumpleaños de las personas entre dos fechas (máximo 92 días).
                                     </p>
                                 </div>
 
