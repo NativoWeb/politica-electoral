@@ -28,7 +28,7 @@ export const createBirthdayRangeExcelBlob = async ({
     workbook.creator = 'Inteligencia Electoral';
     workbook.subject = `Cumpleaños del ${formatDate(from)} al ${formatDate(to)}`;
 
-    worksheet.mergeCells('A1:E1');
+    worksheet.mergeCells('A1:H1');
     worksheet.getCell('A1').value = 'CONSULTA DE CUMPLEAÑOS POR RANGO';
     worksheet.getCell('A1').font = {
         name: 'Arial',
@@ -47,7 +47,7 @@ export const createBirthdayRangeExcelBlob = async ({
     };
     worksheet.getRow(1).height = 30;
 
-    worksheet.mergeCells('A2:E2');
+    worksheet.mergeCells('A2:H2');
     worksheet.getCell('A2').value =
         `Rango consultado: ${formatDate(from)} al ${formatDate(to)}`;
     worksheet.getCell('A2').font = {
@@ -58,7 +58,7 @@ export const createBirthdayRangeExcelBlob = async ({
     };
 
     if (results?.truncated) {
-        worksheet.mergeCells('A3:E3');
+        worksheet.mergeCells('A3:H3');
         worksheet.getCell('A3').value =
             `Lista incompleta: se muestran ${recipients.length} de ${results.total} cumpleaños. Acorta el rango para ver el resto.`;
         worksheet.getCell('A3').font = {
@@ -93,6 +93,9 @@ export const createBirthdayRangeExcelBlob = async ({
 
     const columns = [
         { header: 'Nombre', key: 'name', width: 35 },
+        { header: 'Tipo', key: 'tipo', width: 20 },
+        { header: 'Cargo', key: 'cargo', width: 25 },
+        { header: 'Partido', key: 'partido', width: 25 },
         { header: 'Celular', key: 'phone', width: 24 },
         { header: 'Fecha de nacimiento', key: 'birth_date', width: 22 },
         { header: 'Fecha de cumpleaños', key: 'birthday_date', width: 22 },
@@ -114,6 +117,9 @@ export const createBirthdayRangeExcelBlob = async ({
         })),
         rows: recipients.map((recipient) => [
             neutralizeSpreadsheetText(recipient.name),
+            neutralizeSpreadsheetText(recipient.tipo || ''),
+            neutralizeSpreadsheetText(recipient.cargo || ''),
+            neutralizeSpreadsheetText(recipient.partido || ''),
             recipient.phone ? neutralizeSpreadsheetText(recipient.phone) : 'Sin celular registrado',
             formatDate(recipient.birth_date),
             formatDate(recipient.birthday_date),

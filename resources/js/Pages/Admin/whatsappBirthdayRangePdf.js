@@ -97,6 +97,9 @@ export const createBirthdayRangePdfBlob = ({
 
     const columns = [
         'Nombre',
+        'Tipo',
+        'Cargo',
+        'Partido',
         'Celular',
         'Fecha de nacimiento',
         'Fecha de cumpleaños',
@@ -105,6 +108,9 @@ export const createBirthdayRangePdfBlob = ({
 
     const rows = recipients.map((recipient) => [
         String(recipient.name ?? ''),
+        String(recipient.tipo ?? ''),
+        String(recipient.cargo ?? ''),
+        String(recipient.partido ?? ''),
         recipient.phone ? String(recipient.phone) : 'Sin celular registrado',
         formatDate(recipient.birth_date),
         formatDate(recipient.birthday_date),
@@ -137,11 +143,14 @@ export const createBirthdayRangePdfBlob = ({
         },
         alternateRowStyles: { fillColor: [243, 247, 250] },
         columnStyles: {
-            0: { cellWidth: 55 },
-            1: { cellWidth: 38 },
-            2: { cellWidth: 35 },
-            3: { cellWidth: 35 },
-            4: { cellWidth: 55 },
+            0: { cellWidth: 42 },
+            1: { cellWidth: 28 },
+            2: { cellWidth: 32 },
+            3: { cellWidth: 32 },
+            4: { cellWidth: 32 },
+            5: { cellWidth: 30 },
+            6: { cellWidth: 30 },
+            7: { cellWidth: 40 },
         },
         showHead: 'everyPage',
         rowPageBreak: 'avoid',
