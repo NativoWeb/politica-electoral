@@ -20,9 +20,10 @@ use Tests\Concerns\BuildsReportesB3Scenario;
 use Tests\TestCase;
 
 // Excel de personas con «incluir referidos» (docs/reportes.md, PersonasFuente::planExcelReferidos): the referidos come
-// from the SAME query as the list, nobody comes out twice, the parts keep every group together (a group bigger than
-// the tope is cut with its referente repeated) and the plan counts exactly the rows of the files. Synthetic data
-// (prefix «RF»), SQLite. The Postgres twin is ReportesReferidosPostgresTest.
+// from the SAME query as the list; the file is a sequence of BLOCKS in depth-first order (a referente highlighted with
+// its referidos below; a referido that is also a referente gets its own block right after: a person can repeat); the
+// parts keep every block together (a block bigger than the tope is cut with its head repeated) and the plan counts
+// exactly the rows of the files. Synthetic data (prefix «RF»), SQLite. The Postgres twin is ReportesReferidosPostgresTest.
 class ReportesReferidosTest extends TestCase
 {
     use BuildsReportesB3Scenario;
@@ -176,64 +177,295 @@ class ReportesReferidosTest extends TestCase
         $this->assertContains('RF Hijo muerto', $this->nombres($this->datos($this->excel2($this->cdDatos, $this->spec2(['incluir_fallecidos' => true], $busca))->assertOk())));
     }
 
-    // ------------------------------------------------------------------------------------------- nobody twice
+    // ----------------------------------------------------------------------------------------------- the blocks
 
-    // The unique index (campaign, cédula) makes two referentes with the same cédula impossible today; the groups do not
+    // The unique index (campaign, cédula) makes two referentes with the same cédula impossible today; the blocks do not
     // rely on it (old or imported data), so the index is dropped to prove it.
     private function sinIndiceUnico(): void
     {
         DB::statement('DROP INDEX lideres_campaign_id_cedula_unique');
     }
 
-    public function test_nobody_comes_out_twice_and_the_file_has_the_rows_of_the_list(): void
+    // The parts of the file as the plan cuts them: per part the names of its rows, with «*» when the row is highlighted
+    // (the head of a block). Every part is read through filas() with the plan's own cut.
+    private function partes(User $user, array $spec, int $tope = 50000): array
     {
-        $this->sinIndiceUnico();
-        $this->ficha('RF 01 Raiz', 'RF001');
-        $this->ficha('RF 02 Hijo de raiz', 'RF002', 'RF001');          // referido AND in the list: inside the group of RF001
-        $this->ficha('RF 03 Nieto', 'RF003', 'RF002');                  // chain: child of a non-root: its own row
-        $this->ficha('RF 04 Ciclo uno', 'RF004', 'RF005');
-        $this->ficha('RF 05 Ciclo dos', 'RF005', 'RF004');              // cycle: both keep their own row
-        $this->ficha('RF 06 Mismo uno', 'RF900', null, ['id' => $this->id(2)]);
-        $this->ficha('RF 07 Mismo dos', 'RF900', null, ['id' => $this->id(1)]); // same cédula: the referidos go with id 1
-        $this->ficha('RF 08 Hijo del repetido', 'RF008', 'RF900');
-        $this->ficha('RF 09 Se refiere a si mismo', 'RF009', 'RF009');
+        // The territory is read from the request's user: there is no HTTP request here.
+        $this->actingAs($user);
+        request()->setUserResolver(fn () => $user);
+        [$f, $s] = $this->preparado($spec, $user);
+        $plan = $f->planExcelReferidos($s, $user, $tope);
+        $partes = [];
+        foreach ($plan['partes'] as $p) {
+            $filas = iterator_to_array($f->filas($s, $user, $p['referentes'], $p['desde'], true, $p['hijos_desde'], $p['filas']), false);
+            $this->assertCount($p['filas'], $filas, 'the part has exactly the rows the plan says');
+            $partes[] = array_map(fn ($r) => $r['nombre'].(empty($r['_resaltar_referente']) ? '' : '*'), $filas);
+        }
+        $this->assertSame($plan['total'], array_sum(array_map('count', $partes)), 'the total of the plan is the rows of the parts');
 
-        $spec = $this->spec2();
-        [$f, $s] = $this->preparado($spec, $this->cdDatos);
-        $lista = $this->solo(array_column(iterator_to_array($f->filas($s, $this->cdDatos, 5000), false), 'nombre'));
-        $archivo = $this->solo($this->nombres($this->datos($this->excel2($this->cdDatos, $spec)->assertOk())));
-
-        $this->assertCount(count($lista), $archivo, 'as many rows as the list');
-        $this->assertCount(count(array_unique($archivo)), $archivo, 'nobody twice');
-        $this->assertEqualsCanonicalizing($lista, $archivo, 'nobody lost');
-        // The group of the root: root, then the referido that is also in the list.
-        $i = array_search('RF 01 Raiz', $archivo, true);
-        $this->assertSame('RF 02 Hijo de raiz', $archivo[$i + 1]);
-        // The shared cédula: its referido is under the smallest id (RF 07), once.
-        $j = array_search('RF 07 Mismo dos', $archivo, true);
-        $this->assertSame('RF 08 Hijo del repetido', $archivo[$j + 1]);
-        // The plan says the same.
-        $plan = $this->plan($this->cdDatos, $spec)->assertOk();
-        $this->assertSame(count($this->nombres($this->datos($this->excel2($this->cdDatos, $spec)))), $plan->json('total'));
+        return $partes;
     }
 
-    public function test_the_referidos_outside_the_list_join_the_group_once_and_the_search_does_not_filter_them(): void
+    private function secuencia(User $user, array $spec, int $tope = 50000): array
+    {
+        return array_merge(...$this->partes($user, $spec, $tope));
+    }
+
+    private function todos(): array
+    {
+        return $this->spec2([], ['busqueda' => 'RF']);
+    }
+
+    public function test_a_referido_that_is_also_a_referente_gets_its_own_highlighted_block_right_after(): void
+    {
+        $this->ficha('RF X', 'RF001', null, ['id' => $this->id(1)]);
+        $this->ficha('RF a', 'RF011', 'RF001', ['id' => $this->id(2)]);
+        $this->ficha('RF b', 'RF012', 'RF001', ['id' => $this->id(3)]);
+        $this->ficha('RF Y', 'RF002', 'RF001', ['id' => $this->id(4)]);
+        $this->ficha('RF c1', 'RF021', 'RF002', ['id' => $this->id(5)]);
+        $this->ficha('RF c2', 'RF022', 'RF002', ['id' => $this->id(6)]);
+
+        $this->assertSame(['RF X*', 'RF a', 'RF b', 'RF Y', 'RF Y*', 'RF c1', 'RF c2'], $this->secuencia($this->cdDatos, $this->todos()),
+            'Y is a normal row in the block of X and the head of its own block next');
+        $plan = $this->plan($this->cdDatos, $this->todos())->assertOk();
+        $this->assertSame(7, $plan->json('total'));
+        $this->assertSame(2, $plan->json('bloques'));
+        $this->assertSame(1, $plan->json('principales'));
+        $this->assertSame(5, $plan->json('referidos'));
+        // The downloaded file has those rows and the header says so.
+        $r = $this->excel2($this->cdDatos, $this->todos())->assertOk();
+        $this->assertSame(['RF X', 'RF a', 'RF b', 'RF Y', 'RF Y', 'RF c1', 'RF c2'], $this->solo($this->nombres($this->datos($r))));
+        $r->assertHeader('X-Reporte-Filas', '7')->assertHeader('X-Reporte-Total', '7');
+    }
+
+    public function test_three_levels_and_blocks_in_the_order_they_appear_in_the_block_of_their_referente(): void
+    {
+        // X: a, Y1, Y2 (ids in this order). Y1: W. W: w1. Y2: y2a. Depth first: Y1's block, W's (inside it), then Y2's.
+        $this->ficha('RF 1 X', 'RF001', null, ['id' => $this->id(1)]);
+        $this->ficha('RF a', 'RF010', 'RF001', ['id' => $this->id(2)]);
+        $this->ficha('RF Y1', 'RF011', 'RF001', ['id' => $this->id(3)]);
+        $this->ficha('RF Y2', 'RF012', 'RF001', ['id' => $this->id(4)]);
+        $this->ficha('RF W', 'RF020', 'RF011', ['id' => $this->id(5)]);
+        $this->ficha('RF w1', 'RF030', 'RF020', ['id' => $this->id(6)]);
+        $this->ficha('RF y2a', 'RF040', 'RF012', ['id' => $this->id(7)]);
+
+        $this->assertSame([
+            'RF 1 X*', 'RF a', 'RF Y1', 'RF Y2',
+            'RF Y1*', 'RF W',
+            'RF W*', 'RF w1',
+            'RF Y2*', 'RF y2a',
+        ], $this->secuencia($this->cdDatos, $this->todos()));
+    }
+
+    public function test_a_root_without_referidos_keeps_its_row_and_the_roots_follow_the_order_of_the_spec(): void
+    {
+        $this->ficha('RF B sola', 'RF002');
+        $this->ficha('RF A raiz', 'RF001', null, ['id' => $this->id(1)]);
+        $this->ficha('RF A hijo', 'RF011', 'RF001');
+
+        $this->assertSame(['RF A raiz*', 'RF A hijo', 'RF B sola*'], $this->secuencia($this->cdDatos, $this->todos()));
+        $desc = $this->spec2([], ['busqueda' => 'RF', 'orden' => ['campo' => 'nombre', 'dir' => 'desc']]);
+        $this->assertSame(['RF B sola*', 'RF A raiz*', 'RF A hijo'], $this->secuencia($this->cdDatos, $desc));
+    }
+
+    public function test_cycles_end_without_loops_and_without_losing_rows(): void
+    {
+        // A1 <-> A2: nobody is a root, so the smallest id acts as root.
+        $this->ficha('RF A1', 'RF001', 'RF002', ['id' => $this->id(1)]);
+        $this->ficha('RF A2', 'RF002', 'RF001', ['id' => $this->id(2)]);
+        $this->assertSame(['RF A1*', 'RF A2', 'RF A2*', 'RF A1'], $this->secuencia($this->cdDatos, $this->todos()));
+
+        // C1 -> C2 -> C3 -> C1 with a tail of C3.
+        DB::table('lideres')->whereIn('cedula', ['RF001', 'RF002'])->delete();
+        $this->ficha('RF C1', 'RF101', 'RF103', ['id' => $this->id(11)]);
+        $this->ficha('RF C2', 'RF102', 'RF101', ['id' => $this->id(12)]);
+        $this->ficha('RF C3', 'RF103', 'RF102', ['id' => $this->id(13)]);
+        $this->ficha('RF cola', 'RF104', 'RF103', ['id' => $this->id(14)]);
+        $this->assertSame(['RF C1*', 'RF C2', 'RF C2*', 'RF C3', 'RF C3*', 'RF C1', 'RF cola'], $this->secuencia($this->cdDatos, $this->todos()),
+            'C1 is already on the path when C3 is expanded: its row is in the block of C3 but it has no new block');
+        $this->assertSame(7, $this->plan($this->cdDatos, $this->todos())->json('total'));
+    }
+
+    public function test_a_loop_next_to_a_root_does_not_hide_or_repeat_the_root(): void
+    {
+        $this->ficha('RF R', 'RF001', null, ['id' => $this->id(1)]);
+        $this->ficha('RF S', 'RF002', 'RF003', ['id' => $this->id(2)]);
+        $this->ficha('RF T', 'RF003', 'RF002', ['id' => $this->id(3)]);
+        $this->ficha('RF r1', 'RF011', 'RF001', ['id' => $this->id(4)]);
+
+        $this->assertSame(['RF R*', 'RF r1', 'RF S*', 'RF T', 'RF T*', 'RF S'], $this->secuencia($this->cdDatos, $this->todos()));
+    }
+
+    public function test_a_ficha_that_names_itself_has_no_block_of_its_own(): void
+    {
+        $this->ficha('RF Propia', 'RF009', 'RF009');
+
+        $this->assertSame(['RF Propia*'], $this->secuencia($this->cdDatos, $this->todos()));
+        $this->assertSame(1, $this->plan($this->cdDatos, $this->todos())->json('total'));
+    }
+
+    public function test_a_shared_cedula_takes_the_referidos_with_the_smallest_id(): void
     {
         $this->sinIndiceUnico();
-        $this->ficha('RF Ref A', 'RF001');
-        $this->ficha('RF Ref B', 'RF002', 'RF001');                       // in the list and referido of A: inside A
-        $this->ficha('RF Hijo de B', 'RF101', 'RF002');                   // outside the list: goes with A's group (via B)
-        $this->ficha('RF Hijo de A', 'RF102', 'RF001');
-        $this->ficha('RF Ref Dos A', 'RF900', null, ['id' => $this->id(2)]);
-        $this->ficha('RF Ref Dos B', 'RF900', null, ['id' => $this->id(1)]);
-        $this->ficha('RF Hijo compartido', 'RF103', 'RF900');
+        $this->ficha('RF 1 Mismo uno', 'RF900', null, ['id' => $this->id(2)]);
+        $this->ficha('RF 2 Mismo dos', 'RF900', null, ['id' => $this->id(1)]);
+        $this->ficha('RF 3 Hijo', 'RF008', 'RF900');
 
-        $archivo = $this->solo($this->nombres($this->datos($this->excel2($this->cdDatos, $this->spec2([], ['busqueda' => 'Ref']))->assertOk())));
-        $this->assertCount(count(array_unique($archivo)), $archivo);
-        $this->assertEqualsCanonicalizing(['RF Ref A', 'RF Ref B', 'RF Hijo de B', 'RF Hijo de A', 'RF Ref Dos A', 'RF Ref Dos B', 'RF Hijo compartido'], $archivo);
-        $this->assertSame('RF Ref A', $archivo[array_search('RF Ref A', $archivo, true)]);
-        $this->assertSame('RF Hijo compartido', $archivo[array_search('RF Ref Dos B', $archivo, true) + 1], 'a shared cédula: the smallest id');
-        $this->assertSame(7, $this->plan($this->cdDatos, $this->spec2([], ['busqueda' => 'Ref']))->json('total'));
+        $this->assertSame(['RF 1 Mismo uno*', 'RF 2 Mismo dos*', 'RF 3 Hijo'], $this->secuencia($this->cdDatos, $this->todos()),
+            'the referido is under the smallest id (RF 2), once');
+    }
+
+    public function test_the_search_does_not_filter_the_referidos_and_a_referente_outside_the_list_keeps_its_block(): void
+    {
+        $this->ficha('RF Ref A', 'RF001', null, ['id' => $this->id(1)]);
+        $this->ficha('RF Hijo de A', 'RF102', 'RF001', ['id' => $this->id(2)]);
+        $this->ficha('RF Medio', 'RF002', 'RF001', ['id' => $this->id(3)]);          // outside the search, referido of A
+        $this->ficha('RF Nieto', 'RF101', 'RF002', ['id' => $this->id(4)]);          // its referido
+
+        $buscaA = $this->spec2([], ['busqueda' => 'Ref A']);
+        $this->assertSame(['RF Ref A*', 'RF Hijo de A', 'RF Medio', 'RF Medio*', 'RF Nieto'], $this->secuencia($this->cdDatos, $buscaA),
+            'Medio does not match the search but it is a referido of A and gets its block');
+        $this->assertSame(5, $this->plan($this->cdDatos, $buscaA)->json('total'));
+        // «Nieto» matches the search and its referente does not: it is a root (and nothing more: Medio is not expanded).
+        $this->assertSame(['RF Nieto*'], $this->secuencia($this->cdDatos, $this->spec2([], ['busqueda' => 'Nieto'])));
+    }
+
+    public function test_the_minimum_of_referidos_picks_the_roots_and_the_sub_blocks_keep_their_smaller_groups(): void
+    {
+        $this->ficha('RF X', 'RF001', null, ['id' => $this->id(1)]);
+        $this->ficha('RF a', 'RF011', 'RF001', ['id' => $this->id(2)]);
+        $this->ficha('RF b', 'RF012', 'RF001', ['id' => $this->id(3)]);
+        $this->ficha('RF Y', 'RF002', 'RF001', ['id' => $this->id(4)]);          // 1 referido: below the minimum
+        $this->ficha('RF c', 'RF021', 'RF002', ['id' => $this->id(5)]);
+        $this->ficha('RF W', 'RF003', null, ['id' => $this->id(6)]);              // 1 referido, nobody's referido
+        $this->ficha('RF w1', 'RF031', 'RF003', ['id' => $this->id(7)]);
+
+        $this->assertSame(['RF X*', 'RF a', 'RF b', 'RF Y', 'RF Y*', 'RF c'],
+            $this->secuencia($this->cdDatos, $this->spec2(['referidos' => ['desde' => 2, 'hasta' => null]])));
+        $this->assertSame(['RF W*', 'RF w1', 'RF X*', 'RF a', 'RF b', 'RF Y', 'RF Y*', 'RF c'],
+            $this->secuencia($this->cdDatos, $this->spec2(['tiene_referidos' => true])));
+    }
+
+    public function test_the_state_and_the_campaign_apply_to_the_sub_blocks_too(): void
+    {
+        $this->ficha('RF 1 X', 'RF001', null, ['id' => $this->id(1)]);
+        $this->ficha('RF 2 Y', 'RF002', 'RF001', ['id' => $this->id(2)]);
+        $this->ficha('RF 3 ok', 'RF021', 'RF002', ['id' => $this->id(3)]);
+        $this->ficha('RF 4 inactivo', 'RF022', 'RF002', ['is_active' => false]);
+        $this->ficha('RF 5 fallecido', 'RF023', 'RF002', ['fallecido' => true]);
+        $this->lider($this->campY, 'RF 6 otra campaña', 'RF024', ['referente_documento' => 'RF002', 'is_active' => true, 'partido' => 'RF']);
+        $this->ficha('RF 7 Lebrija', 'RF025', 'RF002', ['geographic_unit_id' => $this->lebrija, 'municipio' => 'Lebrija']);
+
+        // The inactive, the deceased and the one of the other campaign never come out, neither in a block nor in a sub-block.
+        $this->assertSame(['RF 1 X*', 'RF 2 Y', 'RF 2 Y*', 'RF 3 ok', 'RF 7 Lebrija'], $this->secuencia($this->cdDatos, $this->todos()));
+        $this->assertSame(['RF 1 X*', 'RF 2 Y', 'RF 2 Y*', 'RF 3 ok'], $this->secuencia($this->deGiron, $this->todos()),
+            'a referido of a sub-block outside the territory neither comes out nor counts');
+        $this->assertSame(5, $this->plan($this->cdDatos, $this->todos())->json('total'));
+        $this->assertSame(4, $this->plan($this->deGiron, $this->todos())->json('total'));
+    }
+
+    public function test_a_referente_outside_the_territory_has_no_block_for_the_user_and_its_referidos_stay_where_they_are(): void
+    {
+        $this->ficha('RF 1 X', 'RF001', null, ['id' => $this->id(1)]);
+        $this->ficha('RF 2 Y', 'RF002', 'RF001', ['id' => $this->id(2), 'geographic_unit_id' => $this->lebrija, 'municipio' => 'Lebrija']);
+        $this->ficha('RF 3 c', 'RF021', 'RF002', ['id' => $this->id(3)]);
+
+        $this->assertSame(['RF 1 X*', 'RF 2 Y', 'RF 2 Y*', 'RF 3 c'], $this->secuencia($this->cdDatos, $this->todos()));
+        $giron = $this->secuencia($this->deGiron, $this->todos());
+        $this->assertSame(['RF 1 X*', 'RF 3 c*'], $giron, 'Y is not visible: X has no referidos and c is a root of its own');
+        $this->assertSame(2, $this->plan($this->deGiron, $this->todos())->json('total'));
+    }
+
+    public function test_a_deep_chain_is_walked_without_recursion_and_the_plan_counts_its_rows(): void
+    {
+        $n = 300;
+        $filas = [];
+        foreach (range(0, $n) as $i) {
+            $filas[] = $this->fila(sprintf('RF N%04d', $i), sprintf('RF%05d', $i), $i === 0 ? null : sprintf('RF%05d', $i - 1));
+        }
+        DB::table('lideres')->insert($filas);
+
+        $secuencia = $this->secuencia($this->cdDatos, $this->todos());
+        // Block i: the head N(i) and its only referido N(i+1); the last one has none (it is a row, not a block).
+        $this->assertCount(2 * $n, $secuencia);
+        $this->assertSame(['RF N0000*', 'RF N0001', 'RF N0001*', 'RF N0002'], array_slice($secuencia, 0, 4));
+        $this->assertSame(['RF N0299*', 'RF N0300'], array_slice($secuencia, -2));
+        $this->assertSame($n, count(array_filter($secuencia, fn ($x) => str_ends_with($x, '*'))), 'one highlighted head per block');
+    }
+
+    public function test_every_part_is_complete_blocks_and_the_union_of_the_parts_is_the_whole_sequence(): void
+    {
+        // Blocks: X (3 rows), Y (4), Z (2), then W (2) and V (1) as roots. Names order the roots: 1 X, 2 W, 3 V.
+        $this->ficha('RF 1 X', 'RF001', null, ['id' => $this->id(1)]);
+        $this->ficha('RF a', 'RF011', 'RF001', ['id' => $this->id(2)]);
+        $this->ficha('RF Y', 'RF002', 'RF001', ['id' => $this->id(3)]);
+        $this->ficha('RF c1', 'RF021', 'RF002', ['id' => $this->id(4)]);
+        $this->ficha('RF c2', 'RF022', 'RF002', ['id' => $this->id(5)]);
+        $this->ficha('RF Z', 'RF003', 'RF002', ['id' => $this->id(6)]);
+        $this->ficha('RF d', 'RF031', 'RF003', ['id' => $this->id(7)]);
+        $this->ficha('RF 2 W', 'RF004', null, ['id' => $this->id(8)]);
+        $this->ficha('RF w1', 'RF041', 'RF004', ['id' => $this->id(9)]);
+        $this->ficha('RF 3 V', 'RF005', null, ['id' => $this->id(10)]);
+
+        $todo = $this->secuencia($this->cdDatos, $this->todos());
+        $this->assertSame(['RF 1 X*', 'RF a', 'RF Y', 'RF Y*', 'RF c1', 'RF c2', 'RF Z', 'RF Z*', 'RF d', 'RF 2 W*', 'RF w1', 'RF 3 V*'], $todo);
+
+        // Tope 6: blocks [3, 4, 2, 2, 1] -> parts [3], [4, 2], [2, 1]: no block is cut, each part starts with a head.
+        $partes = $this->partes($this->cdDatos, $this->todos(), 6);
+        $this->assertSame([3, 6, 3], array_map('count', $partes));
+        $this->assertSame($todo, array_merge(...$partes), 'the union of the parts is the sequence, in the same order');
+        foreach ($partes as $p) {
+            $this->assertStringEndsWith('*', $p[0], 'a part starts with the head of a block');
+        }
+
+        // Tope 3: the block of 4 rows (Y) alone exceeds it: it is cut repeating its head; the rest is not cut.
+        $cortadas = $this->partes($this->cdDatos, $this->todos(), 3);
+        foreach ($cortadas as $p) {
+            $this->assertLessThanOrEqual(3, count($p));
+            $this->assertStringEndsWith('*', $p[0]);
+        }
+        $this->assertSame(array_values(array_filter($todo, fn ($x) => ! str_ends_with($x, '*'))),
+            array_values(array_filter(array_merge(...$cortadas), fn ($x) => ! str_ends_with($x, '*'))), 'the referidos come out once and in order');
+        $this->assertSame(count($todo) + 1, count(array_merge(...$cortadas)), 'only the head of the cut block is repeated');
+        $this->assertSame(2, count(array_keys(array_merge(...$cortadas), 'RF Y*', true)));
+    }
+
+    public function test_the_header_rows_the_plan_and_the_rows_of_the_downloaded_parts_agree(): void
+    {
+        $this->tope(1000);
+        // 300 trees: X with a leaf and Y, Y with one referido: blocks of 3 and 2 rows, 5 rows per tree = 1.500 rows.
+        $filas = [];
+        foreach (range(1, 300) as $i) {
+            $x = sprintf('RF%05d', $i);
+            $y = sprintf('RF%05d', 10000 + $i);
+            $filas[] = $this->fila(sprintf('RF T%03d x', $i), $x);
+            $filas[] = $this->fila(sprintf('RF T%03d a', $i), sprintf('RF%05d', 20000 + $i), $x);
+            $filas[] = $this->fila(sprintf('RF T%03d y', $i), $y, $x);
+            $filas[] = $this->fila(sprintf('RF T%03d z', $i), sprintf('RF%05d', 30000 + $i), $y);
+        }
+        foreach (array_chunk($filas, 300) as $c) {
+            DB::table('lideres')->insert($c);
+        }
+        $spec = $this->spec2([], ['busqueda' => 'RF']);
+        $plan = $this->plan($this->cdDatos, $spec)->assertOk();
+        $this->assertSame(300 * 5, $plan->json('total'), 'x, a, y + y, z per tree');
+        $this->assertCount(2, $plan->json('partes'));
+
+        $union = [];
+        foreach ($plan->json('partes') as $i => $p) {
+            $r = $this->excel2($this->cdDatos, $spec, ['parte' => $i + 1])->assertOk();
+            $datos = $this->datos($r);
+            $r->assertHeader('X-Reporte-Filas', (string) count($datos))->assertHeader('X-Reporte-Total', '1500');
+            $this->assertSame($p['filas'], count($datos), 'the plan counts the rows of the file');
+            $this->assertLessThanOrEqual(1000, count($datos));
+            $union = [...$union, ...$this->nombres($datos)];
+        }
+        $this->assertCount(1500, $union);
+        $esperado = [];
+        foreach ($this->secuencia($this->cdDatos, $spec, 1000) as $n) {
+            $esperado[] = rtrim($n, '*');
+        }
+        $this->assertSame($esperado, $union, 'the files are the sequence of the blocks, in order');
     }
 
     public function test_tiene_referidos_does_not_filter_the_referidos_themselves(): void
@@ -358,6 +590,7 @@ class ReportesReferidosTest extends TestCase
         $reader->close();
         @unlink($path);
         $this->assertStringContainsString('la persona se repite al inicio de cada parte', $texto);
+        $this->assertStringContainsString('Cada referente aparece resaltado con sus referidos debajo.', $texto);
     }
 
     // Direct on the fuente with a tiny tope: groups [2, 2, 2, 7, 1] and tope 5.
@@ -535,7 +768,7 @@ class ReportesReferidosTest extends TestCase
         }
         [, $s] = $this->preparado($this->spec2(), $this->cdDatos);
         $q = (new \ReflectionMethod($f, 'hijosQuery'))->invoke($f, $s, $this->cdDatos, 'tabla_inexistente');
-        $this->assertSame(['rf.anchor', 'lideres.id'], array_column($q->orders, 'column'));
+        $this->assertSame(['e.pid', 'lideres.id'], array_column($q->orders, 'column'));
     }
 
     /** @return array{0: PersonasFuente, 1: ReportSpec} */

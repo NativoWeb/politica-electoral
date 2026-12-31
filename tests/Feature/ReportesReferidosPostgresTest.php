@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\Lider;
 use App\Models\Role;
 use App\Models\User;
 use App\Services\Configuracion\Ajuste;
@@ -17,7 +18,7 @@ use Illuminate\Testing\TestResponse;
 use OpenSpout\Reader\XLSX\Reader;
 use Tests\TestCase;
 
-// Excel de personas con referidos on the real schema (the groups are built in SQL: CTE, temporary table, uuid casts):
+// Excel de personas con referidos on the real schema (the blocks are built in SQL + one walk: CTE, temporary tables, uuid casts):
 // more than 1.000 and than 2.000 referentes (the old plan OR-ed one pair per referente and SQLite refused over 1.000),
 // the rules of ReportesReferidosTest, and the cost of the plan. Synthetic fixtures in their own grupo político.
 // RUN_PGSQL_TESTS=1 DB_CONNECTION=pgsql DB_DATABASE=politica_electoral php artisan test --filter=ReportesReferidosPostgresTest
@@ -179,10 +180,13 @@ class ReportesReferidosPostgresTest extends TestCase
         $deGiron = $this->user($this->grupo, [$this->giron]);
 
         $todos = $this->nombres($this->excel($this->admin, $this->spec())->assertOk());
-        $this->assertCount(count(array_unique($todos)), $todos, 'nobody twice');
-        $esperados = ['RF 01 Raiz', 'RF 02 Hijo de raiz', 'RF 03 Nieto', 'RF 04 Ciclo uno', 'RF 05 Ciclo dos', 'RF 06 Propio', 'RF 09 Lebrija', 'RF 12 Sin autorizar'];
-        $this->assertEqualsCanonicalizing($esperados, $todos);
-        $this->assertContains($todos[array_search('RF 01 Raiz', $todos, true) + 1], ['RF 02 Hijo de raiz', 'RF 09 Lebrija', 'RF 12 Sin autorizar'], 'its group follows the referente');
+        // Blocks: [01][02, 09, 12 by id][02][03]; the cycle 04 <-> 05 opened by the smallest id (each one twice); 06 alone.
+        $this->assertCount(11, $todos);
+        $this->assertEquals(['RF 01 Raiz' => 1, 'RF 02 Hijo de raiz' => 2, 'RF 03 Nieto' => 1, 'RF 04 Ciclo uno' => 2, 'RF 05 Ciclo dos' => 2,
+            'RF 06 Propio' => 1, 'RF 09 Lebrija' => 1, 'RF 12 Sin autorizar' => 1], array_count_values($todos));
+        $this->assertSame('RF 01 Raiz', $todos[0]);
+        $i = array_keys($todos, 'RF 02 Hijo de raiz', true)[1];
+        $this->assertSame('RF 03 Nieto', $todos[$i + 1], 'the block of 02 (head + its referido) follows the block of 01');
 
         $giron = $this->nombres($this->excel($deGiron, $this->spec())->assertOk());
         $this->assertNotContains('RF 09 Lebrija', $giron);
@@ -193,6 +197,7 @@ class ReportesReferidosPostgresTest extends TestCase
 
         $plan = $this->actingAs($this->admin)->postJson('/reportes/personas/plan-excel-referidos', ['spec' => $this->spec()])->assertOk();
         $this->assertSame(count($todos), $plan->json('total'));
+        $this->assertSame(count($todos), $plan->json('bloques') + $plan->json('referidos'), 'every row is a head or a referido');
         $this->assertSame(0, DB::selectOne("select count(*) as n from pg_class where relname like 'tmp_ref_%' and relpersistence = 't'")->n, 'temporary tables dropped');
     }
 
@@ -281,5 +286,290 @@ class ReportesReferidosPostgresTest extends TestCase
 ', microtime(true) - $t, count($chico['partes']), $maximo, $chico['total']));
         $this->assertLessThanOrEqual(1000, $maximo);
         $this->assertGreaterThan($lista, $chico['total'], 'the repeated referentes of the cut groups');
+    }
+
+    // The oracle: the blocks of the file computed in plain PHP from the rows (independent of the SQL and of the walk of
+    // PersonasFuente). $filas: [nombre => [id, cedula, referente, activo]] of ONE grupo político, the whole list being P = C.
+    // Returns [[nombre, resaltada]...] in the order of the file.
+    private function esperado(array $filas): array
+    {
+        $c = array_filter($filas, fn ($f) => $f['activo']);
+        $menor = [];
+        foreach ($c as $f) {
+            if ($f['cedula'] !== '' && (! isset($menor[$f['cedula']]) || strcmp($f['id'], $menor[$f['cedula']]) < 0)) {
+                $menor[$f['cedula']] = $f['id'];
+            }
+        }
+        $porId = [];
+        foreach ($c as $n => $f) {
+            $porId[$f['id']] = $n;
+        }
+        $padre = [];
+        foreach ($c as $f) {
+            $ref = $f['referente'];
+            if ($ref !== null && $ref !== '' && isset($menor[$ref]) && $menor[$ref] !== $f['id']) {
+                $padre[$f['id']] = $menor[$ref];
+            }
+        }
+        $hijos = [];
+        foreach ($padre as $h => $p) {
+            $hijos[$p][] = $h;
+        }
+        foreach ($hijos as &$lista) {
+            sort($lista, SORT_STRING);
+        }
+        unset($lista);
+
+        // Roots: nobody above them, or the smallest id of a cycle with nobody above it.
+        $raices = [];
+        $visto = [];
+        foreach (array_keys($porId) as $id) {
+            $ruta = [];
+            $x = $id;
+            while (isset($padre[$x]) && ! isset($ruta[$x])) {
+                $ruta[$x] = true;
+                $x = $padre[$x];
+            }
+            if (! isset($padre[$x])) {
+                if ($x === $id) {
+                    $raices[$id] = true;
+                }
+
+                continue;
+            }
+            // $x is inside a cycle: its members.
+            $miembros = [$x];
+            for ($y = $padre[$x]; $y !== $x; $y = $padre[$y]) {
+                $miembros[] = $y;
+            }
+            sort($miembros, SORT_STRING);
+            $raices[$miembros[0]] = true;
+        }
+        $raices = array_keys($raices);
+        usort($raices, fn ($a, $b) => strcmp($porId[$a], $porId[$b]) ?: strcmp($a, $b));
+
+        $salida = [];
+        $ruta = [];
+        $bloque = function (string $r) use (&$bloque, &$salida, &$ruta, $hijos, $porId) {
+            $salida[] = [$porId[$r], true];
+            foreach ($hijos[$r] ?? [] as $h) {
+                $salida[] = [$porId[$h], false];
+            }
+            foreach ($hijos[$r] ?? [] as $h) {
+                if (! empty($hijos[$h]) && ! isset($ruta[$h])) {
+                    $ruta[$h] = true;
+                    $bloque($h);
+                    unset($ruta[$h]);
+                }
+            }
+        };
+        foreach ($raices as $r) {
+            $ruta = [$r => true];
+            $bloque($r);
+        }
+
+        return $salida;
+    }
+
+    // Random forest of 3.000 fichas (depth of a random recursive tree), cycles with tails, self-references, referentes
+    // that do not exist, inactive, deceased and of another grupo: the file is exactly what the oracle says, whole and cut.
+    public function test_the_blocks_match_an_independent_oracle_on_a_random_forest(): void
+    {
+        mt_srand(7);
+        $n = 3000;
+        $filas = [];
+        $ced = fn (int $i) => sprintf('C%06d', $i);
+        for ($i = 1; $i <= $n; $i++) {
+            $ref = match (true) {
+                $i <= 300 => null,
+                $i > 2900 && $i <= 2940 => $ced($i % 2 === 0 ? $i - 1 : $i + 1),          // pairs A <-> B
+                $i > 2940 && $i <= 2960 => $this->miembroDeTrio($i, 2941, 2960, $ced),                      // A -> B -> C -> A
+                $i > 2960 && $i <= 2965 => $ced($i),                                          // names itself
+                $i > 2965 => $ced(2901 + mt_rand(0, 39)),                                     // tails hanging from the pairs
+                mt_rand(1, 100) <= 5 => 'NOEXISTE'.$i,
+                mt_rand(1, 100) <= 5 => null,
+                default => $ced(mt_rand(1, $i - 1)),
+            };
+            $otra = $i % 67 === 0;
+            $filas[sprintf('RF %06d', $i)] = [
+                'id' => (string) Str::uuid(), 'cedula' => $ced($i), 'referente' => $ref,
+                'activo' => ! $otra && $i % 40 !== 0 && $i % 53 !== 0,
+                'otra' => $otra, 'inactivo' => $i % 40 === 0, 'muerto' => $i % 53 === 0,
+            ];
+        }
+        // A referente with 900 referidos: a block that fits the tope of 1.000 and is cut at 400.
+        $filas['RF 000000'] = ['id' => (string) Str::uuid(), 'cedula' => 'C000000', 'referente' => null, 'activo' => true, 'otra' => false, 'inactivo' => false, 'muerto' => false];
+        for ($i = 5001; $i <= 5900; $i++) {
+            $filas[sprintf('RF %06d', $i)] = ['id' => (string) Str::uuid(), 'cedula' => $ced($i), 'referente' => 'C000000', 'activo' => true, 'otra' => false, 'inactivo' => false, 'muerto' => false];
+        }
+        $this->insertar(array_map(fn ($nombre, $f) => $this->fila($nombre, $f['cedula'], $f['referente'], [
+            'id' => $f['id'], 'is_active' => ! $f['inactivo'], 'fallecido' => $f['muerto'],
+        ] + ($f['otra'] ? ['campaign_id' => $this->otro] : [])), array_keys($filas), $filas));
+
+        $esperado = array_map(fn ($x) => $x[0].($x[1] ? '*' : ''), $this->esperado($filas));
+        $this->assertGreaterThan(count(array_filter($filas, fn ($f) => $f['activo'])), count($esperado), 'the oracle has repeated rows (heads of sub-blocks)');
+
+        $this->actingAs($this->admin);
+        request()->setUserResolver(fn () => $this->admin);
+        [$f, $spec] = $this->preparado($this->spec(), $this->admin);
+        foreach ([50000, 1000, 400] as $tope) {
+            $plan = $f->planExcelReferidos($spec, $this->admin, $tope);
+            $this->assertSame(count($esperado), array_sum(array_column($plan['partes'], 'filas')) - $this->repetidas($plan, $tope), "tope {$tope}: rows of the plan");
+            $real = [];
+            foreach ($plan['partes'] as $p) {
+                $rows = iterator_to_array($f->filas($spec, $this->admin, $p['referentes'], $p['desde'], true, $p['hijos_desde'], $p['filas']), false);
+                $this->assertCount($p['filas'], $rows, "tope {$tope}: the part has the rows of the plan");
+                $this->assertLessThanOrEqual($tope, count($rows));
+                $this->assertNotEmpty($rows[0]['_resaltar_referente'] ?? null, 'a part starts with a head');
+                foreach ($rows as $r) {
+                    $real[] = $r['nombre'].(empty($r['_resaltar_referente']) ? '' : '*');
+                }
+            }
+            if ($tope >= 1000) {
+                $this->assertSame($esperado, $real, "tope {$tope}: the file is the oracle's sequence");
+            } else {
+                // A block bigger than the tope is cut repeating its head: the referido rows are the oracle's, in order.
+                $sinCabezas = fn (array $x) => array_values(array_filter($x, fn ($n) => ! str_ends_with($n, '*')));
+                $this->assertSame($sinCabezas($esperado), $sinCabezas($real), "tope {$tope}: same referido rows in the same order");
+            }
+        }
+    }
+
+    // The referente of the i-th of the trios [desde, hasta]: each one brought by the next of its trio; a leftover has none.
+    private function miembroDeTrio(int $i, int $desde, int $hasta, \Closure $ced): ?string
+    {
+        $base = $desde + intdiv($i - $desde, 3) * 3;
+
+        return $base + 2 > $hasta ? null : $ced($base + ($i - $base + 1) % 3);
+    }
+
+    // Rows a plan adds because a block bigger than the tope repeats its head in each of its parts.
+    private function repetidas(array $plan, int $tope): int
+    {
+        $repetidas = 0;
+        foreach ($plan['partes'] as $i => $p) {
+            if ($p['hijos_desde'] > 0) {
+                $repetidas++;
+            }
+        }
+
+        return $repetidas;
+    }
+
+    // Production-sized timing with deep trees, cycles, a chain of 1.000 and a group of 50.000 (opt-in: REF_PERF=1; seeded
+    // by SQL inside the transaction and rolled back). Prints the times, the PHP peak memory and the slowest statements.
+    public function test_the_cost_with_deep_trees_cycles_a_chain_and_a_giant_group(): void
+    {
+        if (! env('REF_PERF')) {
+            $this->markTestSkipped('Opt-in: REF_PERF=1.');
+        }
+        $total = (int) env('REF_TOTAL', 131000);
+        $c = fn (string $expr) => "'C'||lpad(({$expr})::text, 7, '0')";
+        $t = microtime(true);
+        DB::statement("INSERT INTO lideres (id, campaign_id, geographic_unit_id, nombre, cedula, municipio, tipo, is_active, fallecido, partido, referente_documento, created_at, updated_at)
+            SELECT gen_random_uuid(), CASE WHEN i % 61 = 0 AND NOT (i BETWEEN 120001 AND 121000) THEN ?::uuid ELSE ?::uuid END, ?::uuid,
+                'RF '||lpad(i::text, 7, '0'), {$c('i')}, 'Girón RF', 'votante', (i % 50 <> 0 OR i BETWEEN 120001 AND 121000), (i % 97 = 0 AND NOT (i BETWEEN 120001 AND 121000)), 'RF',
+                CASE
+                    WHEN i <= 500 THEN NULL
+                    WHEN i <= 2500 THEN {$c('1 + (i * 7) % 500')}
+                    WHEN i <= 6000 THEN {$c('501 + (i * 13) % 2000')}
+                    WHEN i <= 8000 THEN {$c('2501 + (i * 17) % 3500')}
+                    WHEN i <= 9600 THEN {$c('1')}
+                    WHEN i <= 27000 THEN {$c('1 + (i * 31) % 8000')}
+                    WHEN i BETWEEN 120002 AND 121000 THEN {$c('i - 1')}
+                    WHEN i = 130001 THEN {$c('130002')} WHEN i = 130002 THEN {$c('130001')}
+                    WHEN i = 130010 THEN {$c('130012')} WHEN i = 130011 THEN {$c('130010')} WHEN i = 130012 THEN {$c('130011')}
+                    WHEN i = 130020 THEN {$c('130020')}
+                END,
+                now(), now()
+            FROM generate_series(1, ?) i", [$this->otro, $this->grupo, $this->giron, $total]);
+        DB::statement('ANALYZE lideres');
+        fwrite(STDERR, sprintf("\n[perf] %d fichas seeded in %.1fs\n", $total, microtime(true) - $t));
+
+        $this->actingAs($this->admin);
+        request()->setUserResolver(fn () => $this->admin);
+        $consultas = [];
+        DB::listen(function ($q) use (&$consultas) {
+            $consultas[] = [$q->time, substr(preg_replace('/\s+/', ' ', $q->sql), 0, 150)];
+        });
+
+        $t = microtime(true);
+        $plan = $this->actingAs($this->admin)->postJson('/reportes/personas/plan-excel-referidos', ['spec' => $this->spec()])->assertOk()->json();
+        $tPlan = microtime(true) - $t;
+        $filas = array_column($plan['partes'], 'filas');
+        fwrite(STDERR, sprintf("[perf] plan (tope 50.000): %.2fs, %d roots, %d blocks, %d referido rows, %d rows, parts %s, peak %.0f MB\n",
+            $tPlan, $plan['principales'], $plan['bloques'], $plan['referidos'], $plan['total'], json_encode($filas), memory_get_peak_usage(true) / 1048576));
+        usort($consultas, fn ($a, $b) => $b[0] <=> $a[0]);
+        foreach (array_slice($consultas, 0, 6) as [$ms, $sql]) {
+            fwrite(STDERR, sprintf("[perf]   %8.0f ms  %s\n", $ms, $sql));
+        }
+        $this->assertLessThan(5, $tPlan, 'plan under 5 s');
+        $this->assertGreaterThanOrEqual(3, count($filas));
+        $this->assertSame($plan['total'], array_sum($filas));
+        $this->assertGreaterThan($plan['principales'], $plan['bloques'], 'there are sub-blocks');
+
+        $tiempos = [];
+        foreach ([1, count($filas)] as $parte) {
+            $consultas = [];
+            $t = microtime(true);
+            $r = $this->excel($this->admin, $this->spec(), ['parte' => $parte])->assertOk();
+            $r->assertHeader('X-Reporte-Filas', (string) $filas[$parte - 1]);
+            $bytes = strlen($r->streamedContent());
+            $seg = microtime(true) - $t;
+            $tiempos[$parte] = $seg;
+            usort($consultas, fn ($a, $b) => $b[0] <=> $a[0]);
+            fwrite(STDERR, sprintf("[perf] part %d as xlsx: %.2fs, %d rows, %.1f MB, PHP peak so far %.0f MB, %d statements, slowest %.0f ms\n",
+                $parte, $seg, $filas[$parte - 1], $bytes / 1048576, memory_get_peak_usage(true) / 1048576, count($consultas), $consultas[0][0] ?? 0));
+            $this->assertLessThan(60, $seg);
+            DB::table('cache_locks')->delete();
+            RateLimiter::clear('reportes-descarga|min|'.$this->admin->id);
+        }
+
+        // The slowest statements of one plan, with EXPLAIN of the two that read a part.
+        $f = app(ReporteService::class)->preparar('personas', $this->spec(), $this->admin, true);
+        [$fuente, $spec] = $f;
+        $preparar = new \ReflectionMethod($fuente, 'prepararReferidos');
+        $t = microtime(true);
+        $tablas = $preparar->invoke($fuente, $spec, $this->admin);
+        fwrite(STDERR, sprintf("[perf] tables built in %.2fs\n", microtime(true) - $t));
+        try {
+            $sobre = new \ReflectionMethod($fuente, 'filasSobre');
+            $medio = (int) (DB::table($tablas['k'])->count() / 2);
+            $rango = [$medio, $medio + 200];
+            $cabezas = $sobre->invoke($fuente, Lider::query()->join("{$tablas['k']} as b", 'b.id', '=', 'lideres.id'), $spec, $this->admin)
+                ->addSelect('b.ord as bloque_ord')->whereBetween('b.ord', $rango)->reorder()->orderBy('b.ord');
+            $hijos = $sobre->invoke($fuente, Lider::query()->join("{$tablas['g']} as e", 'e.hid', '=', 'lideres.id')
+                ->join("{$tablas['k']} as b", 'b.id', '=', 'e.pid'), $spec, $this->admin)
+                ->addSelect('b.ord as bloque_ord')->whereBetween('b.ord', $rango)->reorder()->orderBy('b.ord')->orderBy('lideres.id');
+            foreach (['heads' => $cabezas, 'referidos' => $hijos] as $nombre => $q) {
+                $lineas = array_map(fn ($l) => array_values((array) $l)[0], DB::select('EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF) '.$q->toSql(), $q->getBindings()));
+                fwrite(STDERR, "[perf] EXPLAIN {$nombre} of 200 blocks:\n    ".implode("\n    ", array_slice($lineas, 0, 14))."\n");
+            }
+        } finally {
+            (new \ReflectionMethod($fuente, 'soltarReferidos'))->invoke($fuente, $tablas);
+        }
+
+        // A chain of 1.000 (names «RF 0120001»...): the list is the chain, the walk is 1.000 sub-blocks deep.
+        $t = microtime(true);
+        $cadena = $this->actingAs($this->admin)->postJson('/reportes/personas/plan-excel-referidos', ['spec' => $this->spec([], ['busqueda' => 'RF 012'])])->assertOk()->json();
+        fwrite(STDERR, sprintf("[perf] chain of ~1.000: plan %.2fs, %d roots, %d blocks, %d rows\n", microtime(true) - $t, $cadena['principales'], $cadena['bloques'], $cadena['total']));
+        $this->assertGreaterThanOrEqual(999, $cadena['bloques']);
+
+        // One referente with 50.000 referidos: a block that alone is over the tope is cut in parts of at most 50.000.
+        DB::statement("INSERT INTO lideres (id, campaign_id, geographic_unit_id, nombre, cedula, municipio, tipo, is_active, fallecido, partido, referente_documento, created_at, updated_at)
+            SELECT gen_random_uuid(), ?::uuid, ?::uuid, 'GG '||lpad(i::text, 7, '0'), 'G'||lpad(i::text, 7, '0'), 'Girón RF', 'votante', true, false, 'RF',
+                'C0000003', now(), now() FROM generate_series(1, 50000) i", [$this->grupo, $this->giron]);
+        DB::statement('ANALYZE lideres');
+        RateLimiter::clear('reportes-plan|'.$this->admin->id);
+        $t = microtime(true);
+        $gigante = $this->actingAs($this->admin)->postJson('/reportes/personas/plan-excel-referidos', ['spec' => $this->spec([], ['busqueda' => 'RF 0000003'])])->assertOk()->json();
+        $tGig = microtime(true) - $t;
+        $this->assertLessThan(5, $tGig);
+        $this->assertSame(array_sum(array_column($gigante['partes'], 'filas')), $gigante['total']);
+        $this->assertLessThanOrEqual(50000, max(array_column($gigante['partes'], 'filas')));
+        $parte = $this->excel($this->admin, $this->spec([], ['busqueda' => 'RF 0000003']), ['parte' => 1])->assertOk();
+        $parte->assertHeader('X-Reporte-Filas', (string) $gigante['partes'][0]['filas']);
+        fwrite(STDERR, sprintf("[perf] giant group (50.000+ referidos): plan %.2fs, parts %s, part 1 in %.2fs, PHP peak %.0f MB\n",
+            $tGig, json_encode(array_column($gigante['partes'], 'filas')), microtime(true) - $t - $tGig, memory_get_peak_usage(true) / 1048576));
     }
 }

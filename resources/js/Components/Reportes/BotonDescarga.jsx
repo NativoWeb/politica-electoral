@@ -169,7 +169,7 @@ export default function BotonDescarga({ spec, total, tope, topePdf = 0, columnas
                         <span>Incluir las personas referidas <span className="text-ink/70">(solo en el Excel)</span></span>
                     </label>
                     <p id="aviso-referidos" className="mt-1 ml-6 text-xs text-ink/70">
-                        Incluye también a las personas que cada una refirió; sus datos personales saldrán según tu permiso.
+                        Incluye también a las personas que cada una refirió; sus datos personales saldrán según tu permiso. Si una persona referida también refirió a otras, aparece de nuevo resaltada con su propio grupo debajo; por eso una persona puede repetirse.
                     </p>
                 </div>
             )}
@@ -197,7 +197,7 @@ export default function BotonDescarga({ spec, total, tope, topePdf = 0, columnas
                 >
                     <p>
                         {conPlan
-                            ? `La exportación incluye ${numero(planReferidos.total)} filas, agrupadas por referente. Se descarga en ${nPartes} partes para mantener cada grupo completo.`
+                            ? `La exportación incluye ${numero(planReferidos.total)} filas, cada referente con sus referidos debajo. Se descarga en ${nPartes} partes para mantener cada grupo completo.`
                             : `Tu lista tiene ${cantidad(total, unidad)}. El Excel admite hasta ${numero(tope)} por archivo, así que se descarga en ${nPartes} partes.`}
                     </p>
                     {hayGrupoPartido && (

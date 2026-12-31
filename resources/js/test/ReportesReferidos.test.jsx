@@ -34,6 +34,7 @@ describe('BotonDescarga: Excel con personas referidas', () => {
         montar();
         expect(casilla()).not.toBeChecked();
         expect(screen.getByText(/Incluye también a las personas que cada una refirió; sus datos personales saldrán según tu permiso\./)).toBeInTheDocument();
+        expect(screen.getByText(/aparece de nuevo resaltada con su propio grupo debajo; por eso una persona puede repetirse\./)).toBeInTheDocument();
         cleanup();
         montar({ spec: { ...spec, fuente: 'asistencias' } });
         expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();

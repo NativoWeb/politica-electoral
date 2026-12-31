@@ -61,6 +61,8 @@ class ReportesController extends Controller
         return response()->json([
             'success' => true,
             'total' => $plan['total'],
+            'principales' => $plan['principales'],
+            'bloques' => $plan['bloques'],
             'referidos' => $plan['referidos'],
             'partes' => $plan['partes'],
         ]);
@@ -160,9 +162,9 @@ class ReportesController extends Controller
                 'Generado por '.$user->name.' el '.$ahora->format('d/m/Y').' a las '.$ahora->format('H:i').' (hora de Bogotá)',
                 ...self::atribuciones($f, $spec, $user),
             ];
-            $aviso = $recortado
-                ? ($conReferidos ? self::avisoParteReferidos($total, $filas, $parte, $totalPartes) : self::avisoParte($unidad, $total, $desde, $filas, $parte, $totalPartes))
-                : null;
+            $aviso = $conReferidos
+                ? self::avisoParteReferidos($total, $filas, $parte, $totalPartes)
+                : ($recortado ? self::avisoParte($unidad, $total, $desde, $filas, $parte, $totalPartes) : null);
 
             return [
                 'metadata' => [
@@ -245,12 +247,19 @@ class ReportesController extends Controller
         return $inicio.($primera === $ultima ? 'la fila '.self::numero($primera) : 'las filas '.self::numero($primera).' a '.self::numero($ultima)).$de.'.';
     }
 
-    // The red line over a part of the Excel with referidos.
+    // The red line over the Excel with referidos: how it is organized (and that a person can repeat) and, if the file
+    // is cut in parts, which one this is.
     private static function avisoParteReferidos(int $total, int $filas, int $parte, int $partes): string
     {
-        return 'Este Excel trae cada persona con las personas que refirió: son '.self::numero($total).' filas en '.$partes.' partes y este archivo trae '
-            .self::numero($filas).' (parte '.$parte.' de '.$partes.'). Cada persona se mantiene junto a sus referidos; si un grupo no cabe en un archivo, '
-            .'se reparte en varios y la persona se repite al inicio de cada parte. Ninguna otra fila se repite. Descarga todas las partes para tener la lista completa.';
+        $regla = 'Cada referente aparece resaltado con sus referidos debajo. Si un referido también tiene referidos, vuelve a aparecer resaltado '
+            .'con su propio grupo a continuación; por eso una persona puede repetirse.';
+        if ($partes <= 1) {
+            return $regla;
+        }
+
+        return $regla.' Este Excel trae '.self::numero($total).' filas en '.$partes.' partes y este archivo trae '.self::numero($filas)
+            .' (parte '.$parte.' de '.$partes.'). Cada grupo se mantiene completo en un archivo; si uno no cabe, se reparte en varios y '
+            .'la persona se repite al inicio de cada parte. Descarga todas las partes para tener la lista completa.';
     }
 
     // Up to PDF_MAX_COLUMNAS columns in the order chosen (a wider table does not fit a landscape page); the rest are
