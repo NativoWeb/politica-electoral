@@ -322,6 +322,49 @@ class WhatsAppBirthdayRangeTest extends TestCase
         $this->assertSame(['tipo' => '', 'cargo' => '', 'partido' => ''], array_intersect_key($rows['Zzbr Sin Datos'], array_flip(['tipo', 'cargo', 'partido'])));
     }
 
+    public function test_each_birthday_carries_the_municipio_text_of_the_ficha(): void
+    {
+        $this->lider('Zzbr Con Municipio', '1980-12-03', ['municipio' => 'Girón']);
+        $this->lider('Zzbr Sin Municipio', '1981-12-04', ['municipio' => null]);
+
+        $rows = array_column($this->range('2026-12-01', '2026-12-08')->assertOk()->json('recipients'), null, 'name');
+
+        $this->assertSame('Girón', $rows['Zzbr Con Municipio']['municipio']);
+        $this->assertSame('', $rows['Zzbr Sin Municipio']['municipio']);
+    }
+
+    public function test_the_optional_filters_by_tipo_cargo_and_partido_narrow_the_range_and_combine_with_and(): void
+    {
+        $this->lider('Zzbr Rojo Concejo', '1980-12-03', ['tipo' => 'Líder', 'cargo' => 'Concejal', 'partido' => 'Partido Rojo']);
+        $this->lider('Zzbr Rojo Alcalde', '1981-12-04', ['tipo' => 'Líder', 'cargo' => 'Alcalde', 'partido' => 'Partido Rojo']);
+        $this->lider('Zzbr Azul Concejo', '1982-12-05', ['tipo' => 'Directorio', 'cargo' => 'Concejal', 'partido' => 'Partido Azul']);
+        $base = '/admin/whatsapp/birthdays/range?from=2026-12-01&to=2026-12-08';
+
+        $this->assertCount(3, $this->actingAs($this->admin)->getJson($base)->assertOk()->json('recipients'));
+        $this->assertEqualsCanonicalizing(['Zzbr Rojo Concejo', 'Zzbr Rojo Alcalde'], $this->names($this->actingAs($this->admin)->getJson($base.'&filter_partido[]=Partido Rojo')->assertOk()));
+        $this->assertEqualsCanonicalizing(['Zzbr Rojo Concejo', 'Zzbr Azul Concejo'], $this->names($this->actingAs($this->admin)->getJson($base.'&filter_cargo[]=Concejal')->assertOk()));
+        $this->assertSame(['Zzbr Rojo Concejo'], $this->names($this->actingAs($this->admin)->getJson($base.'&filter_partido[]=Partido Rojo&filter_cargo[]=Concejal')->assertOk()));
+        $this->assertEqualsCanonicalizing(['Zzbr Rojo Concejo', 'Zzbr Azul Concejo'], $this->names($this->actingAs($this->admin)->getJson($base.'&filter_partido[]=Partido Rojo&filter_partido[]=Partido Azul&filter_tipo[]=Directorio&filter_tipo[]=Líder&filter_cargo[]=Concejal')->assertOk()));
+        $this->assertSame([], $this->names($this->actingAs($this->admin)->getJson($base.'&filter_tipo[]=Inexistente')->assertOk()));
+    }
+
+    public function test_the_filters_never_widen_the_territory_and_refuse_oversized_or_malformed_values(): void
+    {
+        $this->lider('Zzbr Girón', '1980-12-03', ['partido' => 'Partido Rojo']);
+        $this->lider('Zzbr Otro Municipio', '1981-12-04', ['partido' => 'Partido Rojo', 'geographic_unit_id' => $this->munB]);
+        $limitado = $this->user('giron-filtros', territory: [$this->munA]);
+        $base = '/admin/whatsapp/birthdays/range?from=2026-12-01&to=2026-12-08';
+
+        // A filter only narrows: the user limited to a municipio never sees the other one, whatever the filter says.
+        $names = $this->names($this->actingAs($limitado)->getJson($base.'&filter_partido[]=Partido Rojo')->assertOk());
+        $this->assertSame(['Zzbr Girón'], $names);
+
+        $this->actingAs($this->admin)->getJson($base.'&filter_partido=Partido Rojo')->assertStatus(422);
+        $this->actingAs($this->admin)->getJson($base.'&'.http_build_query(['filter_cargo' => array_fill(0, 51, 'x')]))->assertStatus(422);
+        $this->actingAs($this->admin)->getJson($base.'&'.http_build_query(['filter_tipo' => [str_repeat('x', 256)]]))->assertStatus(422);
+        $this->actingAs($this->admin)->getJson($base.'&filter_partido[][a]=b')->assertStatus(422);
+    }
+
     public function test_the_phone_is_the_ficha_or_its_first_active_contact(): void
     {
         $sinTelefono = $this->lider('Zzbr Contacto', '1980-12-03', ['telefono' => null]);

@@ -188,7 +188,7 @@ describe('Excel de cumpleaños por rango', () => {
                 total: 9000,
                 truncated: true,
                 recipients: [
-                    { id: 'lider:1', name: '=1+1', tipo: '@Líder', cargo: '-Concejal', partido: 'Partido Zz', phone: '+573009990000', birth_date: '1980-12-03', birthday_date: '2026-12-03', whatsapp_record: false },
+                    { id: 'lider:1', name: '=1+1', tipo: '@Líder', cargo: '-Concejal', partido: 'Partido Zz', municipio: '=Girón', phone: '+573009990000', birth_date: '1980-12-03', birthday_date: '2026-12-03', whatsapp_record: false },
                 ],
             }),
         });
@@ -204,10 +204,11 @@ describe('Excel de cumpleaños por rango', () => {
 
         expect(sheet.getCell('A3').value).toContain('Lista incompleta: se muestran 1 de 9000');
         expect(sheet.getCell('A7').value).toBe("'=1+1");
-        // Columns: Nombre, Tipo, Cargo, Partido, Celular, Fecha de nacimiento, Fecha de cumpleaños, Registro de WhatsApp.
+        // Columns: Nombre, Tipo, Cargo, Partido, Municipio, Celular, Fecha de nacimiento, Fecha de cumpleaños, Registro de WhatsApp.
         expect(sheet.getCell('B7').value).toBe("'@Líder");
         expect(sheet.getCell('C7').value).toBe("'-Concejal");
         expect(sheet.getCell('D7').value).toBe('Partido Zz');
-        expect(sheet.getCell('E7').value).toBe("'+573009990000");
+        expect(sheet.getCell('E7').value).toBe("'=Girón");
+        expect(sheet.getCell('F7').value).toBe("'+573009990000");
     });
 });

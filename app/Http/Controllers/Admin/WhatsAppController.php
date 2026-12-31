@@ -1654,12 +1654,12 @@ class WhatsAppController extends Controller
         $validator = Validator::make($request->query(), [
             'from' => ['required', 'date_format:Y-m-d'],
             'to' => ['required', 'date_format:Y-m-d', 'after_or_equal:from'],
-            'filter_tipo' => ['sometimes', 'array'],
-            'filter_tipo.*' => ['string'],
-            'filter_cargo' => ['sometimes', 'array'],
-            'filter_cargo.*' => ['string'],
-            'filter_partido' => ['sometimes', 'array'],
-            'filter_partido.*' => ['string'],
+            'filter_tipo' => ['sometimes', 'array', 'max:50'],
+            'filter_tipo.*' => ['string', 'max:255'],
+            'filter_cargo' => ['sometimes', 'array', 'max:50'],
+            'filter_cargo.*' => ['string', 'max:255'],
+            'filter_partido' => ['sometimes', 'array', 'max:50'],
+            'filter_partido.*' => ['string', 'max:255'],
         ]);
         $validator->after(function ($validator) use ($maxDays) {
             if ($validator->errors()->isNotEmpty()) {
@@ -1778,16 +1778,13 @@ class WhatsAppController extends Controller
             $recipients[] = [
                 'id' => 'lider:'.$row->id,
                 'name' => $row->nombre,
-                'tipo' => $row->tipo,
-                'cargo' => $row->cargo,
-                'partido' => $row->partido,
-                'municipio' => $row->municipio,
                 'birth_date' => $birthDate,
                 'birthday_date' => $birthdayDate,
                 'phone' => (string) ($row->phone ?? ''),
                 'tipo' => (string) ($row->tipo ?? ''),
                 'cargo' => (string) ($row->cargo ?? ''),
                 'partido' => (string) ($row->partido ?? ''),
+                'municipio' => (string) ($row->municipio ?? ''),
                 'whatsapp_record' => isset($withRecord[$row->id]),
             ];
         }
