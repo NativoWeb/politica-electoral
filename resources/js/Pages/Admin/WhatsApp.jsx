@@ -2842,7 +2842,7 @@ export default function WhatsApp({
                                         </div>
 
                                         <div className="overflow-x-auto rounded-xl border border-[var(--color-line)] bg-white">
-                                            <table className="w-full min-w-[1100px] text-left">
+                                            <table className="w-full min-w-[1250px] text-left">
                                                 <thead>
                                                     <tr className="border-b border-[var(--color-line)] bg-gray-50">
                                                         {[
@@ -2850,6 +2850,7 @@ export default function WhatsApp({
                                                             'Tipo',
                                                             'Cargo',
                                                             'Partido',
+                                                            'Municipio',
                                                             'Celular',
                                                             'Fecha de nacimiento',
                                                             'Fecha de cumpleaños',
@@ -2884,6 +2885,9 @@ export default function WhatsApp({
                                                                     {recipient.partido || '—'}
                                                                 </td>
                                                                 <td className="px-4 py-3 text-[13px] text-[var(--color-ink)]">
+                                                                    {recipient.municipio || '—'}
+                                                                </td>
+                                                                <td className="px-4 py-3 text-[13px] text-[var(--color-ink)]">
                                                                     {recipient.phone || 'Sin celular registrado'}
                                                                 </td>
                                                                 <td className="px-4 py-3 text-[13px] text-[var(--color-ink)]">
@@ -2902,7 +2906,7 @@ export default function WhatsApp({
                                                     ) : (
                                                         <tr>
                                                             <td
-                                                                colSpan={8}
+                                                                colSpan={9}
                                                                 className="px-4 py-8 text-center text-[12px] text-[var(--color-ink-faint)]"
                                                             >
                                                                 No se encontraron cumpleaños en el rango consultado.

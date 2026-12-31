@@ -1654,6 +1654,12 @@ class WhatsAppController extends Controller
         $validator = Validator::make($request->query(), [
             'from' => ['required', 'date_format:Y-m-d'],
             'to' => ['required', 'date_format:Y-m-d', 'after_or_equal:from'],
+            'filter_tipo' => ['sometimes', 'array'],
+            'filter_tipo.*' => ['string'],
+            'filter_cargo' => ['sometimes', 'array'],
+            'filter_cargo.*' => ['string'],
+            'filter_partido' => ['sometimes', 'array'],
+            'filter_partido.*' => ['string'],
         ]);
         $validator->after(function ($validator) use ($maxDays) {
             if ($validator->errors()->isNotEmpty()) {
@@ -1709,6 +1715,13 @@ class WhatsAppController extends Controller
                     });
                 }
             });
+
+        foreach (['tipo', 'cargo', 'partido'] as $filter) {
+            if (! empty($validated["filter_{$filter}"])) {
+                $query->whereIn("l.{$filter}", $validated["filter_{$filter}"]);
+            }
+        }
+
         $this->restrictToUserTerritory($query, $request->user(), 'l.geographic_unit_id');
 
         // Orden por fecha de cumpleaños (el rango puede cruzar fin de año) y nombre.
@@ -1717,7 +1730,7 @@ class WhatsAppController extends Controller
             : $monthDay;
 
         $rows = (clone $query)
-            ->select(['l.id', 'l.nombre', 'l.fecha_nacimiento', 'l.tipo', 'l.cargo', 'l.partido'])
+            ->select(['l.id', 'l.nombre', 'l.fecha_nacimiento', 'l.tipo', 'l.cargo', 'l.partido', 'l.municipio'])
             ->selectRaw("{$monthDay} AS month_day")
             ->selectRaw($this->leaderPhoneExpression().' AS phone')
             ->orderByRaw("CASE WHEN {$orderDay} < ? THEN 1 ELSE 0 END", [$from->format('m-d')])
@@ -1765,6 +1778,10 @@ class WhatsAppController extends Controller
             $recipients[] = [
                 'id' => 'lider:'.$row->id,
                 'name' => $row->nombre,
+                'tipo' => $row->tipo,
+                'cargo' => $row->cargo,
+                'partido' => $row->partido,
+                'municipio' => $row->municipio,
                 'birth_date' => $birthDate,
                 'birthday_date' => $birthdayDate,
                 'phone' => (string) ($row->phone ?? ''),
